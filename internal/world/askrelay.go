@@ -56,6 +56,9 @@ func (c *Collector) relayPrompt(ctx context.Context, ss *Session, listed map[str
 				if p := readPrompt(screen); p != nil {
 					if p.Ask != nil {
 						p.Ask.withQuestions(qs)
+						if blocked {
+							p.Ask.withJobQuestions(c.jobAskQuestions(ss))
+						}
 					}
 					ss.Prompt = p
 					if !blocked && !p.ReadOnly {
