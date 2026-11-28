@@ -481,6 +481,17 @@ func (c *Collector) lockSend(key string) func() {
 	return m.Unlock
 }
 
+// tryLockSend is lockSend for a caller that must not wait (the snapshot): it
+// reports false, holding nothing, while someone else has the target.
+func (c *Collector) tryLockSend(key string) (func(), bool) {
+	v, _ := c.sendLocks.LoadOrStore(key, &sync.Mutex{})
+	m := v.(*sync.Mutex)
+	if !m.TryLock() {
+		return nil, false
+	}
+	return m.Unlock, true
+}
+
 func (c *Collector) loadRun(id string) (runFile, error) {
 	if !runIDPattern.MatchString(id) {
 		return runFile{}, ErrBadRequest("รหัส run ไม่ถูกต้อง")

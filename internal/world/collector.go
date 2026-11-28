@@ -55,6 +55,9 @@ type Collector struct {
 	transcriptPath map[string]string
 	cached         *Snapshot
 	cachedAt       time.Time
+	// relayLooked is when the snapshot last opened a relay just to read a
+	// blocked job's screen, by job id (askrelay.go relayLook); guarded by mu.
+	relayLooked map[string]time.Time
 
 	daemonMu    sync.Mutex
 	sendLocks   sync.Map // tmux target → *sync.Mutex, see lockSend
