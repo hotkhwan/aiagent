@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -39,6 +40,9 @@ type Collector struct {
 	ClaudePath  string
 	CodexPath   string
 	ServiceHome string
+	// AgyKeychain also looks for Antigravity's sign-in in the macOS login
+	// keychain (accounts.go agySignedIn); NewCollector sets it on darwin.
+	AgyKeychain bool
 	Sleep       func(time.Duration)
 	// TrustedRoots returns the folders whose subfolders may be marked trusted
 	// for Claude Code before a session is started there (trust.go); nil or
@@ -70,15 +74,16 @@ type Collector struct {
 // AGCMD_RUNS, AIAGENT_TMUX).
 func NewCollector() *Collector {
 	c := &Collector{
-		ProcRoot:   "/proc",
-		RunsDir:    envOr("AGCMD_RUNS", filepath.Join(DefaultStateDir(), "runs")),
-		AgcmdPath:  envOr("AGCMD_BIN", findBin("agcmd")),
-		TmuxPath:   envOr("AIAGENT_TMUX", "tmux"),
-		ClaudePath: os.Getenv("AIAGENT_CLAUDE"),
-		CodexPath:  os.Getenv("AIAGENT_CODEX"),
-		Runner:     ExecRunner{},
-		CacheTTL:   3 * time.Second,
-		HistoryMax: 60,
+		ProcRoot:    "/proc",
+		RunsDir:     envOr("AGCMD_RUNS", filepath.Join(DefaultStateDir(), "runs")),
+		AgcmdPath:   envOr("AGCMD_BIN", findBin("agcmd")),
+		TmuxPath:    envOr("AIAGENT_TMUX", "tmux"),
+		ClaudePath:  os.Getenv("AIAGENT_CLAUDE"),
+		CodexPath:   os.Getenv("AIAGENT_CODEX"),
+		AgyKeychain: runtime.GOOS == "darwin",
+		Runner:      ExecRunner{},
+		CacheTTL:    3 * time.Second,
+		HistoryMax:  60,
 	}
 	if v := os.Getenv("AIAGENT_HOMES"); v != "" {
 		for _, h := range strings.Split(v, ":") {
