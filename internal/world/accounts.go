@@ -52,8 +52,21 @@ var (
 	pastedCodeRE  = regexp.MustCompile(`^[A-Za-z0-9_.~#=+/-]{8,1000}$`) // OAuth code#state (base64url)
 	loginSessions = map[string]string{"claude": "aiagent-login-claude", "codex": "aiagent-login-codex", "agy": "aiagent-login-agy"}
 	// agentBox opens an agent CLI the way its own window does (packaging/agent-box.sh).
+	// Only Linux packages install it; elsewhere the CLI is run as it is.
 	agentBox = "/usr/local/lib/aiagent/agent-box.sh"
 )
+
+// macSecurity is macOS's keychain tool. Antigravity saves its sign-in in the
+// login keychain as service "gemini", account "antigravity".
+const macSecurity = "/usr/bin/security"
+
+// agyBin is the Antigravity CLI: AIAGENT_AGY, else PATH or ~/.local/bin.
+func agyBin() string {
+	if p := os.Getenv("AIAGENT_AGY"); p != "" {
+		return p
+	}
+	return findBin("agy")
+}
 
 func (c *Collector) loginArgv(provider, email string) (string, []string, error) {
 	switch provider {
@@ -72,7 +85,11 @@ func (c *Collector) loginArgv(provider, email string) (string, []string, error) 
 		if c.agySignedIn() {
 			return "", nil, ErrConflict("Antigravity login อยู่ ให้ logout ก่อนจึงใช้บัญชีอื่นได้")
 		}
-		return agentBox, []string{"agy", "login"}, nil
+		if fileExists(agentBox) {
+			return agentBox, []string{"agy", "login"}, nil
+		}
+		// no box (macOS): started bare, agy opens on its own sign-in screen
+		return agyBin(), nil, nil
 	}
 	return "", nil, &APIError{400, "AIAGENT_BAD_PROVIDER", "provider ต้องเป็น claude, codex หรือ agy"}
 }
@@ -150,9 +167,17 @@ func (c *Collector) agyTokenPath() string {
 	return filepath.Join(c.serviceHome(), ".gemini", "antigravity-cli", "antigravity-oauth-token")
 }
 
+// agySignedIn: the token file, or on macOS the keychain item. Only the item's
+// presence is asked (no -g/-w), so the secret is never read.
 func (c *Collector) agySignedIn() bool {
-	fi, err := os.Stat(c.agyTokenPath())
-	return err == nil && fi.Size() > 0
+	if fi, err := os.Stat(c.agyTokenPath()); err == nil && fi.Size() > 0 {
+		return true
+	}
+	if !c.AgyKeychain {
+		return false
+	}
+	_, err := c.run(context.Background(), macSecurity, "find-generic-password", "-s", "gemini", "-a", "antigravity")
+	return err == nil
 }
 
 func (c *Collector) agyAccount() Account {
@@ -171,7 +196,8 @@ func (c *Collector) agyPane(ctx context.Context, name, screen string) (done bool
 		c.restartAgy(ctx)
 		return true
 	}
-	if strings.Contains(screen, "> 1. Google OAuth") {
+	// a first run asks for a colour scheme first; Enter keeps the terminal's
+	if strings.Contains(screen, "> 1. Google OAuth") || strings.Contains(screen, "Choose your color scheme:") {
 		_, _ = c.tmux(ctx, "send-keys", "-t", "="+name+":", "Enter")
 	}
 	return false
