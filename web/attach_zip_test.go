@@ -49,7 +49,7 @@ func TestReviewNoteTakesPictures(t *testing.T) {
 	app := readWebFile(t, "app.js")
 	dlg := jsFunc(t, app, "openReview")
 	for _, want := range []string{
-		"revPics", "addPics(", "uploadFile(p.blob, false)", "noteText()",
+		"revPics", "addPics(", "uploadFile(p.blob, p.kind === 'zip')", "noteText()",
 		"note.addEventListener('paste'", "picsBusy()",
 	} {
 		if !strings.Contains(dlg, want) {
@@ -61,5 +61,28 @@ func TestReviewNoteTakesPictures(t *testing.T) {
 	}
 	if !strings.Contains(readWebFile(t, "styles.css"), ".revPics") {
 		t.Errorf("the review pictures need their styles")
+	}
+}
+
+// The review note takes a zip as well (an icon pack for the agent): same
+// checks and upload as the composer, drawn as a chip with name and size, and
+// its path rides in the note through attachLines.
+func TestReviewNoteTakesZip(t *testing.T) {
+	app := readWebFile(t, "app.js")
+	dlg := jsFunc(t, app, "openReview")
+	for _, want := range []string{
+		"image/png,image/jpeg,image/gif,image/webp,.zip,application/zip,application/x-zip-compressed",
+		"isZipFile(f)", "maxZipBytes", "kind: 'zip'", "sizeText(p.size)", "zipChip",
+		"pics.length + fresh.length >= 10", "skipped++", "attachLines(done)",
+	} {
+		if !strings.Contains(dlg, want) {
+			t.Errorf("openReview is missing %q", want)
+		}
+	}
+	if !strings.Contains(dlg, "if (p.url) URL.revokeObjectURL(p.url)") {
+		t.Errorf("a zip has no object URL to revoke")
+	}
+	if !strings.Contains(dlg, "รับไฟล์ zip ด้วย") || !strings.Contains(readWebFile(t, "i18n.js"), "รับไฟล์ zip ด้วย") {
+		t.Errorf("the hint under the attach button must mention zip, with an English entry")
 	}
 }

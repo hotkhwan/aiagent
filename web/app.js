@@ -3285,12 +3285,15 @@ async function openReview (id) {
     return note.value + (done.length ? (note.value.trim() ? '\n\n' : '') + attachLines(done) : '')
   }
   const picGrid = h('div', { class: 'trayGrid' })
-  const picInput = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', multiple: '', hidden: '' })
+  const picInput = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp,.zip,application/zip,application/x-zip-compressed', multiple: '', hidden: '' })
+  const sizeText = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'
   const picBtn = h('button', { type: 'button', class: 'ghost', disabled: !open, onclick: () => picInput.click() }, tr('📎 แนบภาพ'))
   const drawPics = () => {
-    picGrid.replaceChildren(...pics.map((p, i) => h('div', { class: 'thumb' + (p.busy ? ' busy' : '') },
-      h('img', { src: p.url, alt: tr('รูปแนบ ') + (i + 1), title: tr('คลิกเพื่อดูภาพใหญ่'), onclick: () => openLightbox(p.url) }),
-      h('button', { type: 'button', 'aria-label': tr('ลบรูป ') + (i + 1), onclick: () => { URL.revokeObjectURL(p.url); pics.splice(pics.indexOf(p), 1); drawPics(); picsChanged() } }, '×'))))
+    picGrid.replaceChildren(...pics.map((p, i) => h('div', { class: 'thumb' + (p.busy ? ' busy' : '') + (p.kind === 'zip' ? ' zipChip' : '') },
+      p.kind === 'zip'
+        ? h('span', { class: 'zipTile', title: p.name }, h('b', null, 'ZIP'), h('small', null, p.name + ' · ' + sizeText(p.size)))
+        : h('img', { src: p.url, alt: tr('รูปแนบ ') + (i + 1), title: tr('คลิกเพื่อดูภาพใหญ่'), onclick: () => openLightbox(p.url) }),
+      h('button', { type: 'button', 'aria-label': tr('ลบรูป ') + (i + 1), onclick: () => { if (p.url) URL.revokeObjectURL(p.url); pics.splice(pics.indexOf(p), 1); drawPics(); picsChanged() } }, '×'))))
     picBtn.disabled = !open || pics.length >= 10
   }
   const addPics = async list => {
@@ -3298,21 +3301,24 @@ async function openReview (id) {
     const fresh = []
     for (const f of list) {
       if (!f) continue
-      if (!/^image\/(png|jpeg|gif|webp)$/.test(f.type) || pics.length + fresh.length >= 10) { skipped++; continue }
-      fresh.push({ blob: f, url: URL.createObjectURL(f), path: '', busy: true })
+      const zip = isZipFile(f)
+      if ((!zip && !/^image\/(png|jpeg|gif|webp)$/.test(f.type)) || (zip && f.size > maxZipBytes) || pics.length + fresh.length >= 10) { skipped++; continue }
+      fresh.push(zip
+        ? { blob: f, url: '', path: '', busy: true, kind: 'zip', name: f.name || 'zip', size: f.size || 0 }
+        : { blob: f, url: URL.createObjectURL(f), path: '', busy: true })
     }
-    if (skipped) toast(tr('แนบไม่ได้ ') + skipped + tr(' ไฟล์ — ช่องนี้รับเฉพาะ PNG, JPEG, GIF, WebP และไม่เกิน 10 รูป'), true)
+    if (skipped) toast(tr('แนบไม่ได้ ') + skipped + tr(' ไฟล์ — ช่องนี้รับเฉพาะ PNG, JPEG, GIF, WebP และ zip (ไม่เกิน 50 MB) รวมไม่เกิน 10 ไฟล์'), true)
     if (!fresh.length) return
     pics.push(...fresh)
     drawPics()
     paint()
     for (const p of fresh) {
       try {
-        p.path = await uploadFile(p.blob, false)
+        p.path = await uploadFile(p.blob, p.kind === 'zip')
       } catch (e) {
         const i = pics.indexOf(p)
         if (i >= 0) pics.splice(i, 1)
-        URL.revokeObjectURL(p.url)
+        if (p.url) URL.revokeObjectURL(p.url)
         toast(tr('อัปโหลดไม่สำเร็จ: ') + e.message, true)
       }
       p.busy = false
@@ -3327,7 +3333,7 @@ async function openReview (id) {
     e.preventDefault()
     addPics(files)
   })
-  const picRow = h('div', { class: 'revPics' }, h('div', { class: 'revPicsHead' }, picBtn, picInput, h('span', { class: 'note' }, tr('วงจุดที่ผิดในภาพแล้วแนบ หรือวางภาพลงในช่องหมายเหตุได้'))), picGrid)
+  const picRow = h('div', { class: 'revPics' }, h('div', { class: 'revPicsHead' }, picBtn, picInput, h('span', { class: 'note' }, tr('วงจุดที่ผิดในภาพแล้วแนบ หรือวางภาพลงในช่องหมายเหตุได้ รับไฟล์ zip ด้วย (เช่นชุดไอคอน ไม่เกิน 50 MB)'))), picGrid)
   const checks = h('ul', { class: 'revChecks' })
   const status = h('p', { class: 'note' }, tr('กำลังอ่านหน้าตรวจ…'))
   const queue = h('pre', { class: 'revQueue' }, tr('ยังไม่ได้ยืนยันผลตรวจ — ตรวจทุกข้อในหน้าแล้วกดยืนยัน'))
