@@ -312,6 +312,9 @@ func (c *Collector) CreateSession(ctx context.Context, req CreateSessionRequest)
 	live = append(live, rec)
 	_ = c.saveManaged(live)
 	c.invalidate()
+	if prov == "agy" {
+		c.enableAgyAutoAfterSpawn(ctx, tmuxName)
+	}
 	return CreateSessionResult{
 		SessionID:   rec.ID,
 		Provider:    rec.Provider,
