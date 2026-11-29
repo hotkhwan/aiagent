@@ -61,6 +61,9 @@ type Collector struct {
 	// ModelDefaults returns the four admin-configured default models
 	// (claudeAdmin, claudeNew, agy, codex).
 	ModelDefaults func() ModelDefaults
+	// AutoApprove reports the admin's autoApproveStart switch (policy.json);
+	// nil means on (autoapprove.go).
+	AutoApprove func() bool
 	// IsUserRoom marks a collector running inside a user room instance
 	// (--listen systemd), where un-overridden Claude spawns use claudeNew.
 	IsUserRoom bool

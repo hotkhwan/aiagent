@@ -381,7 +381,7 @@ func (c *Collector) spawnArgvForRole(provider, name, prompt, model, role string)
 		if model == "" {
 			model = c.defaultSpawnModel("claude", role)
 		}
-		args := []string{"--permission-mode", "auto"}
+		args := autoApproveArgs("claude", c.autoApproveOn())
 		if model != "" && validModelName(model) {
 			args = append(args, "--model", model)
 		}
@@ -393,7 +393,7 @@ func (c *Collector) spawnArgvForRole(provider, name, prompt, model, role string)
 		}
 		return c.ClaudeBin(), args
 	case "codex":
-		args := []string{"--no-daemon", "--sandbox", "workspace-write", "--ask-for-approval", "never"}
+		args := append([]string{"--no-daemon", "--sandbox", "workspace-write"}, autoApproveArgs("codex", c.autoApproveOn())...)
 		m := ""
 		if model != "" && modelIDRE.MatchString(model) && !claudeModelRE.MatchString(model) {
 			if list := c.CodexModels(); len(list) > 0 {
@@ -418,7 +418,7 @@ func (c *Collector) spawnArgvForRole(provider, name, prompt, model, role string)
 		}
 		return c.codexBin(), args
 	default: // agy
-		args := []string{"--mode", "auto"}
+		args := autoApproveArgs("agy", c.autoApproveOn())
 		m := model
 		if m == "" {
 			m = c.defaultSpawnModel("agy", role)

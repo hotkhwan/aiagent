@@ -21,15 +21,15 @@ agyset='{"toolPermission":"proceed-in-sandbox"}'
 run() {
 	case "$cli:$mode" in
 	codex:*)
-		set -- --sandbox workspace-write --ask-for-approval never
+		set -- --sandbox workspace-write --approve-for-me
 		# exec: the window must show the agent itself, not a shell
 		if [ -n "$(find "$HOME/.codex/sessions" -name '*.jsonl' -print -quit 2>/dev/null)" ]; then exec codex resume --last --no-daemon "$@"; fi
 		exec codex --no-daemon "$@" ;;
 	agy:usage) exec agy -p /usage --output-format json ;;
 	agy:login) exec agy --sandbox --settings "$agyset" ;;
 	agy:*)
-		if ls "$HOME"/.gemini/antigravity-cli/conversations/* >/dev/null 2>&1; then exec agy --sandbox --settings "$agyset" --continue; fi
-		exec agy --sandbox --settings "$agyset" ;;
+		if ls "$HOME"/.gemini/antigravity-cli/conversations/* >/dev/null 2>&1; then exec agy --sandbox --mode accept-edits --settings "$agyset" --continue; fi
+		exec agy --sandbox --mode accept-edits --settings "$agyset" ;;
 	esac
 }
 case "$cli" in codex) own=.codex ;; agy) own=.gemini ;; *) exit 2 ;; esac

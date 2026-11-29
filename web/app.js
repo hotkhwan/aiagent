@@ -3004,6 +3004,19 @@ async function policyBox () {
     h('label', { class: 'polRow' }, h('span', null, 'Codex →'), cx),
     h('p', { class: 'note' }, tr('ใช้เมื่อเปิด session ใหม่ตามผู้ให้บริการและบทบาท · ระบบไม่สลับหรือลด model อัตโนมัติเมื่อ quota เต็ม')),
     h('button', { type: 'button', class: 'pri', onclick: saveDefaults }, tr('บันทึก')))
+  const aa = h('input', { type: 'checkbox' })
+  aa.checked = p.autoApproveStart !== false
+  const saveAutoApprove = async () => {
+    try {
+      const res = await api('/policy/autoapprove', { method: 'POST', body: { enabled: aa.checked } })
+      if (st.policy && res && res.policy) st.policy = Object.assign({}, st.policy, { policy: res.policy })
+      toast(aa.checked ? tr('เปิดโหมดอนุมัติอัตโนมัติตอนเริ่ม session แล้ว') : tr('ปิดโหมดอนุมัติอัตโนมัติตอนเริ่ม session แล้ว'))
+    } catch (e) { aa.checked = !aa.checked; toast(tr('บันทึกไม่ได้: ') + e.message, true) }
+  }
+  boxEl.append(h('hr'), h('b', null, tr('✅ อนุมัติอัตโนมัติตอนเริ่ม session')),
+    h('label', { class: 'polRow' }, aa, h('span', null, tr('เริ่ม session ใหม่ในโหมดอนุมัติอัตโนมัติของ CLI'))),
+    h('p', { class: 'note' }, tr('ใช้โหมดปลอดภัยของแต่ละ CLI เท่านั้น (ไม่ปิด sandbox) · session ที่รันอยู่ไม่เปลี่ยน · ปิดแล้วจะใช้ค่าเริ่มต้นของ CLI')),
+    h('button', { type: 'button', class: 'pri', onclick: saveAutoApprove }, tr('บันทึก')))
   const io = h('input', { type: 'checkbox' })
   io.checked = !!p.idleIdeas
   const im = h('input', { type: 'number', min: 10, max: 1440, step: 5, value: p.idleMinutes || 30 })

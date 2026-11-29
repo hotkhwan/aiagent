@@ -180,6 +180,9 @@ func NewService(store *Store, col *Collector, auditor *audit.Logger) *Service {
 			return p.Defaults.Codex
 		}
 	}
+	if col != nil && col.AutoApprove == nil && store != nil {
+		col.AutoApprove = func() bool { return s.LoadPolicy().AutoApproveStart }
+	}
 	if col != nil && col.ModelDefaults == nil && store != nil {
 		col.ModelDefaults = func() ModelDefaults { return s.LoadPolicy().Defaults }
 	}
@@ -515,6 +518,7 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Post("/policy", s.handleSetPolicy)
 	api.Post("/policy/defaults", s.handleSetModelDefaults)
 	api.Post("/policy/model", s.handleSetMainModel)
+	api.Post("/policy/autoapprove", s.handleSetAutoApprove)
 	api.Post("/policy/idle", s.handleSetIdle)
 	api.Post("/codex/model", s.handleCodexModel)
 	api.Post("/reviews/:id/view", s.handleReviewTicket)
@@ -1243,6 +1247,25 @@ func (s *Service) handleSetModelDefaults(c fiber.Ctx) error {
 		if err == nil && s.Collector != nil {
 			s.Collector.invalidate()
 		}
+		return fiber.Map{"policy": p}, err
+	})
+}
+
+// handleSetAutoApprove switches whether new sessions start in the CLI's safe
+// auto-approve mode. Admin only; running sessions are not touched.
+func (s *Service) handleSetAutoApprove(c fiber.Ctx) error {
+	if identity(c).Role != RoleAdmin {
+		return c.Status(fiber.StatusForbidden).JSON(failEnv("AIAGENT_ADMIN_ONLY", "ต้องใช้ token ของ admin"))
+	}
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := c.Bind().Body(&body); err != nil || body.Enabled == nil {
+		return c.Status(fiber.StatusBadRequest).JSON(failEnv("AIAGENT_BAD_REQUEST", `expected {"enabled": true|false}`))
+	}
+	on := *body.Enabled
+	return s.mutate(c, "aiagent.autoApproveStart", []string{fmt.Sprint(on)}, func() (any, error) {
+		p, err := s.SetAutoApproveStart(on)
 		return fiber.Map{"policy": p}, err
 	})
 }
