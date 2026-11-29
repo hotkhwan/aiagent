@@ -40,11 +40,11 @@ set --
 # user, the settings above and the firewall.
 set -- "$@" --permission-mode auto
 
-# The admin's model; a user cannot choose one.
+# The admin's room default model (claudeNew); users without Business Mode cannot change it.
 model() {
 	local m
-	m=$(head -c 60 /run/aiagent-room/model 2>/dev/null)
-	[[ "$m" =~ ^[a-z0-9-]+$ ]] || m=opus
+	m=$(head -c 64 /run/aiagent-room/model 2>/dev/null)
+	[[ "$m" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]] || m=claude-haiku-5-5
 	printf %s "$m"
 }
 signed_in() { claude auth status >/dev/null 2>&1; }

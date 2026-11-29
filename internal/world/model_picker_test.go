@@ -147,9 +147,8 @@ func TestCodexModelRejectsUnknownAndReportsHome(t *testing.T) {
 	if got := e.svc.LoadPolicy().CodexDefaultModel; got != "gpt-6-luna" {
 		t.Fatalf("stored = %q", got)
 	}
-	// the auto-downgrade field is a different thing and stays as it was
-	if got := e.svc.LoadPolicy().CodexModel; got != defaultPolicy().CodexModel {
-		t.Fatalf("codexModel changed to %q", got)
+	if got := e.svc.LoadPolicy().Defaults.Codex; got != "gpt-6-luna" {
+		t.Fatalf("defaults.codex = %q", got)
 	}
 }
 

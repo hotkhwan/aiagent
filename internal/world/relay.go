@@ -133,7 +133,8 @@ var ModelAliases = []string{"opus", "sonnet", "haiku", "fable"}
 // command through the session's normal channel (agcmd or relay). Only the
 // fixed aliases are accepted, so this cannot carry any other command.
 func (c *Collector) SetModel(ctx context.Context, id, alias string) (string, error) {
-	if !claudeModelRE.MatchString(alias) {
+	alias = strings.TrimSpace(alias)
+	if err := c.ValidateModel("claude", alias); err != nil {
 		return "", &APIError{400, "AIAGENT_BAD_MODEL", "โมเดลต้องเป็นหนึ่งใน " + strings.Join(ModelAliases, ", ") + " หรือรหัสโมเดล Claude แบบเต็ม (claude-haiku-5-5)"}
 	}
 	snap := c.Snapshot(ctx)

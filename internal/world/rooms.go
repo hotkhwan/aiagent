@@ -1,15 +1,14 @@
 // internal/world/rooms.go
 //
-// The model every room runs. Users cannot choose it: rooms start with the
-// model named in a root-owned file (agent-loop.sh passes it to claude), the
-// model route is closed to them, and only a short list of slash commands may
-// be typed into their agent. The admin sets one rule: the latest Opus, and the
-// economy model while the account's weekly usage is above a threshold.
+// User rooms and Business Mode. Each room starts its initial Claude session
+// with the admin's configured claudeNew default written to /run/aiagent-room/model
+// (read by agent-loop.sh). Automatic weekly-usage model downgrade is gone:
+// rooms are never restarted or switched on quota readings.
 //
-// Usage is what Claude Code reported to a status line, never an estimate; with
-// no reading the rooms stay on the main model. A room is switched by
-// restarting its agent, which continues the same conversation, and only while
-// that agent is idle.
+// When Business Mode is enabled for a given AI provider, users may manage their
+// own login and choose their own model for that provider; otherwise only the
+// admin can change models and only a short allowlist of slash commands may be
+// typed into a user's agent.
 package world
 
 import (
@@ -23,22 +22,17 @@ import (
 	"unicode"
 
 	"github.com/gofiber/fiber/v3"
-
-	"github.com/hotkhwan/aiagent/internal/audit"
 )
 
 const (
-	roomsFile      = "rooms.json"
-	roomMainModel  = "opus" // the CLI's alias for the latest Opus
-	roomLowModel   = "claude-haiku-5-5"
-	roomRestoreGap = 5
-	weeklyMinutes  = 10080
-	roomQuiet      = time.Minute
+	roomsFile     = "rooms.json"
+	weeklyMinutes = 10080
 )
 
 // BusinessPolicy controls whether room users can sign into their own AI
-// accounts per provider (Claude, Codex, Gemini/Antigravity). When disabled
-// (overall or per provider), rooms fall back to the admin's shared account.
+// accounts and choose their own model per provider (Claude, Codex,
+// Gemini/Antigravity). When disabled (overall or per provider), rooms fall
+// back to the admin's shared account and default model.
 type BusinessPolicy struct {
 	Enabled bool `json:"enabled"`
 	Claude  bool `json:"claude"`
@@ -47,7 +41,7 @@ type BusinessPolicy struct {
 }
 
 // Allows reports whether Business Mode allows users to manage their own login
-// for provider.
+// and choose their own model for provider.
 func (b BusinessPolicy) Allows(provider string) bool {
 	if !b.Enabled {
 		return false
@@ -63,25 +57,37 @@ func (b BusinessPolicy) Allows(provider string) bool {
 	return false
 }
 
-// RoomPolicy is the admin's rule for the rooms' model and Business Mode.
+// RoomPolicy holds the admin's Business Mode settings for user rooms. Legacy
+// weekly auto-downgrade fields in older rooms.json files are ignored on load.
 type RoomPolicy struct {
-	Enabled   bool           `json:"enabled"`
-	WeeklyPct float64        `json:"weeklyPct"`
-	Business  BusinessPolicy `json:"business"`
+	Business BusinessPolicy `json:"business"`
 }
 
 func (s *Service) loadRoomPolicy() RoomPolicy {
-	p := RoomPolicy{Enabled: true, WeeklyPct: 80}
+	var p RoomPolicy
 	if b, err := os.ReadFile(filepath.Join(s.Store.dir, roomsFile)); err == nil {
 		_ = json.Unmarshal(b, &p)
 	}
 	return p
 }
 
-func (s *Service) saveRoomPolicy(p RoomPolicy) error {
-	if !(p.WeeklyPct >= 10 && p.WeeklyPct <= 99) {
-		return ErrBadRequest("เกณฑ์รายสัปดาห์ต้องเป็น 10-99%")
+// businessForUser returns the active BusinessPolicy for a non-admin caller.
+func (s *Service) businessForUser(_ Identity) BusinessPolicy {
+	if p := s.loadRoomPolicy().Business; p.Enabled {
+		return p
 	}
+	if s.Collector != nil && s.Collector.IsUserRoom {
+		if b, err := os.ReadFile("/run/aiagent-room/business.json"); err == nil {
+			var p BusinessPolicy
+			if json.Unmarshal(b, &p) == nil {
+				return p
+			}
+		}
+	}
+	return BusinessPolicy{}
+}
+
+func (s *Service) saveRoomPolicy(p RoomPolicy) error {
 	b, err := json.Marshal(p)
 	if err != nil {
 		return err
@@ -93,31 +99,8 @@ func (s *Service) saveRoomPolicy(p RoomPolicy) error {
 	return os.Rename(tmp, filepath.Join(s.Store.dir, roomsFile))
 }
 
-// roomModel decides the model from the weekly reading. The switch back waits
-// for a few points less, so a reading on the line does not flap.
-func roomModel(p RoomPolicy, weekly float64, known bool, current string) string {
-	return roomModelFor(p, roomMainModel, weekly, known, current)
-}
-
-func roomModelFor(p RoomPolicy, mainModel string, weekly float64, known bool, current string) string {
-	if mainModel == "" {
-		mainModel = roomMainModel
-	}
-	if !p.Enabled || !known {
-		return mainModel
-	}
-	limit := p.WeeklyPct
-	if current == roomLowModel {
-		limit -= roomRestoreGap
-	}
-	if weekly > limit {
-		return roomLowModel
-	}
-	return mainModel
-}
-
 // weeklyUsage is the freshest actual 7-day reading of this service and the
-// rooms, which share one account.
+// rooms, reported for visibility only (never used to switch models).
 func (s *Service) weeklyUsage(ctx context.Context) (float64, bool) {
 	var best *Quota
 	consider := func(qs []Quota) {
@@ -156,7 +139,29 @@ func (s *Service) roomNames() []string {
 }
 
 func (o *OSUsers) modelPath() string    { return filepath.Join(o.ModelDir, "model") }
+func (o *OSUsers) defaultsPath() string { return filepath.Join(o.ModelDir, "defaults.json") }
 func (o *OSUsers) businessPath() string { return filepath.Join(o.ModelDir, "business.json") }
+
+func (s *Service) writeRoomModel(model string, defs ModelDefaults) {
+	if s.OSUsers == nil || s.OSUsers.ModelDir == "" {
+		return
+	}
+	if !modelIDRE.MatchString(model) {
+		model = DefaultClaudeNewModel
+	}
+	tmp := s.OSUsers.modelPath() + ".tmp"
+	if err := os.WriteFile(tmp, []byte(model+"\n"), 0o644); err != nil {
+		log.Printf("room model: %v", err)
+	} else if err := os.Rename(tmp, s.OSUsers.modelPath()); err != nil {
+		log.Printf("room model: %v", err)
+	}
+	if raw, err := json.Marshal(defs); err == nil {
+		dtmp := s.OSUsers.defaultsPath() + ".tmp"
+		if err := os.WriteFile(dtmp, append(raw, '\n'), 0o644); err == nil {
+			_ = os.Rename(dtmp, s.OSUsers.defaultsPath())
+		}
+	}
+}
 
 func (s *Service) writeBusinessFile(b BusinessPolicy) {
 	if s.OSUsers == nil || s.OSUsers.ModelDir == "" {
@@ -203,100 +208,17 @@ func (o *OSUsers) currentModel() (string, time.Time) {
 	return strings.TrimSpace(string(b)), fi.ModTime()
 }
 
-func modelMatches(have, want string) bool {
-	family := func(m string) string {
-		for _, f := range claudeFamilies {
-			if strings.Contains(m, f) {
-				return f
-			}
-		}
-		return m
-	}
-	return family(have) == family(want)
-}
-
-// needsModel says whether a room's session must be restarted to run want.
-// After a restart the last reply is older than the process, so a session is
-// not restarted again before it has answered on the new model.
-func needsModel(ss Session, want string, changed time.Time) bool {
-	if !ss.Live || ss.StartedAt == nil {
-		return false
-	}
-	if ss.StartedAt.Before(changed) {
-		return true
-	}
-	return ss.Model != "" && !modelMatches(ss.Model, want) && ss.LastEventAt != nil && ss.LastEventAt.After(*ss.StartedAt)
-}
-
-// applyRoomModel runs once a minute.
-func (s *Service) applyRoomModel(ctx context.Context, now time.Time) {
-	o := s.OSUsers
-	cur, changed := o.currentModel()
-	weekly, known := s.weeklyUsage(ctx)
-	main := roomMainModel
-	if m := s.LoadPolicy().Model; claudeModelRE.MatchString(m) {
-		main = m
-	}
-	want := roomModelFor(s.loadRoomPolicy(), main, weekly, known, cur)
-	if want != cur {
-		rec := audit.Record{Event: "intent", RPC: "aiagent.roomModel", AdminSub: "policy", ParamsHash: paramsHash(want)}
-		if err := s.Auditor.Write(rec); err != nil {
-			return
-		}
-		tmp := o.modelPath() + ".tmp"
-		if err := os.WriteFile(tmp, []byte(want+"\n"), 0o644); err != nil {
-			log.Printf("room model: %v", err)
-			return
-		}
-		if err := os.Rename(tmp, o.modelPath()); err != nil {
-			log.Printf("room model: %v", err)
-			return
-		}
-		_, changed = o.currentModel()
-	}
-	for _, name := range s.roomNames() {
-		for _, ss := range s.instance(ctx, name).sessions {
-			if ss.DispatchVia != name || !needsModel(ss, want, changed) {
-				continue
-			}
-			quiet := ss.LastEventAt == nil || now.Sub(*ss.LastEventAt) > roomQuiet
-			if ss.Status != StatusIdle || !quiet {
-				continue
-			}
-			uctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			out, err := o.Runner.Run(uctx, "systemctl", "restart", "aiagent-user-tmux@"+name+".service")
-			cancel()
-			if err != nil {
-				log.Printf("room %s: %s", name, truncateRunes(string(out), 200))
-			}
-			break
-		}
-	}
-}
-
-// StartRooms keeps the rooms on the admin's model.
+// StartRooms publishes the default room model and Business Mode files and
+// starts the room helper loops. It never switches running rooms on quota usage.
 func (s *Service) StartRooms(ctx context.Context) {
 	if s.OSUsers == nil {
 		return
 	}
+	defs := s.LoadPolicy().Defaults
+	s.writeRoomModel(defs.ClaudeNew, defs)
 	s.writeBusinessFile(s.loadRoomPolicy().Business)
 	s.StartRoomCaptures(ctx)
 	s.StartAdminList(ctx)
-	go func() {
-		t := time.NewTicker(time.Minute)
-		defer t.Stop()
-		s.applyRoomModel(ctx, time.Now())
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				if s.Store.Enabled() {
-					s.applyRoomModel(ctx, time.Now())
-				}
-			}
-		}
-	}()
 }
 
 // userCommands are the slash commands a user may type into their agent. The
@@ -336,7 +258,10 @@ func (s *Service) handleRooms(c fiber.Ctx) error {
 		return hidden(c)
 	}
 	model, _ := s.OSUsers.currentModel()
-	m := fiber.Map{"policy": s.loadRoomPolicy(), "model": model, "lowModel": roomLowModel}
+	if model == "" {
+		model = s.LoadPolicy().Defaults.ClaudeNew
+	}
+	m := fiber.Map{"policy": s.loadRoomPolicy(), "model": model}
 	if w, ok := s.weeklyUsage(c.Context()); ok {
 		m["weekly"] = w
 	}
