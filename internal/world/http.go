@@ -4,7 +4,8 @@
 //
 //	GET  /aiagent                      the AI Agent World page (404 while disabled)
 //	GET  /aiagent/api/snapshot         token
-//	GET  /aiagent/api/events           token — server-sent events: what changed, never what it says (events.go)
+//	GET  /aiagent/api/events           token or ?ticket= — server-sent events: what changed, never what it says (events.go)
+//	POST /aiagent/api/events/ticket    token — one-time ticket for browser EventSource (events.go)
 //	POST /aiagent/api/preview/ticket   token — {room} → one-time link to a room's page
 //	GET  /aiagent/api/sessions/:id     token — session + tool timeline
 //	GET  /aiagent/api/runs/:id/log     token — agcmd eng run notes (tail)
@@ -247,7 +248,24 @@ func (s *Service) gate(c fiber.Ctx) error {
 	// in: anyone on this machine can name any visitor address (clientAddr),
 	// and could otherwise lock the owner out by guessing under theirs. Only
 	// wrong tokens are counted.
-	who, ok := s.Store.Identify(c.Get(TokenHeader))
+	var (
+		who        Identity
+		tokenSum   [32]byte
+		ok         bool
+		usedTicket bool
+		ticketAs   string
+	)
+	if tok := c.Get(TokenHeader); tok != "" {
+		tokenSum = sha256.Sum256([]byte(tok))
+		who, ok = s.Store.IdentifyHash(tokenSum)
+	} else if c.Method() == fiber.MethodGet && c.Path() == apiPrefix+"/events" {
+		if tk, got := s.takeEventTicket(c.Query("ticket")); got {
+			who, ok = s.Store.IdentifyHash(tk.tokenSum)
+			if ok {
+				tokenSum, usedTicket, ticketAs = tk.tokenSum, true, tk.as
+			}
+		}
+	}
 	if !ok {
 		now := time.Now()
 		ip := clientAddr(c)
@@ -259,6 +277,11 @@ func (s *Service) gate(c fiber.Ctx) error {
 	}
 	c.Set("X-Content-Type-Options", "nosniff")
 	c.Locals("identity", who)
+	c.Locals("tokenSum", tokenSum)
+	if usedTicket {
+		c.Locals("eventTicket", true)
+		c.Locals("eventAs", ticketAs)
+	}
 	if who.Role != RoleAdmin && !s.userMay(c) {
 		return c.Status(fiber.StatusForbidden).JSON(failEnv("AIAGENT_ADMIN_ONLY", "ต้องใช้ token ของ admin"))
 	}
@@ -434,6 +457,7 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Get("/preview/capture/wanted", s.handleCaptureWanted)
 	api.Post("/preview/capture/result", s.handleCaptureResult)
 	api.Get("/snapshot", s.handleSnapshot)
+	api.Post("/events/ticket", s.handleEventTicket)
 	api.Get("/events", s.handleEvents)
 	api.Get("/sessions/:id", s.handleSession)
 	api.Get("/runs/:id/log", s.handleRunLog)

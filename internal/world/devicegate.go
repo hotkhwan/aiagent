@@ -32,7 +32,7 @@ var deviceRoutes = map[string][]string{
 	"PUT":    {`/faces/(account|settings)`, `/faces/sessions/[A-Za-z0-9-]+`},
 	"DELETE": {`/faces/account`, `/faces/sessions/[A-Za-z0-9-]+`},
 	"POST": {
-		`/messages`, `/uploads`, `/preview/ticket`, `/push/devices`, `/push/devices/remove`,
+		`/events/ticket`, `/messages`, `/uploads`, `/preview/ticket`, `/push/devices`, `/push/devices/remove`,
 		`/connect/pair/cancel`, `/connect/devices/[0-9a-f]{12}/revoke`,
 		`/sessions/[A-Za-z0-9-]+/(message|stop|name|look|answer|model|resume|pending/cancel)`,
 		`/reviews/[A-Za-z0-9._-]+/(view|compose|decision)`,
