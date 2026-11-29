@@ -2274,7 +2274,7 @@ function sessionHeader (sess) {
         (sess.subAgents || []).length
         ? h('button', { type: 'button', class: 'pill work subToggle' + (st.subsOpen ? ' on' : ''), 'aria-expanded': String(!!st.subsOpen), onclick: () => { st.subsOpen = !st.subsOpen; st.inspKey = ''; renderInspector() } }, '+' + sess.subAgents.length + ' sub-agent ' + (st.subsOpen ? '▴' : '▾'))
         : null),
-      modelRow(sess)),
+      modelRow(sess), modeSwitch(sess)),
     st.subsOpen ? subCards(sess) : null,
     ...openReviewsOf(sess.sessionId).map(r => h('button', { type: 'button', class: 'revAlert', onclick: () => openReview(r.id) }, h('b', null, tr('🧪 รอคุณตรวจงาน')), h('span', null, r.title), h('em', null, tr('เปิดตรวจ →')))),
     promptBox(sess),
@@ -2892,6 +2892,28 @@ function modelName (id) {
   if (m) return m[1][0].toUpperCase() + m[1].slice(1) + ' ' + m[2] + (m[3] && m[3].length < 3 ? '.' + m[3] : '')
   if (/^[a-z]+$/.test(id)) return id[0].toUpperCase() + id.slice(1)
   return id
+}
+
+// Shift+Tab in the session's own pane, the admin's way to put the mode back after a
+// session was recreated. Shown only where the message box works (live, typed into
+// through tmux), and never for a protected session, which the service refuses.
+function modeSwitch (sess) {
+  if (isUser() || !sess.live || !sess.messageVia || sess.readOnly || sess.protected) return null
+  const btn = h('button', { type: 'button', class: 'ghost', title: tr('ส่ง Shift+Tab เข้า session นี้ครั้งเดียว'), onclick: () => switchMode(sess, btn) }, tr('สลับโหมด (Shift+Tab)'))
+  const note = sess.runtimeType === 'agyCli' ? tr('Antigravity: กดแล้วสลับ accept-edits → auto → plan')
+    : sess.runtimeType === 'codexCli' ? tr('Codex: ปุ่มนี้สลับ plan mode ไม่ใช่โหมดการอนุมัติ')
+      : tr('Claude Code: สลับโหมดสิทธิ์ของ Claude Code ตามที่ CLI กำหนด')
+  return h('div', { class: 'modelRow' }, btn, h('small', { class: 'note' }, note))
+}
+
+// one press; the button is off while the request runs, and the result is the toast
+async function switchMode (sess, btn) {
+  btn.disabled = true
+  try {
+    await act('/sessions/' + encodeURIComponent(sess.sessionId) + '/mode', { action: 'cycle' }, res => tr('โหมดตอนนี้: ') + (res.mode === 'unknown' ? tr('ไม่ทราบ') : res.mode || tr('ค่าเริ่มต้น')) + (res.footer ? ' · ' + res.footer : ''))
+  } finally {
+    btn.disabled = false
+  }
 }
 
 async function switchModel (sess, alias) {
