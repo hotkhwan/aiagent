@@ -31,6 +31,7 @@
 //	POST /aiagent/api/push/devices     token — {handle} from the phone app's relay (push.go)
 //	POST /aiagent/api/uploads          token — raw image or zip body → {path} for a message
 //	POST /aiagent/api/sessions/:id/model token — /model <opus|sonnet|haiku> via the session's channel
+//	POST /aiagent/api/sessions/:id/mode token (admin) — {action:"cycle"} presses Shift+Tab once in the session's pane
 //	POST /aiagent/api/sessions/:id/stop token — claude stop <id> (own bg session)
 //	                                   or agcmd restart <ws> (CLI in a agcmd pane);
 //	                                   interactive/foreign sessions are refused
@@ -503,6 +504,7 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Post("/sessions/:id/answer", s.handleSessionAnswer)
 	api.Post("/sessions/:id/name", s.handleSessionName)
 	api.Post("/sessions/:id/look", s.handleSessionLook)
+	api.Post("/sessions/:id/mode", s.handleSessionMode)
 	api.Post("/sessions/:id/admin", s.handleSessionAdmin)
 	s.mountFaces(api)
 	s.mountEnvironments(api)
