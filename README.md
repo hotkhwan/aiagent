@@ -185,7 +185,7 @@ from a checkout keeps the git update in 👤 Accounts as well.
 
 ## Phone app
 
-**AI Agent World** for iPhone (TestFlight beta; no Android release yet): see what waits for you (an agent's
+**AI Agent World** for iPhone and iPad (TestFlight beta; no Android release yet): see what waits for you (an agent's
 question, a blocked agent, a review), answer it, and command your agents by text,
 picture or voice, with a notification when one needs you or finishes. It talks to
 your own aiagent server; nothing passes through anyone else's except the push
