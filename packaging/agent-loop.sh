@@ -35,10 +35,20 @@ export CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1
 set --
 [ -f "$room/settings.json" ] && set -- --settings "$room/settings.json"
 
-# Nobody sits at a room's terminal to answer a permission prompt, so the CLI
-# decides itself (auto mode); what the room may touch is bounded by its OS
-# user, the settings above and the firewall.
-set -- "$@" --permission-mode auto
+# autoapprove:begin
+# The admin's autoApproveStart switch, published by the service in
+# /run/aiagent-room/autoapprove ("0" = off). A missing, empty or unreadable
+# file means on, as before the switch existed.
+aa_file=${AIAGENT_AUTOAPPROVE_FILE:-/run/aiagent-room/autoapprove}
+autoapprove_on() { [ "$(head -c 1 "$aa_file" 2>/dev/null)" != 0 ]; }
+# autoapprove:end
+
+# Nobody sits at a room's terminal to answer a permission prompt, so while the
+# switch is on the CLI decides itself (auto mode); what the room may touch is
+# bounded by its OS user, the settings above and the firewall. The flag is
+# worked out again on every start (see the loop), so a change of the switch
+# reaches the next start of the CLI. A conversation that is continued may come
+# back in the mode it last had when the switch is off.
 
 # The admin's room default model (claudeNew); users without Business Mode cannot change it.
 model() {
@@ -64,7 +74,9 @@ settle() {
 		case "$screen" in
 		*"auto mode on"*) break ;;
 		*"Esc to cancel"* | *"Enter to confirm"* | *"esc to interrupt"*) ;; # a question or a turn: leave it
-		*"manual mode on"* | *"accept edits on"* | *"plan mode on"*) tmux send-keys -t "$TMUX_PANE" BTab ;;
+		# Shift+Tab toward auto mode only while the switch is on; with it off the
+		# CLI is up in the mode it chose, so stop waiting and go on
+		*"manual mode on"* | *"accept edits on"* | *"plan mode on"*) autoapprove_on && tmux send-keys -t "$TMUX_PANE" BTab || break ;;
 		esac
 	done
 	pid=$(pgrep -P "$1" -x claude | head -1)
@@ -90,17 +102,19 @@ boxtext() {
 		sed -n 's/^❯//p' | tail -n 1 | sed 's/\xc2\xa0//g; s/[[:space:]]//g'
 }
 while :; do
+	mode=()
+	autoapprove_on && mode=(--permission-mode auto)
 	if signed_in; then
 		settle $$ </dev/null >/dev/null 2>&1 &
 		if compgen -G "$HOME/.claude/projects/*/*.jsonl" >/dev/null; then
-			claude "$@" --model "$(model)" --continue || claude "$@" --model "$(model)" -n "$name"
+			claude "$@" "${mode[@]}" --model "$(model)" --continue || claude "$@" "${mode[@]}" --model "$(model)" -n "$name"
 		else
-			claude "$@" --model "$(model)" -n "$name"
+			claude "$@" "${mode[@]}" --model "$(model)" -n "$name"
 		fi
 	else
 		(until signed_in; do sleep 3; done; sleep 1; pkill -TERM -x -P $$ claude) </dev/null >/dev/null 2>&1 &
 		watcher=$!
-		claude "$@" --model "$(model)" -n "$name"
+		claude "$@" "${mode[@]}" --model "$(model)" -n "$name"
 		kill -- -"$watcher" 2>/dev/null || kill "$watcher" 2>/dev/null
 	fi
 	sleep 2

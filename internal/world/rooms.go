@@ -142,6 +142,9 @@ func (s *Service) roomNames() []string {
 func (o *OSUsers) modelPath() string    { return filepath.Join(o.ModelDir, "model") }
 func (o *OSUsers) defaultsPath() string { return filepath.Join(o.ModelDir, "defaults.json") }
 func (o *OSUsers) businessPath() string { return filepath.Join(o.ModelDir, "business.json") }
+func (o *OSUsers) autoApprovePath() string {
+	return filepath.Join(o.ModelDir, "autoapprove")
+}
 
 // roomFilesMu serializes the writes to /run/aiagent-room; each file goes
 // through writeFileAtomic, which makes its own temp file.
@@ -181,6 +184,25 @@ func (s *Service) writeBusinessFile(b BusinessPolicy) {
 	}
 }
 
+// writeRoomAutoApprove publishes the admin's autoApproveStart switch to the
+// launchers that start an agent outside spawnArgvForRole (packaging/agent-loop.sh
+// for a room's Claude, packaging/agent-box.sh for Codex and Antigravity): "1" or
+// "0". They read it at each start; a running session keeps its mode.
+func (s *Service) writeRoomAutoApprove(on bool) {
+	if s.OSUsers == nil || s.OSUsers.ModelDir == "" {
+		return
+	}
+	v := "0\n"
+	if on {
+		v = "1\n"
+	}
+	roomFilesMu.Lock()
+	defer roomFilesMu.Unlock()
+	if err := writeFileAtomic(s.OSUsers.autoApprovePath(), []byte(v), 0o644); err != nil {
+		log.Printf("room autoapprove: %v", err)
+	}
+}
+
 func (s *Service) restartRoomsForBusiness(ctx context.Context) {
 	o := s.OSUsers
 	if o == nil || o.Runner == nil {
@@ -214,8 +236,10 @@ func (s *Service) StartRooms(ctx context.Context) {
 	if s.OSUsers == nil {
 		return
 	}
-	defs := s.LoadPolicy().Defaults
+	pol := s.LoadPolicy()
+	defs := pol.Defaults
 	s.writeRoomModel(defs.ClaudeNew, defs)
+	s.writeRoomAutoApprove(pol.AutoApproveStart)
 	s.writeBusinessFile(s.loadRoomPolicy().Business)
 	s.StartRoomCaptures(ctx)
 	s.StartAdminList(ctx)
