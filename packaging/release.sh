@@ -8,8 +8,10 @@
 # darwin/amd64, linux/amd64 and linux/arm64 into
 # dist/aiagent_<ver>_<os>_<arch>.tar.gz, writes SHA256SUMS over the archives and
 # SHA256SUMS.sig (ed25519, base64) with the release key, checks every archive
-# the way an installed aiagent will, then tags v<ver>, pushes the tag and
-# publishes the GitHub release with the commits since the previous tag as notes.
+# the way an installed aiagent will, then tags v<ver>, pushes the tag, publishes
+# the GitHub release with the commits since the previous tag as notes, and
+# prunes older GitHub releases beyond $AIAGENT_KEEP_RELEASES (default 5) so
+# build archives do not accumulate (git tags and CHANGELOG.md are preserved).
 #
 # The private key: $AIAGENT_RELEASE_KEY, default
 # ~/.aiagent-keys/aiagent-release-ed25519.pem. Its public half is compiled into
@@ -92,3 +94,12 @@ git -C "$root" tag -a "$tag" -m "aiagent $ver"
 git -C "$root" push origin "$tag"
 gh release create "$tag" --repo hotkhwan/aiagent --title "aiagent $ver" --notes-file "$notes" "$dist"/aiagent_*.tar.gz "$dist/SHA256SUMS" "$dist/SHA256SUMS.sig"
 echo "released $tag"
+
+keep="${AIAGENT_KEEP_RELEASES:-5}"
+old_tags=$(gh release list --repo hotkhwan/aiagent --limit 100 --json tagName --jq '.[].tagName' | awk -v k="$keep" 'NR > k')
+if [ -n "$old_tags" ]; then
+	for old in $old_tags; do
+		gh release delete "$old" --repo hotkhwan/aiagent --yes
+		echo "pruned old release $old (kept newest $keep; git tag & CHANGELOG.md preserved)"
+	done
+fi

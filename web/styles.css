@@ -874,6 +874,11 @@ body[data-phase="night"] .roomInner .roomBg { filter: brightness(.86) saturate(.
 .sug { display: inline-flex; align-items: center; gap: 6px; max-width: 46%; padding: 4px 12px; border-radius: 999px; border: 1px solid #3A4570; background: #18203E; color: #D7DEFA; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .sug:hover { border-color: var(--brand) }
 .sug.first { border-color: rgba(0,220,130,.6); color: #CFF7E6 }
+.sug.retry { border-color: rgba(245,179,66,.75); background: rgba(245,179,66,.14); color: #FFE3A8 }
+.sug.retry:hover { border-color: #F5B342; background: rgba(245,179,66,.24) }
+.sug.cancel { border-color: rgba(244,114,132,.7); background: rgba(244,114,132,.14); color: #FFD0D8 }
+.sug.cancel:hover { border-color: var(--rose); background: rgba(244,114,132,.24) }
+.sugTag { font-weight: 700; flex-shrink: 0 }
 .sug kbd { padding: 0 5px; border-radius: 4px; background: rgba(0,220,130,.22); font-size: 11px; font-family: inherit }
 .policy label.polRow { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 13px }
 .policy input[type=number] { width: 64px; background: var(--sky); border: 1px solid var(--line); border-radius: 8px; padding: 3px 6px; color: inherit; font: inherit }

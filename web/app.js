@@ -1300,7 +1300,8 @@ function routeTo (act, roomKey, target) {
 const fxFor = { ask: 'fx-bang', sleep: 'fx-zz', lost: 'fx-q', think: 'fx-bulb', done: 'fx-check' }
 
 const chars = ['dev', 'tester', 'infra', 'deploy', 'research', 'designer']
-const stillChars = [...Array(9).keys()].map(i => 'cx-kid' + i)
+const stillChars = ['claude', 'codex', 'gemini'].map(x => 'cx-' + x)
+  .concat([...Array(9).keys()].map(i => 'cx-kid' + i))
   .concat(['bunny', 'cat', 'husky', 'panda', 'penguin', 'fox', 'bear', 'deer', 'elephant'].map(x => 'cx-' + x))
   .concat([...Array(24).keys()].map(i => 'cx-bot' + (i + 1)))
 const charPool = chars.concat(stillChars)
@@ -1831,12 +1832,14 @@ function drawSheetComposer () {
     return false
   }
   go.addEventListener('click', send)
-  foot.append(h('div', { class: 'spAsk' },
+  const sheetSug = h('div', { class: 'suggest', id: 'sheetSuggest', hidden: true })
+  foot.append(sheetSug, h('div', { class: 'spAsk' },
     h('button', { type: 'button', class: 'ghost clip', 'aria-label': tr('แนบรูป'), onclick: () => file.click() }, '📎'),
     thumbs, file,
     h('div', { class: 'spTa' }, ta),
     go))
   drawThumbs(thumbs)
+  drawSuggest()
 }
 
 function openScreenPop (key) {
@@ -2482,6 +2485,7 @@ function chatPanel (sess) {
     parts.push(h('div', { class: 'queued bad' },
       h('b', null, '⚠ ' + tr('ส่งข้อความที่รอไว้ไม่สำเร็จ — จะไม่ลองใหม่เอง')),
       h('span', null, serverText(p.lastError || '')),
+      p.message ? h('button', { type: 'button', class: 'ghost', onclick: () => resendStuck(sess, { kind: 'pending', text: p.message, pending: p }) }, tr('ส่งซ้ำ')) : null,
       h('button', { type: 'button', class: 'ghost', onclick: () => cancelPending(sess) }, tr('ล้างรายการ'))))
   }
   return h('div', { class: 'chat' }, parts)
@@ -2557,6 +2561,7 @@ function settleSending (id, msgs) {
   if (!msgs.some(m => m.role === 'user' && Date.parse(m.at) >= s.at - 5000 && key(m.text) === key(s.text))) return
   st.sending = null
   drawSending()
+  drawSuggest()
 }
 
 async function updateChat (force) {
@@ -2740,10 +2745,11 @@ async function sendChat (sess, ta, thumbs) {
       : r.delivery === 'held'
         ? sess.displayName + tr(' กำลังทำงานอยู่ — ข้อความอยู่ในคิวของ agent แล้ว จะอ่านเมื่อถึงคิว') + withPics
         : tr('ส่งถึง ') + sess.displayName + tr(' แล้ว (') + (r.via || '') + ')' + (r.delivery === 'acked' ? tr(' · ยืนยันจาก transcript') : '') + withPics)
-  if (!ok && st.sending === mine) { st.sending = null; drawSending() }
+  if (!ok && st.sending === mine) { st.sending = null; drawSending(); drawSuggest() }
   if (ok) {
     mine.sent = true
     drawSending()
+    drawSuggest()
     forgetSendId(ta)
     ta.value = ''
     clearPastes()
@@ -2756,6 +2762,7 @@ async function sendChat (sess, ta, thumbs) {
       // a message nobody saw arrive stays on screen, marked, until it shows up
       if (st.sending === mine && mine.delivery !== 'unknown') st.sending = null
       updateChat(true)
+      drawSuggest()
     }, 1500)
   }
   ta.focus()
@@ -2987,18 +2994,121 @@ function suggestFrom (text) {
   if (t) add(tr('สรุปสถานะล่าสุดให้หน่อย'))
   return out.slice(0, 4)
 }
-function drawSuggest () {
-  const box = $('suggest')
-  const list = composerSession() ? (st.suggest || []) : []
-  box.hidden = !list.length
-  box.replaceChildren(...list.map((v, i) => h('button', { type: 'button', class: 'sug' + (i === 0 ? ' first' : ''), title: i === 0 ? tr('กด Tab เพื่อใช้') : tr('คลิกเพื่อใช้'), onclick: () => useSuggest(v) }, i === 0 ? h('kbd', null, 'Tab') : '', v)))
+// stuckMessageOf returns an unconfirmed or failed message currently stuck on
+// session sid — either this browser's own unconfirmed send (st.sending with
+// delivery === 'unknown') or a server-held message whose send failed/unknown.
+function stuckMessageOf (sid) {
+  if (!sid) return null
+  const s = st.sending
+  if (s && s.sid === sid && s.sent && s.delivery === 'unknown') {
+    return { kind: 'sending', text: s.text, send: s }
+  }
+  const p = pendingOf(sid).find(x => x.state === 'failed' || x.state === 'unknown')
+  if (p) return { kind: 'pending', text: p.message || '', pending: p }
+  return null
 }
-function useSuggest (v) {
-  const ta = $('askText')
+
+async function resendStuck (sess, stuck) {
+  if (!sess || !stuck || !stuck.text) return
+  await onceFor('stuck:' + sess.sessionId, async () => {
+    const text = stuck.text
+    if (stuck.kind === 'pending') {
+      await api('/sessions/' + encodeURIComponent(sess.sessionId) + '/pending/cancel', { method: 'POST', body: {} }).catch(() => {})
+    }
+    const mine = st.sending = { sid: sess.sessionId, text, sent: false, at: Date.now() }
+    drawSending()
+    drawSuggest()
+    const ok = await act('/sessions/' + encodeURIComponent(sess.sessionId) + '/message', { message: text, sendId: newSendId(), resend: true }, r => r.queued
+      ? sess.displayName + tr(' กำลังทำงานอยู่ — เก็บข้อความไว้ให้แล้ว จะส่งเองเมื่อว่าง')
+      : (mine.delivery = r.delivery) === 'unknown'
+        ? tr('พิมพ์ส่งให้ ') + sess.displayName + tr(' แล้ว')
+        : r.delivery === 'held'
+          ? sess.displayName + tr(' กำลังทำงานอยู่ — ข้อความอยู่ในคิวของ agent แล้ว จะอ่านเมื่อถึงคิว')
+          : tr('ส่งถึง ') + sess.displayName + tr(' แล้ว (') + (r.via || '') + ')' + (r.delivery === 'acked' ? tr(' · ยืนยันจาก transcript') : ''))
+    if (!ok && st.sending === mine) {
+      // Keep the message marked as stuck so the user can still retry or cancel.
+      mine.sent = true
+      mine.delivery = 'unknown'
+      drawSending()
+      drawSuggest()
+      return
+    }
+    if (ok) {
+      mine.sent = true
+      drawSending()
+      drawSuggest()
+      setTimeout(() => {
+        if (st.sending === mine && mine.delivery !== 'unknown') st.sending = null
+        updateChat(true)
+        drawSuggest()
+      }, 1500)
+    }
+  })
+}
+
+async function cancelStuck (sess, stuck) {
+  if (!sess || !stuck) return
+  if (stuck.kind === 'sending') {
+    if (st.sending === stuck.send) st.sending = null
+    drawSending()
+    drawSuggest()
+    toast(tr('ยกเลิกข้อความที่ค้างแล้ว'))
+    return
+  }
+  await act('/sessions/' + encodeURIComponent(sess.sessionId) + '/pending/cancel', {}, r => tr('ยกเลิกแล้ว ') + (r.cancelled || 0) + tr(' ข้อความ'))
+  drawSuggest()
+}
+
+function suggestChips (sess, list, targetTa) {
+  const chips = []
+  const stuck = sess ? stuckMessageOf(sess.sessionId) : null
+  if (stuck) {
+    const preview = stuck.text ? (stuck.text.length > 36 ? stuck.text.slice(0, 36) + '…' : stuck.text) : ''
+    if (stuck.text) {
+      chips.push(h('button', {
+        type: 'button',
+        class: 'sug retry',
+        title: tr('ส่งข้อความที่ค้างซ้ำ: ') + stuck.text,
+        onclick: () => resendStuck(sess, stuck)
+      }, h('span', { class: 'sugTag' }, '↻'), tr('ส่งซ้ำ') + (preview ? ' · ' + preview : '')))
+    }
+    chips.push(h('button', {
+      type: 'button',
+      class: 'sug cancel',
+      title: tr('ยกเลิกข้อความที่ค้างไว้'),
+      onclick: () => cancelStuck(sess, stuck)
+    }, h('span', { class: 'sugTag' }, '✕'), tr('ยกเลิกข้อความที่ค้าง')))
+  }
+  for (let i = 0; i < list.length; i++) {
+    const v = list[i]
+    chips.push(h('button', {
+      type: 'button',
+      class: 'sug' + (i === 0 ? ' first' : ''),
+      title: i === 0 ? tr('กด Tab เพื่อใช้') : tr('คลิกเพื่อใช้'),
+      onclick: () => useSuggest(v, targetTa)
+    }, i === 0 && !targetTa ? h('kbd', null, 'Tab') : '', v))
+  }
+  return chips
+}
+
+function drawSuggest () {
+  const sess = composerSession()
+  const list = sess ? (st.suggest || []) : []
+  const pairs = [[$('suggest'), null], [$('sheetSuggest'), $('panelPopFoot') ? $('panelPopFoot').querySelector('textarea') : null]]
+  for (const [box, ta] of pairs) {
+    if (!box) continue
+    const chips = suggestChips(sess, list, ta)
+    box.hidden = !chips.length
+    box.replaceChildren(...chips)
+  }
+}
+function useSuggest (v, targetTa) {
+  const ta = targetTa || $('askText')
   ta.value = v
   ta.focus()
   ta.setSelectionRange(v.length, v.length)
-  growText()
+  if (ta === $('askText')) growText()
+  else { ta.style.height = 'auto'; ta.style.height = Math.min(160, ta.scrollHeight + 2) + 'px' }
 }
 
 // ----- reviews: HTML pages agents file for the operator to check -----

@@ -1,0 +1,123 @@
+# Changelog
+
+All notable releases of **AI Agent World (`aiagent`)** are documented here.
+GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
+
+## v0.43.1 (2026-11-29)
+
+- feat(assets,web): add 3 chibi AI mascot character avatars (`cx-claude`, `cx-codex`, `cx-gemini`) to the character picker
+- feat(web): add retry (`↻ ส่งซ้ำ`) and cancel (`✕ ยกเลิกข้อความที่ค้าง`) badges in the composer suggestion bar for stuck unconfirmed or failed messages (desktop and mobile sheet)
+- chore(release): add `CHANGELOG.md` and keep only the latest 5 GitHub Releases with build binaries in `packaging/release.sh`
+
+## v0.43.0 (2026-11-29)
+
+- feat(world,web): Antigravity chat & delivery, worktree auto-mode sessions, Codex macOS live detection, reload update check, user logout & Business Mode (master + per-AI toggles)
+
+## v0.42.0 (2026-11-29)
+
+- feat(events,web): use browser `EventSource` with single-use SSE tickets for live updates
+
+## v0.41.0 (2026-11-29)
+
+- feat(events,http): push tasks, PM, and policy over SSE; stop 4s polling; add `no-transform` so Cloudflare does not inject scripts
+
+## v0.40.1 (2026-11-29)
+
+- fix(events): newest SSE stream takes the oldest slot; page indicates when falling back to polling
+
+## v0.40.0 (2026-11-29)
+
+- feat(events): live Server-Sent Events so the page refetches only what changed while keeping the reader's scroll position
+
+## v0.39.10 (2026-11-28)
+
+- fix(accounts): Antigravity sign-in works on macOS without `agent-box`
+
+## v0.39.9 (2026-11-28)
+
+- fix(ask): a blocked job's multi-tab dialog lists every tab from its state file
+
+## v0.39.8 (2026-11-28)
+
+- fix(relay): a blocked background job's open question is read off a relay opened by the snapshot
+
+## v0.39.7 (2026-11-28)
+
+- fix(send): never leave a message in an open dialog; queued messages wait for it; ask driver clears stray answer text
+
+## v0.39.6 (2026-11-28)
+
+- fix(relay): attach a background job by its job id rather than its session id prefix so messages reach jobs whose conversation moved to a new session id
+
+## v0.39.5 (2026-11-28)
+
+- fix(collector): read the full process list so live sessions on a busy Mac no longer look ended
+
+## v0.39.4 (2026-11-28)
+
+- fix(daemon): a stopped background job leaves the online list and the village
+
+## v0.39.3 (2026-11-27)
+
+- fix(reviews): review pages always stay light, send button scrolls into view after confirming, answered reviews leave the list without refresh
+
+## v0.39.2 (2026-11-27)
+
+- fix(web): framed review pages keep their light scheme; Accounts bar gets top, close, and sign out; admin's own role is shown and never changed
+
+## v0.39.1 (2026-11-27)
+
+- feat(web): admin role on every install, login QR only when asked for, jump bar in the Accounts window
+- fix(packaging): `aiagent-room-env` without seccomp-based hardening so room user exec no longer fails with `EPERM`
+
+## v0.39.0 (2026-11-27)
+
+- feat(prompt): Claude Code menus on screen can be picked from the web and the app
+- fix(security): close audit gaps across users, phones, lockouts, and rooms
+- fix(auth): no QR carries a token; retire `/connect/qr`
+- feat(channels): terminal and VS Code sessions can take web messages and permission answers through Claude Code channels behind `serve --channels` (off by default)
+- feat(environments): admin-only dev/uat/prod environments (dev+uat delivered to rooms, prod never)
+- feat(admin-list): follow interactive sessions across `/clear`, per-session admin toggle, fullstack duty
+- feat(auth): QR login for the web page and pairing QR for a new user token
+
+## v0.38.1 (2026-11-27)
+
+- fix(collector): a parked terminal no longer hides the background job it became
+
+## v0.38.0 (2026-11-27)
+
+- feat(cli): `aiagent gitlab-mr` reads a merge request's state with a vault token without printing it
+- feat(web): role badges on admin agent cards
+
+## v0.37.1 (2026-11-27)
+
+- fix(rooms): a pinned background job stays an admin after its conversation moves to a new session id
+
+## v0.37.0 (2026-11-27)
+
+- fix(world): a background session's `AskUserQuestion` can be seen and answered again
+- feat(rooms): admin is a room duty and the guard's admin list is explicit; every select is readable
+- feat(web): keep phone dialog to one screen; list and revoke paired phones in popup
+- feat(devices): give each paired phone its own revocable token
+- fix(pair): one live pairing code per token, ended when dialog closes, audited
+- fix(reviews): compare review checkout and home by real paths
+- docs & ci: English-first README, assets CC BY 4.0 provenance, security docs, multi-platform PR builds
+
+## v0.36.2 (2026-11-27)
+
+- fix(relay): do not start a relay while a terminal or VS Code process holds the session
+- feat(scan): add `govulncheck` and `trivy` runner with JSONL store
+
+## v0.36.1 (2026-11-27)
+
+- fix(web): a running task says when nobody is watching its agent
+- docs: add agent guidelines and skill configuration
+
+## v0.36.0 (2026-11-27)
+
+- feat(update): prebuilt releases with signed `SHA256SUMS`; admin bell installs newer releases without Go or a checkout
+- feat(faces): photo faces stored per token owner as metadata-free PNG
+- feat(serve): `--trusted-proxies` support for reverse proxies (`X-Forwarded-For`)
+- feat(connect): one-time 10-minute pairing code and public-URL playbook
+- feat(push): notifications carry the agent's character avatar
+- Earlier milestones (`v0.26.0`–`v0.35.0`): no double send, multi-question answers, room review previews, room duties, web self-update, macOS codesigning

@@ -68,3 +68,51 @@ func TestDraftKeepsWhatAPasteTokenStandsFor(t *testing.T) {
 		t.Errorf("setRangeText fires no input event: the paste handler must save the draft")
 	}
 }
+
+// When a message stays stuck as unconfirmed or failed, the suggestion bar must
+// offer badges to resend it or cancel it cleanly so the user is never stuck
+// with a permanent warning bubble.
+func TestStuckMessageOffersRetryAndCancelSuggestionBadges(t *testing.T) {
+	app := readWebFile(t, "app.js")
+	stuck := jsFunc(t, app, "stuckMessageOf")
+	for _, want := range []string{"s.delivery === 'unknown'", "pendingOf(sid)", "x.state === 'failed'", "x.state === 'unknown'"} {
+		if !strings.Contains(stuck, want) {
+			t.Errorf("stuckMessageOf must check %q", want)
+		}
+	}
+
+	chips := jsFunc(t, app, "suggestChips")
+	for _, want := range []string{"stuckMessageOf(", "sug retry", "resendStuck(sess, stuck)", "sug cancel", "cancelStuck(sess, stuck)"} {
+		if !strings.Contains(chips, want) {
+			t.Errorf("suggestChips must render %q for stuck messages", want)
+		}
+	}
+
+	resend := jsFunc(t, app, "resendStuck")
+	for _, want := range []string{"onceFor('stuck:'", "sendId: newSendId()", "resend: true", "drawSending()", "drawSuggest()"} {
+		if !strings.Contains(resend, want) {
+			t.Errorf("resendStuck must include %q", want)
+		}
+	}
+
+	cancel := jsFunc(t, app, "cancelStuck")
+	for _, want := range []string{"st.sending = null", "/pending/cancel", "drawSending()", "drawSuggest()"} {
+		if !strings.Contains(cancel, want) {
+			t.Errorf("cancelStuck must include %q", want)
+		}
+	}
+
+	if !strings.Contains(jsFunc(t, app, "settleSending"), "drawSuggest()") {
+		t.Errorf("settleSending must refresh suggestion badges once the stuck message settles")
+	}
+	if !strings.Contains(jsFunc(t, app, "sendChat"), "drawSuggest()") {
+		t.Errorf("sendChat must refresh suggestion badges when a send finishes or stays unconfirmed")
+	}
+
+	css := readWebFile(t, "styles.css")
+	for _, sel := range []string{".sug.retry", ".sug.cancel"} {
+		if !strings.Contains(css, sel) {
+			t.Errorf("styles.css must style %s", sel)
+		}
+	}
+}
