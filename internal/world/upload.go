@@ -19,6 +19,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -101,14 +102,29 @@ func isZip(b []byte) bool {
 		return false
 	}
 	var total uint64
+	seen := make(map[string]bool, len(r.File))
 	for _, f := range r.File {
 		if f.Mode()&os.ModeSymlink != 0 || !safeZipName(f.Name) {
 			return false
 		}
-		total += f.UncompressedSize64
-		if total > maxZipUnpacked {
+		// Only a regular file or a folder may be unpacked; a pipe, a device
+		// or a socket is refused whatever its name.
+		if t := f.Mode() & os.ModeType; t != 0 && t != os.ModeDir {
 			return false
 		}
+		// Compare before adding: the declared sizes are attacker-chosen and
+		// a Zip64 value near 2^64 would wrap the sum past the limit.
+		if f.UncompressedSize64 > maxZipUnpacked-total {
+			return false
+		}
+		total += f.UncompressedSize64
+		// Two names that clean to the same path, or differ only in case, would
+		// overwrite each other on a case-folding disk.
+		key := strings.ToLower(path.Clean(strings.TrimSuffix(f.Name, "/")))
+		if seen[key] {
+			return false
+		}
+		seen[key] = true
 	}
 	return total <= zipRatioFloor || total/uint64(len(b)) <= maxZipRatio
 }
@@ -121,7 +137,7 @@ func safeZipName(n string) bool {
 		return false
 	}
 	for _, part := range strings.Split(n, "/") {
-		if part == ".." {
+		if part == ".." || part == "." || strings.EqualFold(part, ".git") {
 			return false
 		}
 	}
