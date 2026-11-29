@@ -168,7 +168,7 @@ function showMenu (role) {
 // a vibe user: own agents only, no PM, no task board (the server refuses both)
 function isUser () { return !!st.me && st.me.role === 'user' }
 // st.as: the user whose workspace an admin is looking at
-function authHeaders () { return st.as ? { 'X-Aiagent-Token': st.token, 'X-Aiagent-As': st.as } : { 'X-Aiagent-Token': st.token } }
+function authHeaders (as) { as = st.as || as; return as ? { 'X-Aiagent-Token': st.token, 'X-Aiagent-As': as } : { 'X-Aiagent-Token': st.token } }
 function viewAs (name) {
   st.as = name
   st.snap = null; st.accSig = ''; st.models = null; st.sel = null
@@ -225,7 +225,7 @@ function previewLink (room, to) {
 async function api (path, opts) {
   const res = await fetch('/aiagent/api' + path, {
     method: (opts && opts.method) || 'GET',
-    headers: Object.assign(authHeaders(), opts && opts.body ? { 'Content-Type': 'application/json' } : {}),
+    headers: Object.assign(authHeaders(opts && opts.as), opts && opts.body ? { 'Content-Type': 'application/json' } : {}),
     body: opts && opts.body ? JSON.stringify(opts.body) : undefined,
     cache: 'no-store'
   })
@@ -2873,27 +2873,46 @@ async function switchModel (sess, alias) {
   await act('/sessions/' + encodeURIComponent(sess.sessionId) + '/model', { model: alias }, () => tr('เปลี่ยน ') + sess.displayName + tr(' เป็น ') + modelName(alias) + tr(' แล้ว'))
 }
 
-async function loadModels () {
-  if (st.models && Date.now() - st.models.at < 60000) return st.models
-  try { st.models = Object.assign({ at: Date.now() }, await api('/models')) } catch (e) { st.models = st.models || { claude: [], codex: [], at: 0 } }
+// room: the OS user whose Codex home the answer is about ('' = this service's own).
+// With --os-users every room runs its own Codex as its own user, so the admin's
+// request goes to that room's instance (X-Aiagent-As), which writes that user's home.
+async function loadModels (room) {
+  room = st.as ? '' : (room || '')
+  const key = st.models && st.models.room || ''
+  if (st.models && key === room && Date.now() - st.models.at < 60000) return st.models
+  try { st.models = Object.assign({ at: Date.now(), room }, await api('/models', { as: room })) } catch (e) { st.models = (st.models && key === room && st.models) || { claude: [], agy: [], codex: [], at: 0, room } }
   return st.models
+}
+
+// the room a session lives in, as seen from the admin's own list ('' = the service's own)
+function sessRoom (sess) {
+  return !st.as && sess.owner && sess.owner !== 'root' && sess.repoId === sess.owner ? sess.owner : ''
 }
 
 function modelRow (sess) {
   const row = h('div', { class: 'modelRow' }, h('span', { class: 'modelChip', title: sess.model || '' }, '🧠 ' + modelName(sess.model)))
   if (isUser()) { row.append(h('small', { class: 'note' }, tr('admin เป็นผู้กำหนด model'))); return row }
   const codex = sess.runtimeType === 'codexCli'
+  // Antigravity: never the Claude list, and nothing is typed into its pane
+  if (sess.runtimeType === 'agyCli') { row.append(h('small', { class: 'note' }, tr('model ของ Antigravity เลือกตอนเริ่ม session — เปลี่ยนระหว่างรันไม่ได้'))); return row }
   const can = sess.live && !codex && sess.messageVia
-  loadModels().then(ms => {
+  const room = codex ? sessRoom(sess) : ''
+  loadModels(room).then(ms => {
     if (codex) {
+      const where = room ? tr('ห้อง ') + room : tr('ของบริการหลัก')
       row.append(h('select', {
         'aria-label': tr('model เริ่มต้นของ Codex'),
+        title: where,
         onchange: async e => {
           const v = e.target.value
           e.target.value = ''
-          if (!v || !await confirmBox(tr('เปลี่ยน model เริ่มต้นของ Codex'), tr('Codex ที่รันอยู่เปลี่ยนจากภายนอกไม่ได้ — ค่านี้มีผลกับ session ใหม่ (~/.codex/config.toml)'), tr('เป็น ') + v, tr('เปลี่ยน'))) return
-          await act('/codex/model', { model: v }, () => tr('Codex session ใหม่จะใช้ ') + v)
+          if (!v || !await confirmBox(tr('เปลี่ยน model เริ่มต้นของ Codex'), tr('Codex ที่รันอยู่เปลี่ยนจากภายนอกไม่ได้ — ค่านี้มีผลกับ session ใหม่ (~/.codex/config.toml)') + ' · ' + where, tr('เป็น ') + v, tr('เปลี่ยน'))) return
+          try {
+            await api('/codex/model', { method: 'POST', body: { model: v }, as: room })
+            toast(tr('Codex ') + where + tr(' จะใช้ ') + v + tr(' — session ที่รันอยู่ยังใช้ model เดิมจนกว่าจะเริ่มใหม่'))
+          } catch (err) { if (err.message !== 'auth') toast(tr('ส่งไม่สำเร็จ: ') + err.message, true) }
           st.models = null
+          poll()
         }
       }, h('option', { value: '' }, tr('model เริ่มต้น: ') + (ms.codexDefault || '—')), ...(ms.codex || []).filter(m => m.id !== ms.codexDefault).map(m => h('option', { value: m.id }, m.label))))
     } else if (can) {
@@ -2927,7 +2946,7 @@ async function policyBox () {
   } catch (e) { return boxEl }
   const seenModels = new Set()
   const dl = h('datalist', { id: 'mainModelOpts' },
-    ...[...(ms.claude || []), ...(ms.codex || [])].filter(m => m && m.id && !seenModels.has(m.id) && seenModels.add(m.id)).map(m => h('option', { value: m.id }, m.label)))
+    ...[...(ms.claude || []), ...(ms.agy || []), ...(ms.codex || [])].filter(m => m && m.id && !seenModels.has(m.id) && seenModels.add(m.id)).map(m => h('option', { value: m.id }, m.label)))
   const mm = h('input', { type: 'text', list: 'mainModelOpts', maxlength: 64, placeholder: tr('ค่าเริ่มต้นของ CLI (เช่น opus, sonnet)'), value: p.model || '' })
   const saveMain = async () => {
     try {
