@@ -53,11 +53,12 @@ func (c *Collector) agySessions(ctx context.Context, tm tmuxState) []Session {
 			}
 		}
 		screen := c.paneScreen(ctx, w.session)
+		p := parsePrompt(screen)
 		switch {
 		case strings.Contains(screen, "not signed in"):
 			s.Title = "ยังไม่ได้ login"
-		case onDialog(screen):
-			s.Prompt = parsePrompt(screen)
+		case p != nil:
+			s.Prompt = p
 			s.Status, s.Title = StatusNeedsInput, "รอคำตอบในหน้าต่าง tmux"
 		case agyBusy(screen):
 			s.Status = StatusRunning

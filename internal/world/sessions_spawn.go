@@ -494,11 +494,12 @@ func (c *Collector) mergeManaged(ctx context.Context, sessions []Session, tm tmu
 			}
 		}
 		screen := c.paneScreen(ctx, m.TmuxSession)
+		p := parsePrompt(screen)
 		switch {
 		case m.Provider == "agy" && strings.Contains(screen, "not signed in"):
 			s.Title = "ยังไม่ได้ login"
-		case onDialog(screen):
-			s.Prompt = parsePrompt(screen)
+		case p != nil || (m.Provider != "agy" && onDialog(screen)):
+			s.Prompt = p
 			s.Status, s.Title = StatusNeedsInput, "รอคำตอบในหน้าต่าง tmux"
 		case m.Provider == "agy" && agyBusy(screen):
 			s.Status = StatusRunning
