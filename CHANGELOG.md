@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v0.44.1 (2026-11-29)
+
+- fix(world): a plain numbered list in an agy report (for example "1. ... 2. ...") is no longer taken for a menu, so the old "Needs answer" card no longer comes back after a real prompt is answered; a menu on an agy screen needs a cursor marker or a known permission question above it, and an agy session shows "needs answer" only for a real prompt
+
 ## v0.44.0 (2026-11-29)
 
 - fix(world,web): an admin keeps its own sessions visible to the mobile app and push (the Protected flag is now set only for non-admin callers; users still see stubs)
