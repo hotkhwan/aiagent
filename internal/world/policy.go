@@ -139,6 +139,13 @@ func (s *Service) LoadPolicy() Policy {
 	if b, err := os.ReadFile(s.policyPath()); err == nil {
 		_ = json.Unmarshal(b, &p)
 	}
+	// The file is hand-editable: a value that is not a model id never reaches
+	// argv (a leading dash would read as a flag). Dropped values are re-seeded.
+	for _, v := range []*string{&p.Defaults.ClaudeAdmin, &p.Defaults.ClaudeNew, &p.Defaults.Agy, &p.Defaults.Codex, &p.Model, &p.CodexDefaultModel} {
+		if !modelIDRE.MatchString(*v) {
+			*v = ""
+		}
+	}
 	if p.Defaults.ClaudeAdmin == "" && modelIDRE.MatchString(p.Model) {
 		p.Defaults.ClaudeAdmin = p.Model
 	}
