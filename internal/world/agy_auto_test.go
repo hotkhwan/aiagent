@@ -51,6 +51,16 @@ func (r *recRunner) Run(_ context.Context, _ string, args ...string) ([]byte, er
 	return nil, nil
 }
 
+// panicRunner stands in for a tmux runner that fails in the middle of the check.
+type panicRunner struct{}
+
+func (panicRunner) Run(context.Context, string, ...string) ([]byte, error) {
+	panic("tmux runner broke")
+}
+
+// syncAgyAuto runs the check inline, so a hook test sees its tmux calls at once.
+func syncAgyAuto(f func()) { f() }
+
 func TestAgyFooterModeReadsTheModeWord(t *testing.T) {
 	cases := map[string]string{
 		"accept-edits · gemini-4-hydrogen-medium · high": "accept-edits",
@@ -104,8 +114,8 @@ func TestAgyAutoCorrectsALandingOnPlanBackToAcceptEdits(t *testing.T) {
 
 func TestAgyAutoSpawnHookDoesNothingWhenPolicyOff(t *testing.T) {
 	r := &recRunner{screen: "accept-edits · gemini-4-hydrogen-medium · high\n"}
-	c := &Collector{TmuxPath: "tmux", Runner: r, Sleep: func(time.Duration) {}, AutoApprove: func() bool { return false }}
-	c.enableAgyAutoAfterSpawn(context.Background(), "aiagent-ws-test")
+	c := &Collector{TmuxPath: "tmux", Runner: r, Sleep: func(time.Duration) {}, AutoApprove: func() bool { return false }, agyAutoRunner: syncAgyAuto}
+	c.enableAgyAutoAfterSpawn("aiagent-ws-test")
 	if len(r.calls) != 0 {
 		t.Fatalf("tmux calls with autoApproveStart off = %v, want none", r.calls)
 	}
@@ -113,8 +123,8 @@ func TestAgyAutoSpawnHookDoesNothingWhenPolicyOff(t *testing.T) {
 
 func TestAgyAutoSpawnHookSendsNoKeyWithoutFooter(t *testing.T) {
 	r := &recRunner{screen: "starting agy\n"}
-	c := &Collector{TmuxPath: "tmux", Runner: r, Sleep: func(time.Duration) {}, AutoApprove: func() bool { return true }}
-	c.enableAgyAutoAfterSpawn(context.Background(), "aiagent-ws-test")
+	c := &Collector{TmuxPath: "tmux", Runner: r, Sleep: func(time.Duration) {}, AutoApprove: func() bool { return true }, agyAutoRunner: syncAgyAuto}
+	c.enableAgyAutoAfterSpawn("aiagent-ws-test")
 	for _, call := range r.calls {
 		if len(call) == 0 || call[0] != "capture-pane" {
 			t.Fatalf("tmux call %v, want only capture-pane while no footer shows", call)
@@ -123,4 +133,44 @@ func TestAgyAutoSpawnHookSendsNoKeyWithoutFooter(t *testing.T) {
 	if len(r.calls) == 0 {
 		t.Fatal("no capture-pane call with autoApproveStart on")
 	}
+}
+
+// The wait must not hold managedMu: while agy never shows a footer, another
+// user of the managed-sessions lock still gets it at once.
+func TestAgyAutoWaitDoesNotHoldManagedLock(t *testing.T) {
+	r := &recRunner{screen: "starting agy\n"}
+	release := make(chan struct{})
+	defer close(release)
+	c := &Collector{TmuxPath: "tmux", Runner: r, Sleep: func(time.Duration) { <-release }, AutoApprove: func() bool { return true }}
+
+	c.managedMu.Lock()
+	returned := make(chan struct{})
+	go func() {
+		c.enableAgyAutoAfterSpawn("aiagent-ws-test")
+		close(returned)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(2 * time.Second):
+		t.Fatal("enableAgyAutoAfterSpawn blocked the caller instead of returning")
+	}
+	c.managedMu.Unlock()
+
+	taken := make(chan struct{})
+	go func() {
+		c.managedMu.Lock()
+		c.managedMu.Unlock()
+		close(taken)
+	}()
+	select {
+	case <-taken:
+	case <-time.After(2 * time.Second):
+		t.Fatal("managedMu held while agy waits for its footer")
+	}
+}
+
+// A failure inside the check is contained: the caller never panics.
+func TestAgyAutoPanicIsContained(t *testing.T) {
+	c := &Collector{TmuxPath: "tmux", Runner: panicRunner{}, Sleep: func(time.Duration) {}, AutoApprove: func() bool { return true }, agyAutoRunner: syncAgyAuto}
+	c.enableAgyAutoAfterSpawn("aiagent-ws-test")
 }

@@ -64,6 +64,9 @@ type Collector struct {
 	// AutoApprove reports the admin's autoApproveStart switch (policy.json);
 	// nil means on (autoapprove.go).
 	AutoApprove func() bool
+	// agyAutoRunner runs the agy Auto-mode check off the request path; nil
+	// means a goroutine. Tests set it to run inline (agy_auto.go).
+	agyAutoRunner func(func())
 	// IsUserRoom marks a collector running inside a user room instance
 	// (--listen systemd), where un-overridden Claude spawns use claudeNew.
 	IsUserRoom bool

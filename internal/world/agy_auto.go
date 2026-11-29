@@ -23,6 +23,9 @@ const (
 	// footer may take to change after a key; agyAutoPoll is the step.
 	agyAutoWait = 20 * time.Second
 	agyAutoPoll = 500 * time.Millisecond
+	// agyAutoBudget caps the whole check: the footer wait, then the wait for
+	// the footer to change after Shift+Tab.
+	agyAutoBudget = 2 * agyAutoWait
 	// agyAutoBackPresses bounds the presses that return a plan landing to accept-edits.
 	agyAutoBackPresses = 2
 )
@@ -49,6 +52,9 @@ func agyFooterMode(screen string) string {
 // and returns that mode, or "" when the wait runs out.
 func agyFooterWait(ctx context.Context, read agyPaneRead, sleep func(time.Duration), skip string) string {
 	for i := 0; i < int(agyAutoWait/agyAutoPoll); i++ {
+		if ctx.Err() != nil {
+			return ""
+		}
 		if screen, err := read(ctx); err == nil {
 			if m := agyFooterMode(screen); m != "" && m != skip {
 				return m
@@ -109,20 +115,36 @@ func leavePlan(ctx context.Context, read agyPaneRead, send agyKeySend, sleep fun
 	logf("agy: could not leave plan mode; check the session")
 }
 
-// enableAgyAutoAfterSpawn runs enableAgyAutoMode on the agent window of a
-// session just started by CreateSession, when autoApproveStart is on.
-func (c *Collector) enableAgyAutoAfterSpawn(ctx context.Context, tmuxName string) {
+// enableAgyAutoAfterSpawn starts the Auto-mode check for an agy session just
+// created by CreateSession, when autoApproveStart is on. The check runs off the
+// request and takes no lock, so the wait never holds managedMu or the response.
+// Its budget is agyAutoBudget; a panic or error is logged and contained.
+func (c *Collector) enableAgyAutoAfterSpawn(tmuxName string) {
 	if !c.autoApproveOn() {
 		return
 	}
 	target := "=" + tmuxName + ":=agent"
-	read := func(ctx context.Context) (string, error) {
-		out, err := c.tmux(ctx, "capture-pane", "-p", "-t", target)
-		return out, err
+	run := func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Print("agy: auto mode check stopped by an error; session stays as started")
+			}
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), agyAutoBudget)
+		defer cancel()
+		read := func(ctx context.Context) (string, error) {
+			out, err := c.tmux(ctx, "capture-pane", "-p", "-t", target)
+			return out, err
+		}
+		send := func(ctx context.Context, key string) error {
+			_, err := c.tmux(ctx, "send-keys", "-t", target, key)
+			return err
+		}
+		enableAgyAutoMode(ctx, read, send, c.sleep, func(msg string) { log.Print(msg) })
 	}
-	send := func(ctx context.Context, key string) error {
-		_, err := c.tmux(ctx, "send-keys", "-t", target, key)
-		return err
+	if c.agyAutoRunner != nil {
+		c.agyAutoRunner(run)
+		return
 	}
-	enableAgyAutoMode(ctx, read, send, c.sleep, func(msg string) { log.Print(msg) })
+	go run()
 }
