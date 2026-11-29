@@ -148,6 +148,36 @@ func TestProtectedWorkspaceTakesNoWork(t *testing.T) {
 	}
 }
 
+// On a single host a user token must not type into a workspace whose live
+// session is protected, even when the workspace itself is not: the guard's
+// list is checked by the session behind the workspace, not by its name.
+func TestUserCannotMessageAPinnedSessionByWorkspaceName(t *testing.T) {
+	e := newEnv(t)
+	fakeProc(t, e.proc, "900", "1")
+	fakeProcPPID(t, e.proc, "4242", "777", "900")
+	writeFile(t, filepath.Join(e.home, ".claude", "sessions", "4242.json"), `{"pid":4242,"sessionId":"pinned-sess","cwd":"/home/dev/api","procStart":"777","status":"idle"}`)
+	e.runner.sessions = "api\t1\n"
+	e.runner.panes = "api\tagent\t1\tclaude\t900\n"
+	admin, err := e.store.Enable("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, user, err := e.store.AddUser("a", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.store.dir, protectedFile), []byte(`{"sessions":["pinned-sess"],"pinned":["pinned-sess"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"workspace":"api","message":"hi"}`
+	if code, m, _ := e.do(t, "POST", apiPrefix+"/messages", user, body); code != 403 {
+		t.Fatalf("user message to a pinned session = %d %v, want 403", code, m)
+	}
+	if code, m, _ := e.do(t, "POST", apiPrefix+"/messages", admin, body); code == 403 {
+		t.Fatalf("admin was refused: %v", m)
+	}
+}
+
 func TestWorkspacesShareOneTmuxSession(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "w.json")
 	write := func(s string) {
