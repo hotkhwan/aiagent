@@ -896,7 +896,9 @@ func (s *Service) handleUploadGet(c fiber.Ctx) error {
 
 func (s *Service) handleSessionModel(c fiber.Ctx) error {
 	if who := identity(c); who.Role != RoleAdmin {
-		if !s.businessForUser(who).Allows("claude") || s.protections(c.Context()).covers(c.Params("id")) {
+		// Business Mode counts only for an --os-users room user, as in handleCodexModel
+		roomUser := s.OSUsers != nil && who.OSUser != ""
+		if !roomUser || !s.businessForUser(who).Allows("claude") || s.protections(c.Context()).covers(c.Params("id")) {
 			return c.Status(fiber.StatusForbidden).JSON(failEnv("AIAGENT_ADMIN_ONLY", "ต้องใช้ token ของ admin"))
 		}
 	}

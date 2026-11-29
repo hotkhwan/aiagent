@@ -299,6 +299,29 @@ func TestModelDefaultsPermissionsBusinessModeAndAdmin(t *testing.T) {
 	}
 }
 
+// Business Mode on a host without OS users is a state file, not a room: a
+// token with no OS user must not change a Claude session's model through it,
+// the same as the Codex path refuses.
+func TestBusinessModeClaudeModelNeedsOSUsers(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.store.Enable("test"); err != nil {
+		t.Fatal(err)
+	}
+	_, user, _ := e.store.AddUser("bob", "")
+	const sid = "cccc3333-0000-0000-0000-000000000000"
+	fakeProcPPID(t, e.proc, "6001", "61", "1")
+	writeFile(t, filepath.Join(e.home, ".claude", "sessions", "6001.json"),
+		`{"pid":6001,"sessionId":"`+sid+`","cwd":"/home/dev/api","procStart":"61","kind":"bg","status":"idle"}`)
+	writeFile(t, filepath.Join(e.store.dir, roomsFile), `{"business":{"enabled":true,"claude":true,"codex":true,"agy":false}}`)
+
+	if code, _, raw := e.do(t, "POST", apiPrefix+"/sessions/"+sid+"/model", user, `{"model":"claude-sonnet-5-5"}`); code != 403 {
+		t.Fatalf("single-host user with Claude Business Mode POST /sessions/:id/model = %d %s, want 403", code, raw)
+	}
+	if code, _, _ := e.do(t, "POST", apiPrefix+"/codex/model", user, `{"model":"gpt-6.1-terra"}`); code != 403 {
+		t.Fatalf("single-host user with Codex Business Mode POST /codex/model = %d, want 403", code)
+	}
+}
+
 func TestModelDefaultsIDValidation(t *testing.T) {
 	e := newEnv(t)
 	admin, _ := e.store.Enable("test")
