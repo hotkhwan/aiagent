@@ -82,6 +82,32 @@ func TestRefreshKeepsTheReadersPlace(t *testing.T) {
 	}
 }
 
+// The owner could not tell the live stream from the poll: both showed nothing
+// (the mark hides while all is well), so a stream that never came up through
+// the tunnel looked the same as one that did (owner, 2026-11-29). The mark now
+// says so while the page is only polling. A hidden tab gives its stream back,
+// so tabs left open elsewhere do not hold the token's few stream slots.
+func TestPageShowsWhenItIsOnlyPolling(t *testing.T) {
+	app := readWebFile(t, "app.js")
+	conn := jsFunc(t, app, "renderConn")
+	if !strings.Contains(conn, "'conn ok poll'") || !strings.Contains(conn, "tr('ไม่สด · อัปเดตทุก 4 วิ')") {
+		t.Errorf("renderConn must say the page is polling when the stream is not up")
+	}
+	if !strings.Contains(conn, "st.ev.fails > 0") {
+		t.Errorf("the poll mark waits for a failed attempt, so a page load does not flash it")
+	}
+	if !strings.Contains(jsFunc(t, app, "ensureEvents"), "document.hidden") {
+		t.Errorf("a hidden tab must not open a stream")
+	}
+	if !strings.Contains(app, "if (document.hidden) stopEvents()") {
+		t.Errorf("a tab that goes hidden must close its stream")
+	}
+	css := readWebFile(t, "styles.css")
+	if !strings.Contains(css, ".conn.ok.poll") {
+		t.Errorf("styles.css must style the poll mark")
+	}
+}
+
 func authHeadersFn(t *testing.T, app string) string {
 	t.Helper()
 	i := strings.Index(app, "function authHeaders")
