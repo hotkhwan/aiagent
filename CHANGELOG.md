@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v0.44.5 (2026-11-29)
+
+- fix(web,world): the admin's Codex model choice no longer writes `~/.codex/config.toml` (the service's unit keeps it read-only on purpose, so the write always failed): it is stored in aiagent's own state (`codexDefaultModel`, validated) and passed as `-m` to the NEW Codex sessions aiagent starts; running sessions keep their model; `--model` is passed to a new Antigravity session only for an id `agy models` listed; a room session shown in the admin's list now carries its room (`room`), so the choice is sent to that room's own instance; the picker names its target (main service or a room) in its label and in every message
+
 ## v0.44.4 (2026-11-29)
 
 - fix(web,world): the model picker no longer offers an Antigravity session the Claude model list (it shows the model read-only and `GET /models` now lists the models `agy models` reports, cached and never blocking); the admin's Codex model choice for a room is sent to that room's own instance so it changes the room user's Codex config instead of the service's, and the message says which Codex it applies to and that running sessions keep their model until restarted
