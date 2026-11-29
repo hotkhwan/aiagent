@@ -88,10 +88,38 @@ var (
 	// ▔ is the top edge of the box Claude Code 2.1 draws a menu in
 	promptRuleRE = regexp.MustCompile(`^[\s─━—▔-]{8,}`)
 	promptTextRE = regexp.MustCompile(`(?i)^(type something|chat about this|other)\b`)
+	promptPermRE = regexp.MustCompile(`(?i)(run this command\?|requesting permission for:|do you want\b)`)
 )
 
+// hasPermQuestionAbove reports whether the lines immediately above a numbered
+// list (before any horizontal rule or prompt marker) contain a known permission
+// question.
+func hasPermQuestionAbove(lines []string, start int) bool {
+	seen := 0
+	for i := start - 1; i >= 0 && start-i <= 6 && seen < 4; i-- {
+		raw := lines[i]
+		if promptRuleRE.MatchString(raw) {
+			break
+		}
+		t := strings.TrimSpace(raw)
+		if t == "" {
+			continue
+		}
+		if strings.HasPrefix(t, "❯") {
+			break
+		}
+		seen++
+		if promptPermRE.MatchString(t) {
+			return true
+		}
+	}
+	return false
+}
+
 // parsePrompt reads the last numbered list on the screen. It returns nil when
-// the screen shows no question (onDialog) or no list that starts at 1.
+// the screen shows no question (onDialog), no list that starts at 1, or a plain
+// numbered list in the conversation/report with neither a cursor marker on an
+// option nor a known permission question directly above it.
 func parsePrompt(screen string) *Prompt {
 	if !onDialog(screen) {
 		return nil
@@ -108,6 +136,7 @@ func parsePrompt(screen string) *Prompt {
 		return nil
 	}
 	p := &Prompt{}
+	hasCursor := false
 	for i := start; i < len(lines); i++ {
 		l := lines[i]
 		if m := promptOptRE.FindStringSubmatch(l); m != nil {
@@ -115,7 +144,9 @@ func parsePrompt(screen string) *Prompt {
 			if n != len(p.Options)+1 {
 				break
 			}
-			p.Options = append(p.Options, menuOption(n, m[3], m[1] != ""))
+			cur := m[1] != ""
+			hasCursor = hasCursor || cur
+			p.Options = append(p.Options, menuOption(n, m[3], cur))
 			continue
 		}
 		t := strings.TrimSpace(l)
@@ -127,6 +158,9 @@ func parsePrompt(screen string) *Prompt {
 		}
 	}
 	if len(p.Options) < 2 {
+		return nil
+	}
+	if !hasCursor && !hasPermQuestionAbove(lines, start) {
 		return nil
 	}
 	var q []string
