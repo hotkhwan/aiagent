@@ -34,7 +34,7 @@ var deviceRoutes = map[string][]string{
 	"POST": {
 		`/events/ticket`, `/messages`, `/uploads`, `/preview/ticket`, `/push/devices`, `/push/devices/remove`,
 		`/connect/pair/cancel`, `/connect/devices/[0-9a-f]{12}/revoke`,
-		`/sessions/[A-Za-z0-9-]+/(message|stop|name|look|answer|model|resume|pending/cancel)`,
+		`/sessions/[A-Za-z0-9-]+/(message|stop|name|look|answer|model|mode|resume|pending/cancel)`,
 		`/reviews/[A-Za-z0-9._-]+/(view|compose|decision)`,
 		// tied to the phone: they end with it (devices.go RevokeDevice)
 		`/tokens`, `/tokens/[0-9a-f]{12}/(revoke|reissue|duty)`, `/tokens/self/duty`,
