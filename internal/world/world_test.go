@@ -157,7 +157,7 @@ func (f *fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte
 					continue
 				}
 				t := args[i+1]
-				if strings.HasPrefix(t, "=") && !strings.HasSuffix(t, ":") {
+				if strings.HasPrefix(t, "=") && !strings.Contains(t, ":") {
 					return []byte("can't find pane: " + t), errors.New("exit status 1")
 				}
 			}

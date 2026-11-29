@@ -36,10 +36,38 @@ const (
 	roomQuiet      = time.Minute
 )
 
-// RoomPolicy is the admin's rule for the rooms' model.
+// BusinessPolicy controls whether room users can sign into their own AI
+// accounts per provider (Claude, Codex, Gemini/Antigravity). When disabled
+// (overall or per provider), rooms fall back to the admin's shared account.
+type BusinessPolicy struct {
+	Enabled bool `json:"enabled"`
+	Claude  bool `json:"claude"`
+	Codex   bool `json:"codex"`
+	Agy     bool `json:"agy"`
+}
+
+// Allows reports whether Business Mode allows users to manage their own login
+// for provider.
+func (b BusinessPolicy) Allows(provider string) bool {
+	if !b.Enabled {
+		return false
+	}
+	switch provider {
+	case "claude":
+		return b.Claude
+	case "codex":
+		return b.Codex
+	case "agy", "gemini":
+		return b.Agy
+	}
+	return false
+}
+
+// RoomPolicy is the admin's rule for the rooms' model and Business Mode.
 type RoomPolicy struct {
-	Enabled   bool    `json:"enabled"`
-	WeeklyPct float64 `json:"weeklyPct"`
+	Enabled   bool           `json:"enabled"`
+	WeeklyPct float64        `json:"weeklyPct"`
+	Business  BusinessPolicy `json:"business"`
 }
 
 func (s *Service) loadRoomPolicy() RoomPolicy {
@@ -120,7 +148,41 @@ func (s *Service) roomNames() []string {
 	return out
 }
 
-func (o *OSUsers) modelPath() string { return filepath.Join(o.ModelDir, "model") }
+func (o *OSUsers) modelPath() string    { return filepath.Join(o.ModelDir, "model") }
+func (o *OSUsers) businessPath() string { return filepath.Join(o.ModelDir, "business.json") }
+
+func (s *Service) writeBusinessFile(b BusinessPolicy) {
+	if s.OSUsers == nil || s.OSUsers.ModelDir == "" {
+		return
+	}
+	raw, err := json.Marshal(b)
+	if err != nil {
+		return
+	}
+	tmp := s.OSUsers.businessPath() + ".tmp"
+	if err := os.WriteFile(tmp, append(raw, '\n'), 0o644); err != nil {
+		log.Printf("room business: %v", err)
+		return
+	}
+	if err := os.Rename(tmp, s.OSUsers.businessPath()); err != nil {
+		log.Printf("room business: %v", err)
+	}
+}
+
+func (s *Service) restartRoomsForBusiness(ctx context.Context) {
+	o := s.OSUsers
+	if o == nil || o.Runner == nil {
+		return
+	}
+	for _, name := range s.roomNames() {
+		uctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		out, err := o.Runner.Run(uctx, "systemctl", "restart", "aiagent-user-tmux@"+name+".service")
+		cancel()
+		if err != nil {
+			log.Printf("room %s business restart: %s", name, truncateRunes(string(out), 200))
+		}
+	}
+}
 
 func (o *OSUsers) currentModel() (string, time.Time) {
 	b, err := os.ReadFile(o.modelPath())
@@ -206,6 +268,7 @@ func (s *Service) StartRooms(ctx context.Context) {
 	if s.OSUsers == nil {
 		return
 	}
+	s.writeBusinessFile(s.loadRoomPolicy().Business)
 	s.StartRoomCaptures(ctx)
 	s.StartAdminList(ctx)
 	go func() {
@@ -277,7 +340,15 @@ func (s *Service) handleSetRooms(c fiber.Ctx) error {
 	if err := c.Bind().Body(&p); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(failEnv("AIAGENT_BAD_REQUEST", "ข้อมูลที่ส่งมาไม่ใช่ JSON ที่ถูกต้อง"))
 	}
+	prev := s.loadRoomPolicy()
 	return s.mutate(c, "aiagent.roomPolicy", []string{}, func() (any, error) {
-		return fiber.Map{"policy": p}, s.saveRoomPolicy(p)
+		if err := s.saveRoomPolicy(p); err != nil {
+			return nil, err
+		}
+		s.writeBusinessFile(p.Business)
+		if prev.Business.Allows("claude") != p.Business.Allows("claude") {
+			go s.restartRoomsForBusiness(context.Background())
+		}
+		return fiber.Map{"policy": p}, nil
 	})
 }

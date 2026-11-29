@@ -290,8 +290,11 @@ func (c *Collector) collectCodex(home, owner string, since time.Time, open map[s
 				s.Status, s.ActivityType = StatusIdle, ActivityIdle
 			}
 		}
-		if s.LastEventAt != nil && s.LastEventAt.After(newestByCwd[s.Cwd]) {
-			newestByCwd[s.Cwd] = *s.LastEventAt
+		if s.LastEventAt != nil {
+			ck := canonicalDir(s.Cwd)
+			if s.LastEventAt.After(newestByCwd[ck]) {
+				newestByCwd[ck] = *s.LastEventAt
+			}
 		}
 		s.Usage.Complete = true
 		out = append(out, s)
@@ -299,11 +302,12 @@ func (c *Collector) collectCodex(home, owner string, since time.Time, open map[s
 	// weaker evidence: a codex process in the same cwd owns the newest rollout
 	for i := range out {
 		s := &out[i]
-		if s.Live || s.LastEventAt == nil || !s.LastEventAt.Equal(newestByCwd[s.Cwd]) {
+		ck := canonicalDir(s.Cwd)
+		if s.Live || s.LastEventAt == nil || !s.LastEventAt.Equal(newestByCwd[ck]) {
 			continue
 		}
 		for _, p := range procs {
-			if p.cwd != "" && p.cwd == s.Cwd {
+			if p.cwd != "" && sameWorkspaceDir(p.cwd, filepath.Clean(s.Cwd), ck) {
 				s.Live, s.Pid, s.LiveEvidence = true, p.pid, "processCwd"
 				s.Status, s.ActivityType = StatusIdle, ActivityIdle
 				if c.Now().Sub(*s.LastEventAt) < 2*time.Minute {
@@ -319,6 +323,39 @@ func (c *Collector) collectCodex(home, owner string, since time.Time, open map[s
 		}
 	}
 	return out, reading
+}
+
+// tmuxCodexProcs adds Codex CLI panes discovered from tmux (works on macOS
+// where /proc does not exist) without duplicating pids already found in /proc.
+func tmuxCodexProcs(tm tmuxState, procs []codexProc) []codexProc {
+	seen := map[int]bool{}
+	for _, p := range procs {
+		seen[p.pid] = true
+	}
+	for key, cmd := range tm.agentCmd {
+		if cmd != "codex" {
+			continue
+		}
+		pid := tm.agentPid[key]
+		cwd := tm.agentCwd[key]
+		if pid <= 0 || cwd == "" || seen[pid] {
+			continue
+		}
+		seen[pid] = true
+		procs = append(procs, codexProc{pid: pid, cwd: cwd})
+	}
+	return procs
+}
+
+func canonicalDir(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	c := filepath.Clean(dir)
+	if r, err := filepath.EvalSymlinks(c); err == nil {
+		return r
+	}
+	return c
 }
 
 func codexCommand(pl codexPayload) string {

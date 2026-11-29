@@ -89,8 +89,10 @@ func containsAny(s string, subs ...string) bool {
 // before any /.claude/worktrees/ segment, last path element.
 func repoID(cwd string) string {
 	base := cwd
-	if i := strings.Index(base, "/.claude/worktrees/"); i >= 0 {
-		base = base[:i]
+	for _, seg := range []string{"/.claude/worktrees/", "/.worktrees/"} {
+		if i := strings.Index(base, seg); i >= 0 {
+			base = base[:i]
+		}
 	}
 	return filepath.Base(base)
 }

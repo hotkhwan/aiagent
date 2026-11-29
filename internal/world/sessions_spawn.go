@@ -1,0 +1,585 @@
+// internal/world/sessions_spawn.go
+//
+// Opening a new live agent session (Claude Code, Codex CLI or Antigravity)
+// from the web or app, optionally in its own git worktree, always in auto
+// permission mode so it can work unattended and stream its transcript back.
+//
+// Security boundaries (docs/SECURITY.md):
+//   - Only configured workspaces (workspaces.json) may be used as base repos.
+//   - Fixed argv everywhere (git, tmux, CLI); never sh -c.
+//   - Worktree/branch/tmux names are strictly slugged ([a-z0-9-]).
+//   - Sending into a managed pane re-checks IsAgentCommand before pasting.
+package world
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	managedSessionsFile = "managed-sessions.json"
+	managedTmuxPrefix   = "aiagent-ws-"
+	managedIDPrefix     = "ws-"
+	maxManagedSessions  = 32
+)
+
+var slugCleanRE = regexp.MustCompile(`[^a-z0-9-]+`)
+
+// CreateSessionRequest describes a new agent session to open.
+type CreateSessionRequest struct {
+	Workspace string `json:"workspace"`
+	Provider  string `json:"provider"` // claude | codex | agy (alias: gemini)
+	Name      string `json:"name"`
+	Worktree  *bool  `json:"worktree"` // nil defaults to true
+	Prompt    string `json:"prompt"`
+}
+
+// CreateSessionResult is returned to the caller once the tmux agent is up.
+type CreateSessionResult struct {
+	SessionID   string `json:"sessionId"`
+	Provider    string `json:"provider"`
+	Workspace   string `json:"workspace"`
+	WorkDir     string `json:"workDir"`
+	Branch      string `json:"branch,omitempty"`
+	TmuxSession string `json:"tmuxSession"`
+	DisplayName string `json:"displayName"`
+}
+
+type managedSession struct {
+	ID          string    `json:"id"`
+	TmuxSession string    `json:"tmuxSession"`
+	Provider    string    `json:"provider"` // claude | codex | agy
+	Workspace   string    `json:"workspace"`
+	RepoDir     string    `json:"repoDir"`
+	WorkDir     string    `json:"workDir"`
+	Branch      string    `json:"branch,omitempty"`
+	DisplayName string    `json:"displayName"`
+	CreatedAt   time.Time `json:"createdAt"`
+}
+
+func normalizeSpawnProvider(p string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(p)) {
+	case "claude":
+		return "claude", true
+	case "codex":
+		return "codex", true
+	case "agy", "gemini", "antigravity":
+		return "agy", true
+	default:
+		return "", false
+	}
+}
+
+func (c *Collector) pickSpawnProvider(ctx context.Context, provider string) string {
+	if p, ok := normalizeSpawnProvider(provider); ok {
+		return p
+	}
+	if strings.ToLower(strings.TrimSpace(provider)) != "auto" {
+		return ""
+	}
+	quotas := c.Snapshot(ctx).Quotas
+	order := append([]string(nil), routableProviders...)
+	sort.SliceStable(order, func(i, j int) bool {
+		return usedForRouting(quotas, order[i]) < usedForRouting(quotas, order[j])
+	})
+	for _, p := range order {
+		np, ok := normalizeSpawnProvider(p)
+		if !ok {
+			continue
+		}
+		bin, _ := c.spawnArgv(np, "", "")
+		if c.cliInstalled(bin) {
+			return np
+		}
+	}
+	return ""
+}
+
+func (c *Collector) stateDir() string {
+	if c.StateDir != "" {
+		return c.StateDir
+	}
+	return DefaultStateDir()
+}
+
+func (c *Collector) managedPath() string {
+	return filepath.Join(c.stateDir(), managedSessionsFile)
+}
+
+func (c *Collector) loadManaged() []managedSession {
+	b, err := os.ReadFile(c.managedPath())
+	if err != nil {
+		return nil
+	}
+	var list []managedSession
+	if json.Unmarshal(b, &list) != nil {
+		return nil
+	}
+	return list
+}
+
+func (c *Collector) saveManaged(list []managedSession) error {
+	dir := c.stateDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(list, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := c.managedPath() + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, c.managedPath())
+}
+
+func makeSlug(name, provider string) string {
+	s := strings.ToLower(strings.TrimSpace(name))
+	s = slugCleanRE.ReplaceAllString(s, "-")
+	s = strings.Trim(s, "-")
+	if len(s) > 22 {
+		s = strings.TrimRight(s[:22], "-")
+	}
+	var rnd [3]byte
+	_, _ = rand.Read(rnd[:])
+	suf := hex.EncodeToString(rnd[:])
+	if s == "" {
+		return provider + "-" + suf
+	}
+	return s + "-" + suf
+}
+
+func (c *Collector) cliInstalled(bin string) bool {
+	if _, isExec := c.Runner.(ExecRunner); !isExec {
+		return true
+	}
+	if _, err := lookBin(bin); err == nil {
+		return true
+	}
+	_, err := os.Stat(bin)
+	return err == nil
+}
+
+// resolveSpawnWorkspace picks a configured workspace by name, or when empty,
+// the first non-protected existing workspace (preferring one matching provider).
+func (c *Collector) resolveSpawnWorkspace(name, provider string) (workspaceEntry, error) {
+	if name != "" {
+		w, ok := c.lookupWorkspace(name)
+		if !ok {
+			return workspaceEntry{}, ErrBadRequest("ไม่รู้จัก workspace นี้")
+		}
+		if fi, err := os.Stat(w.dir); err != nil || !fi.IsDir() {
+			return workspaceEntry{}, ErrConflict("ไม่พบโฟลเดอร์ของ workspace " + w.name)
+		}
+		return w, nil
+	}
+	wantProv := provider
+	if wantProv == "agy" {
+		wantProv = "gemini"
+	}
+	var fallback *workspaceEntry
+	for i := range c.Workspaces {
+		w := c.Workspaces[i]
+		if w.protected {
+			continue
+		}
+		if fi, err := os.Stat(w.dir); err != nil || !fi.IsDir() {
+			continue
+		}
+		if w.provider == wantProv {
+			return w, nil
+		}
+		if fallback == nil {
+			cp := w
+			fallback = &cp
+		}
+	}
+	if fallback != nil {
+		return *fallback, nil
+	}
+	return workspaceEntry{}, ErrConflict("ยังไม่มี workspace ที่พร้อมเปิด session บนเครื่องนี้")
+}
+
+// CreateSession opens a new interactive agent session in tmux in auto mode,
+// optionally creating a dedicated git worktree first.
+func (c *Collector) CreateSession(ctx context.Context, req CreateSessionRequest) (CreateSessionResult, error) {
+	prov, ok := normalizeSpawnProvider(req.Provider)
+	if !ok {
+		return CreateSessionResult{}, ErrBadRequest("provider ต้องเป็น claude, codex หรือ agy")
+	}
+	w, err := c.resolveSpawnWorkspace(strings.TrimSpace(req.Workspace), prov)
+	if err != nil {
+		return CreateSessionResult{}, err
+	}
+	var prompt string
+	if strings.TrimSpace(req.Prompt) != "" {
+		prompt, err = cleanText(req.Prompt)
+		if err != nil {
+			return CreateSessionResult{}, err
+		}
+	}
+	display := strings.TrimSpace(req.Name)
+	if display != "" {
+		display, err = cleanSessionName(display)
+		if err != nil {
+			return CreateSessionResult{}, err
+		}
+	}
+	bin, args := c.spawnArgv(prov, display, prompt)
+	if !c.cliInstalled(bin) {
+		return CreateSessionResult{}, ErrConflict("ไม่พบ CLI ของ " + prov + " (" + bin + ") บนเครื่องนี้")
+	}
+
+	c.managedMu.Lock()
+	defer c.managedMu.Unlock()
+
+	live := c.pruneManaged(ctx)
+	if len(live) >= maxManagedSessions {
+		return CreateSessionResult{}, ErrConflict("เปิด session ค้างไว้เต็มจำนวนแล้ว กรุณาปิดบางอันก่อน")
+	}
+
+	slug := makeSlug(display, prov)
+	workDir := w.dir
+	branch := ""
+	useWorktree := req.Worktree == nil || *req.Worktree
+	if useWorktree {
+		wtDir, br, werr := c.createWorktree(ctx, w.dir, slug)
+		if werr != nil {
+			return CreateSessionResult{}, werr
+		}
+		workDir, branch = wtDir, br
+	}
+	if prov == "claude" {
+		c.trustFolder(workDir)
+	}
+
+	tmuxName := managedTmuxPrefix + slug
+	tmuxArgs := append([]string{"new-session", "-d", "-s", tmuxName, "-n", "agent", "-c", workDir, "--", bin}, args...)
+	tctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if out, err := c.Runner.Run(tctx, c.TmuxPath, tmuxArgs...); err != nil {
+		if branch != "" {
+			_, _ = c.Runner.Run(context.Background(), "git", "-C", w.dir, "worktree", "remove", "--force", workDir)
+			_, _ = c.Runner.Run(context.Background(), "git", "-C", w.dir, "branch", "-D", branch)
+		}
+		return CreateSessionResult{}, &APIError{502, "AIAGENT_SPAWN_FAILED", "เปิด session ใน tmux ไม่สำเร็จ: " + trimErr(string(out))}
+	}
+
+	if display == "" {
+		display = defaultManagedName(prov, repoID(w.dir), slug)
+	}
+	rec := managedSession{
+		ID:          managedIDPrefix + slug,
+		TmuxSession: tmuxName,
+		Provider:    prov,
+		Workspace:   w.name,
+		RepoDir:     w.dir,
+		WorkDir:     workDir,
+		Branch:      branch,
+		DisplayName: display,
+		CreatedAt:   c.now().UTC(),
+	}
+	live = append(live, rec)
+	_ = c.saveManaged(live)
+	c.invalidate()
+	return CreateSessionResult{
+		SessionID:   rec.ID,
+		Provider:    rec.Provider,
+		Workspace:   rec.Workspace,
+		WorkDir:     rec.WorkDir,
+		Branch:      rec.Branch,
+		TmuxSession: rec.TmuxSession,
+		DisplayName: rec.DisplayName,
+	}, nil
+}
+
+// spawnArgv returns the fixed binary and argv for starting each CLI in auto
+// mode with an optional initial prompt.
+func (c *Collector) spawnArgv(provider, name, prompt string) (string, []string) {
+	switch provider {
+	case "claude":
+		args := []string{"--permission-mode", "auto"}
+		if name != "" {
+			args = append(args, "--name", name)
+		}
+		if prompt != "" {
+			args = append(args, prompt)
+		}
+		return c.ClaudeBin(), args
+	case "codex":
+		args := []string{"--no-daemon", "--sandbox", "workspace-write", "--ask-for-approval", "never"}
+		if prompt != "" {
+			args = append(args, prompt)
+		}
+		return c.codexBin(), args
+	default: // agy
+		args := []string{"--mode", "auto"}
+		if prompt != "" {
+			args = append(args, "-i", prompt)
+		}
+		return agyBin(), args
+	}
+}
+
+func (c *Collector) createWorktree(ctx context.Context, repoDir, slug string) (string, string, error) {
+	gctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	if out, err := c.Runner.Run(gctx, "git", "-C", repoDir, "rev-parse", "--is-inside-work-tree"); err != nil || strings.TrimSpace(string(out)) != "true" {
+		return "", "", ErrConflict("โฟลเดอร์ " + filepath.Base(repoDir) + " ไม่ใช่ git repository จึงสร้าง worktree ไม่ได้ (เอาติ๊ก worktree ออกเพื่อเปิดตรงในโฟลเดอร์)")
+	}
+	wtRoot := filepath.Join(repoDir, ".worktrees")
+	if err := os.MkdirAll(wtRoot, 0o755); err != nil {
+		return "", "", &APIError{500, "AIAGENT_WORKTREE_FAILED", "สร้างโฟลเดอร์ .worktrees ไม่ได้: " + err.Error()}
+	}
+	wtDir := filepath.Join(wtRoot, slug)
+	branch := "aiagent/" + slug
+	if out, err := c.Runner.Run(gctx, "git", "-C", repoDir, "worktree", "add", "-b", branch, wtDir, "HEAD"); err != nil {
+		return "", "", &APIError{502, "AIAGENT_WORKTREE_FAILED", "สร้าง git worktree ไม่สำเร็จ: " + trimErr(string(out))}
+	}
+	return wtDir, branch, nil
+}
+
+func defaultManagedName(provider, repo, slug string) string {
+	switch provider {
+	case "codex":
+		return "Codex · " + repo + " (" + slug + ")"
+	case "agy":
+		return "Antigravity · " + repo + " (" + slug + ")"
+	default:
+		return "Claude · " + repo + " (" + slug + ")"
+	}
+}
+
+func (c *Collector) pruneManaged(ctx context.Context) []managedSession {
+	all := c.loadManaged()
+	if len(all) == 0 {
+		return nil
+	}
+	tm := c.readTmux(ctx)
+	var kept []managedSession
+	for _, m := range all {
+		if _, alive := tm.sessions[m.TmuxSession]; alive {
+			kept = append(kept, m)
+		}
+	}
+	if len(kept) != len(all) {
+		_ = c.saveManaged(kept)
+	}
+	return kept
+}
+
+// mergeManaged attaches managed tmux metadata to discovered Claude/Codex
+// sessions (so web/app can message, stop and answer them) and adds live entries
+// for managed sessions whose transcript is not listed separately (agy, or newly
+// spawned claude/codex sessions before their first transcript line).
+func (c *Collector) mergeManaged(ctx context.Context, sessions []Session, tm tmuxState, pt procTable) []Session {
+	all := c.loadManaged()
+	if len(all) == 0 {
+		return sessions
+	}
+	home := c.serviceHome()
+	var alive []managedSession
+	for _, m := range all {
+		if _, up := tm.sessions[m.TmuxSession]; !up || !agentReady(tm.agentCmd[m.TmuxSession]) {
+			continue
+		}
+		alive = append(alive, m)
+		panePid := tm.agentPid[m.TmuxSession]
+		workClean := filepath.Clean(m.WorkDir)
+		workReal := canonicalDir(m.WorkDir)
+		matched := false
+		for i := range sessions {
+			ss := &sessions[i]
+			if !ss.Live {
+				continue
+			}
+			byPid := panePid > 0 && ss.Pid > 0 && pt.descendsFrom(ss.Pid, panePid)
+			byDir := ss.Cwd != "" && sameWorkspaceDir(ss.Cwd, workClean, workReal) && managedMatchesRuntime(m.Provider, ss.RuntimeType)
+			if !byPid && !byDir {
+				continue
+			}
+			matched = true
+			ss.managedTmux = m.TmuxSession
+			if ss.Workspace == "" {
+				ss.Workspace = m.Workspace
+			}
+			if ss.GitBranch == "" && m.Branch != "" {
+				ss.GitBranch = m.Branch
+			}
+			if ss.Pid == 0 && panePid > 0 {
+				ss.Pid = panePid
+			}
+			c.panePrompt(ctx, ss, m.TmuxSession)
+			break
+		}
+		if matched {
+			continue
+		}
+		rt, provID := managedRuntime(m.Provider)
+		s := Session{
+			SessionID:    m.ID,
+			RuntimeType:  rt,
+			ProviderID:   provID,
+			DisplayName:  m.DisplayName,
+			Owner:        filepath.Base(home),
+			Cwd:          m.WorkDir,
+			RepoID:       repoID(m.RepoDir),
+			Workspace:    m.Workspace,
+			GitBranch:    m.Branch,
+			Status:       StatusIdle,
+			ActivityType: ActivityIdle,
+			Live:         true,
+			LiveEvidence: "process",
+			Pid:          panePid,
+			Kind:         "interactive",
+			Usage:        Usage{Source: "notCounted"},
+			managedTmux:  m.TmuxSession,
+		}
+		if !m.CreatedAt.IsZero() {
+			t := m.CreatedAt
+			s.StartedAt = &t
+			s.LastEventAt = &t
+		}
+		if m.Provider == "agy" {
+			if path, started, last, model := agyTranscript(home, m.WorkDir); path != "" {
+				s.sourcePath = path
+				s.Model = model
+				if !started.IsZero() {
+					t := started
+					s.StartedAt = &t
+				}
+				if !last.IsZero() {
+					t := last
+					s.LastEventAt = &t
+				}
+			}
+		}
+		screen := c.paneScreen(ctx, m.TmuxSession)
+		switch {
+		case m.Provider == "agy" && strings.Contains(screen, "not signed in"):
+			s.Title = "ยังไม่ได้ login"
+		case onDialog(screen):
+			s.Prompt = parsePrompt(screen)
+			s.Status, s.Title = StatusNeedsInput, "รอคำตอบในหน้าต่าง tmux"
+		case m.Provider == "agy" && agyBusy(screen):
+			s.Status = StatusRunning
+		}
+		sessions = append(sessions, s)
+	}
+	if len(alive) != len(all) {
+		c.managedMu.Lock()
+		_ = c.saveManaged(alive)
+		c.managedMu.Unlock()
+	}
+	return sessions
+}
+
+func managedMatchesRuntime(provider, runtimeType string) bool {
+	switch provider {
+	case "claude":
+		return runtimeType == "claudeCode"
+	case "codex":
+		return runtimeType == "codexCli"
+	case "agy":
+		return runtimeType == "agyCli"
+	}
+	return false
+}
+
+func managedRuntime(provider string) (runtimeType, providerID string) {
+	switch provider {
+	case "codex":
+		return "codexCli", "openai"
+	case "agy":
+		return "agyCli", "google"
+	default:
+		return "claudeCode", "anthropic"
+	}
+}
+
+// sendManaged types a message into a managed tmux pane after re-verifying the
+// active pane runs an allowed agent CLI.
+func (c *Collector) sendManaged(ctx context.Context, tmuxSession, message string) error {
+	defer c.lockSend("managed:" + tmuxSession)()
+	tm := c.readTmux(ctx)
+	if _, ok := tm.sessions[tmuxSession]; !ok {
+		return ErrConflict("session " + tmuxSession + " ปิดไปแล้ว")
+	}
+	cmd := tm.agentCmd[tmuxSession]
+	if !agentReady(cmd) {
+		return ErrConflict("หน้าต่างนี้กำลังรัน " + cmd + " ซึ่งไม่ใช่ CLI ของ AI agent จึงไม่พิมพ์เข้าไป")
+	}
+	pane := tmuxPane(tmuxSession)
+	tmux := func(args ...string) (string, error) { return c.tmux(ctx, args...) }
+	isClaude := paneAgent(nil, cmd, 0) == "claude"
+	err := Typer{
+		Claude: isClaude,
+		Tmux:   tmux,
+		Sleep:  c.sleep,
+		Pane:   pane,
+		Type: func(s string) error {
+			return c.pasteToPane(ctx, pane, s)
+		},
+	}.Submit(message)
+	if err != nil {
+		var ns *ErrNotSubmitted
+		var od *ErrOnDialog
+		var td *ErrTypedIntoDialog
+		switch {
+		case errors.As(err, &ns):
+			return errNotSubmitted()
+		case errors.As(err, &od):
+			return &APIError{409, "AIAGENT_DIALOG", "agent กำลังแสดงคำถามอยู่ ถ้าพิมพ์จะกลายเป็นคำตอบ — ตอบคำถามนั้นก่อนแล้วส่งใหม่"}
+		case errors.As(err, &td):
+			return typedIntoDialogError()
+		}
+	}
+	return err
+}
+
+// pasteToPane uses tmux load-buffer + bracketed paste-buffer on real ExecRunner
+// (so multi-line text stays in the input box), and send-keys -l on mock runners.
+func (c *Collector) pasteToPane(ctx context.Context, pane, text string) error {
+	if _, ok := c.Runner.(ExecRunner); ok {
+		buf := "aiagent-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+		if _, err := c.runIn(ctx, "", text, c.TmuxPath, "load-buffer", "-b", buf, "-"); err != nil {
+			return err
+		}
+		if _, err := c.tmux(ctx, "paste-buffer", "-b", buf, "-d", "-p", "-t", pane); err != nil {
+			_, _ = c.tmux(ctx, "delete-buffer", "-b", buf)
+			return err
+		}
+		return nil
+	}
+	_, err := c.tmux(ctx, "send-keys", "-t", pane, "-l", "--", text)
+	return err
+}
+
+func (c *Collector) stopManaged(ctx context.Context, tmuxSession string) error {
+	_, err := c.tmux(ctx, "kill-session", "-t", "="+tmuxSession)
+	c.managedMu.Lock()
+	all := c.loadManaged()
+	kept := all[:0]
+	for _, m := range all {
+		if m.TmuxSession != tmuxSession {
+			kept = append(kept, m)
+		}
+	}
+	if len(kept) != len(all) {
+		_ = c.saveManaged(kept)
+	}
+	c.managedMu.Unlock()
+	c.invalidate()
+	return err
+}

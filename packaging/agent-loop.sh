@@ -22,6 +22,12 @@ if [ -f "$room/CLAUDE.md" ] && { [ ! -e "$HOME/.claude/CLAUDE.md" ] || [ -L "$HO
 	ln -sfn "$room/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
 fi
 
+# Business Mode: when the admin enables separate Claude accounts for rooms,
+# drop the shared CLAUDE_CODE_OAUTH_TOKEN so this room uses its own ~/.claude.
+if [ -r /run/aiagent-room/business.json ] && grep -Eq '"enabled"[[:space:]]*:[[:space:]]*true' /run/aiagent-room/business.json && grep -Eq '"claude"[[:space:]]*:[[:space:]]*true' /run/aiagent-room/business.json; then
+	unset CLAUDE_CODE_OAUTH_TOKEN
+fi
+
 # Commands the agent runs do not get the sign-in token in their environment,
 # and it is told not to read where secrets live. The account's own files and
 # the firewall are what really bound it; this stops an agent being talked into it.

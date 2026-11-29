@@ -40,6 +40,7 @@
   <button type="button" class="ghost lang" id="langBtn" aria-label="Language / ภาษา">EN</button>
   <div id="asBar" class="asBar" hidden><span>กำลังดูห้องของ</span> <b id="asName"></b> <button type="button" class="ghost" id="asBack">กลับห้อง admin</button></div>
   <button type="button" class="ghost" id="previewBtn" hidden title="หน้าที่ agent ของห้องกำลังสร้าง">🖥 พรีวิว</button>
+  <button type="button" class="ghost" id="newSessBtn" hidden title="เปิด session ใหม่พร้อม git worktree">+ เปิด session</button>
   <button type="button" class="ghost bell" id="releaseBtn" hidden aria-label="เวอร์ชันใหม่ของ aiagent" title="เวอร์ชันใหม่ของ aiagent">🔔<span class="bellDot" id="releaseDot" hidden></span></button>
   <button type="button" class="ghost" id="accountsBtn" hidden title="บัญชี Claude / Codex บนเครื่องนี้">👤 บัญชี</button>
   <button type="button" class="ghost" id="connectBtn" title="เชื่อมต่อแอปมือถือ AI Agent World">📱 แอป</button>
@@ -165,6 +166,28 @@
 <dialog id="devicesDlg" class="screenPop devicesDlg">
   <div class="spHead"><h2>อุปกรณ์ที่จับคู่แล้ว</h2><form method="dialog"><button class="ghost" aria-label="ปิด">✕</button></form></div>
   <div class="spBody" id="devicesBody"></div>
+</dialog>
+
+<dialog id="newSessDlg">
+  <form class="dlg" id="newSessForm">
+    <h2>เปิด session ใหม่ (auto mode)</h2>
+    <label class="dlgField"><span>โปรเจกต์ / workspace</span><select id="nsWs"></select></label>
+    <label class="dlgField"><span>Agent (CLI)</span>
+      <select id="nsProv">
+        <option value="claude">Claude Code (--permission-mode auto)</option>
+        <option value="codex">Codex CLI (workspace-write auto)</option>
+        <option value="agy">Antigravity (--mode auto)</option>
+      </select>
+    </label>
+    <label class="remember"><input type="checkbox" id="nsWt" checked> สร้าง git worktree และ branch ใหม่แยกให้</label>
+    <label class="dlgField"><span>ชื่อ session / branch (ไม่บังคับ)</span><input id="nsName" maxlength="40" autocomplete="off" placeholder="เช่น fix-login"></label>
+    <label class="dlgField"><span>คำสั่งเริ่มต้น (ไม่บังคับ)</span><textarea id="nsPrompt" rows="3" maxlength="4000" placeholder="พิมพ์งานที่อยากให้เริ่มทำทันที หรือเว้นว่างเพื่อเปิดรอ…"></textarea></label>
+    <p class="err" id="nsErr"></p>
+    <div class="dlgBtns">
+      <button type="button" class="ghost" id="nsCancel">ยกเลิก</button>
+      <button type="submit" class="pri" id="nsGo">เปิด session</button>
+    </div>
+  </form>
 </dialog>
 
 <dialog id="reviewDlg" class="screenPop reviewDlg">

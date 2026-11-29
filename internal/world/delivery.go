@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -75,9 +76,13 @@ func (c *Collector) AwaitDelivery(ctx context.Context, id, message string, sentA
 
 var slashCommandRE = regexp.MustCompile(`^/[a-z][a-z0-9:-]*(\s|$)`)
 
-// queuedInCLI reports that Claude Code recorded taking the message into its
-// own queue.
+// queuedInCLI reports that the CLI recorded taking the message into its
+// own queue (Claude Code's transcript queue-operation, or Antigravity's
+// history.jsonl before a mid-turn auto-flush).
 func queuedInCLI(path, runtime, want string, sentAt time.Time) bool {
+	if runtime == "agyCli" {
+		return agyQueuedInHistory(path, want, sentAt)
+	}
 	fi, err := os.Stat(path)
 	if runtime != "claudeCode" || err != nil {
 		return false
@@ -93,6 +98,35 @@ func queuedInCLI(path, runtime, want string, sentAt time.Time) bool {
 			continue
 		}
 		if !parseTS(ln.Timestamp).Before(sentAt.Add(-deliverySkew)) && sameMessage(deliveryKey(cleanTurn(ln.Content)), want) {
+			return true
+		}
+	}
+	return false
+}
+
+func agyQueuedInHistory(transcriptPath, want string, sentAt time.Time) bool {
+	// <agyDir>/brain/<convID>/.system_generated/logs/transcript.jsonl
+	convDir := filepath.Dir(filepath.Dir(filepath.Dir(transcriptPath)))
+	convID := filepath.Base(convDir)
+	brainDir := filepath.Dir(convDir)
+	if filepath.Base(brainDir) != "brain" || !agyConvIDRE.MatchString(convID) {
+		return false
+	}
+	histPath := filepath.Join(filepath.Dir(brainDir), "history.jsonl")
+	fi, err := os.Stat(histPath)
+	if err != nil || fi.IsDir() {
+		return false
+	}
+	for _, raw := range readTail(histPath, fi.Size(), 128<<10) {
+		var ln struct {
+			Display        string `json:"display"`
+			Timestamp      int64  `json:"timestamp"`
+			ConversationID string `json:"conversationId"`
+		}
+		if json.Unmarshal(raw, &ln) != nil || ln.ConversationID != convID || ln.Timestamp <= 0 {
+			continue
+		}
+		if !time.UnixMilli(ln.Timestamp).Before(sentAt.Add(-deliverySkew)) && sameMessage(deliveryKey(cleanTurn(ln.Display)), want) {
 			return true
 		}
 	}

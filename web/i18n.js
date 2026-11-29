@@ -1262,7 +1262,29 @@ var EN = {
   'ไม่รู้จัก workspace นี้': 'unknown workspace',
   'ไม่รู้จักคำสั่งนี้': 'unknown action',
   'ไม่รู้จักโมเดล Claude นี้': 'unknown Claude model',
-  'ไม่รู้จักโมเดล Codex นี้': 'unknown Codex model'
+  'ไม่รู้จักโมเดล Codex นี้': 'unknown Codex model',
+  '+ เปิด session': '+ New session',
+  'เปิด session ใหม่พร้อม git worktree': 'Open a new session in a git worktree',
+  'เปิด session ใหม่ (auto mode)': 'Open new session (auto mode)',
+  'โปรเจกต์ / workspace': 'Project / workspace',
+  'สร้าง git worktree และ branch ใหม่แยกให้': 'Create a dedicated git worktree and branch',
+  'ชื่อ session / branch (ไม่บังคับ)': 'Session / branch name (optional)',
+  'เช่น fix-login': 'e.g. fix-login',
+  'คำสั่งเริ่มต้น (ไม่บังคับ)': 'Initial prompt (optional)',
+  'พิมพ์งานที่อยากให้เริ่มทำทันที หรือเว้นว่างเพื่อเปิดรอ…': 'Enter an initial task, or leave blank to open idle…',
+  'เปิด session': 'Open session',
+  'ยังไม่มี workspace': 'No workspace configured',
+  'เปิด session ': 'Opened session ',
+  'เปิด session ไม่สำเร็จ': 'Could not open session',
+  'บัญชีผู้ใช้': 'User account',
+  'ห้องทำงาน: ': 'Workspace room: ',
+  'ตอนนี้ใช้บัญชี AI ร่วมกับบัญชีที่ admin login ไว้ (ยังไม่ได้เปิด Business Mode)': 'AI accounts are currently shared with the admin sign-in (Business Mode is off)',
+  'Business Mode เปิดอยู่ — บัญชี AI ที่อนุญาตจะ login แยกเฉพาะห้องของคุณ ส่วนตัวที่ปิดจะใช้บัญชีที่ admin login ไว้': 'Business Mode is on — enabled AIs sign in separately for your room; disabled ones use the admin sign-in',
+  'Business Mode (แยกบัญชี AI ของผู้ใช้)': 'Business Mode (per-user AI accounts)',
+  'เปิด Business Mode ให้ผู้ใช้แยก login บัญชี AI ของตัวเองได้': 'Enable Business Mode so users can sign into their own AI accounts',
+  'เลือกเปิด/ปิดแยกตาม AI ได้ ถ้าปิด (ทั้งหมดหรือบางตัว) ห้องผู้ใช้จะกลับไปใช้บัญชี AI ที่ admin login ไว้': 'Toggle each AI individually; turning off all or specific AIs falls back to the admin sign-in',
+  'ใช้บัญชีของ admin': 'Shared admin account',
+  'ไม่ได้เปิดแยกบัญชีสำหรับ AI นี้ ระบบใช้บัญชีที่ admin login ไว้': 'Separate sign-in is off for this AI; using the admin account'
 }
 
 var LANG = 'th'

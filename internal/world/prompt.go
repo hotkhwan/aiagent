@@ -338,6 +338,9 @@ func (c *Collector) answerTarget(ctx context.Context, id string) (pane string, u
 	if target == nil || !target.Live {
 		return "", nil, ErrConflict("session นี้ไม่มีหน้าต่างที่เว็บเข้าถึงได้")
 	}
+	if target.managedTmux != "" {
+		return tmuxPane(target.managedTmux), c.lockSend("managed:" + target.managedTmux), nil
+	}
 	if target.DispatchVia != "" {
 		w, ok := c.lookupWorkspace(target.DispatchVia)
 		if !ok {

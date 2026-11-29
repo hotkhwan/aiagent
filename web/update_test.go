@@ -37,12 +37,16 @@ func TestTheBellOffersANewerRelease(t *testing.T) {
 		}
 	}
 	app := readWebFile(t, "app.js")
-	if !strings.Contains(jsFunc(t, app, "showMenu"), "'releaseBtn'") || !strings.Contains(jsFunc(t, app, "showMenu"), "checkRelease()") {
-		t.Error("the bell is shown to admins only, and checks when it is")
+	menu := jsFunc(t, app, "showMenu")
+	if !strings.Contains(menu, "'releaseBtn'") || !strings.Contains(menu, "checkRelease(true)") || !strings.Contains(menu, "st.relChecked") {
+		t.Error("the bell is shown to admins only, and fetches a fresh release check once on page load")
 	}
 	check := jsFunc(t, app, "checkRelease")
-	if !strings.Contains(check, "api('/update/release')") || !strings.Contains(check, "$('releaseDot').hidden = !r.newer") {
-		t.Error("the dot follows release.newer")
+	if !strings.Contains(check, "api('/update/release' + (fresh ? '?fresh=1' : ''))") || !strings.Contains(check, "$('releaseDot').hidden = !r.newer") {
+		t.Error("the dot follows release.newer and supports a fresh check on reload")
+	}
+	if !strings.Contains(check, "setTimeout(() => checkRelease(false), 60 * 60 * 1000)") {
+		t.Error("hourly follow-up release checks must not pass fresh=1")
 	}
 	draw := jsFunc(t, app, "drawRelease")
 	for _, want := range []string{"body: { release: r.latest }", "method: 'POST'", "waitForNewVersion(", "confirmBox(", "status.running", "'relNotes' }, r.notes)"} {
@@ -58,5 +62,42 @@ func TestTheBellOffersANewerRelease(t *testing.T) {
 	}
 	if !strings.Contains(app, "$('releaseBtn').addEventListener('click', openRelease)") {
 		t.Error("clicking the bell opens the release panel")
+	}
+}
+
+func TestAdminCanOpenANewWorktreeSessionFromThePage(t *testing.T) {
+	page := readWebFile(t, "index.html")
+	for _, want := range []string{`id="newSessBtn" hidden`, `id="newSessDlg"`, `id="newSessForm"`, `id="nsWs"`, `id="nsProv"`, `id="nsWt"`, `value="claude"`, `value="codex"`, `value="agy"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("index.html is missing %q", want)
+		}
+	}
+	app := readWebFile(t, "app.js")
+	if !strings.Contains(jsFunc(t, app, "showMenu"), "'newSessBtn'") {
+		t.Error("newSessBtn must be shown to admins only")
+	}
+	submit := jsFunc(t, app, "submitNewSession")
+	for _, want := range []string{"api('/sessions'", "method: 'POST'", "worktree:", "provider:"} {
+		if !strings.Contains(submit, want) {
+			t.Errorf("submitNewSession is missing %q", want)
+		}
+	}
+}
+
+func TestUserCanOpenAccountsToLogoutAndBusinessModeHasPerAIToggles(t *testing.T) {
+	app := readWebFile(t, "app.js")
+	menu := jsFunc(t, app, "showMenu")
+	if !strings.Contains(menu, "$('accountsBtn').hidden = !role") {
+		t.Error("accountsBtn must stay visible for user tokens so users can log out")
+	}
+	open := jsFunc(t, app, "openAccounts")
+	if !strings.Contains(open, "isUser()") || !strings.Contains(open, "drawUserAccounts()") {
+		t.Error("openAccounts must render the user account / logout / Business Mode view for user tokens")
+	}
+	rooms := jsFunc(t, app, "drawRooms")
+	for _, want := range []string{"bizOn", "bizClaude", "bizCodex", "bizAgy", "business"} {
+		if !strings.Contains(rooms, want) {
+			t.Errorf("drawRooms is missing Business Mode control %q", want)
+		}
 	}
 }
