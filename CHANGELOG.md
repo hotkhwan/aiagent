@@ -3,6 +3,13 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.0.0 (2026-11-30)
+
+The first stable release. Nothing in the code changes from v0.50.0; the version marks the feature set below as the supported surface, and the README status moves from alpha to 1.0.
+
+- Supported: the village and live updates for Claude Code, Codex and Antigravity (agy) sessions; answering questions and permission prompts from the web or the phone; roles (admin, user, Business Mode), QR login and per-device tokens; default models per provider set by the admin and no automatic model downgrade; new sessions in each CLI's safe auto-approve mode and the Shift+Tab mode button; any live session as the working PM with the `pm-base` skill; the review page with pictures and a zip; signed releases for macOS and Linux with a verified installer, including the README prompt for installing with your own AI agent.
+- Known limits (also in the README): no outside security audit and a single maintainer; on a Linux server with rooms the admin's auto-approve start switch does not yet reach the rooms' own launchers; Antigravity is read from its terminal screen (no history or sub-agent view, and its usage is not in the quota panel); Codex presence on macOS comes from rollout files only; server-side reason strings are Thai only.
+
 ## v0.50.0 (2026-11-29)
 
 - feat(world,web): a "สลับโหมด (Shift+Tab)" button in the session detail sends exactly one Shift+Tab (the key `BTab`, never text or any other key) to a running session through `POST /aiagent/api/sessions/{id}/mode`, then reads the footer and reports the mode: Antigravity cycles `accept-edits`, `auto`, `plan`; Claude Code cycles its permission modes (the footer is read, for example `auto mode on`); in Codex the key toggles plan mode, which is not an approval mode (the note says so). Admin only, audited, refused for a protected session and while the session shows a question or permission prompt, allowed for the admin's paired phone; the footer text returned is one sanitized line of at most 80 characters
