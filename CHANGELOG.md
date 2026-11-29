@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v0.44.3 (2026-11-29)
+
+- chore: examples, comments, docs and tests use neutral names only; the default release key path is `~/.aiagent-keys/aiagent-release-ed25519.pem` (`AIAGENT_RELEASE_KEY` still overrides it); the orchestrator sandbox hides `~/.aiagent-keys` by default and any extra folders listed in `AIAGENT_SANDBOX_HIDE` (colon-separated absolute or `~/` paths)
+
 ## v0.44.2 (2026-11-29)
 
 - fix(world,agcmd): an idle Antigravity (agy) pane that prints "esc to cancel" under its input box is no longer taken for an open dialog, so web, app and `agcmd dispatch` messages are no longer refused with 409; an agy pane still counts as a dialog for a real menu, a permission question, the survey bar or a setup picker, and Claude Code and Codex panes behave as before
