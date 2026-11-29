@@ -392,8 +392,8 @@ func TestAllowedHostsWhenSet(t *testing.T) {
 	if code := get("evil.example"); code != 200 {
 		t.Fatalf("off by default: %d", code)
 	}
-	e.svc.AllowedHosts = []string{"aiagent.joinanny.com"}
-	for host, want := range map[string]int{"evil.example": 404, "aiagent.joinanny.com": 200, "AIAGENT.joinanny.com:443": 200, "localhost:8890": 200, "127.0.0.1:8890": 200, "[::1]:8890": 200} {
+	e.svc.AllowedHosts = []string{"aiagent.example.com"}
+	for host, want := range map[string]int{"evil.example": 404, "aiagent.example.com": 200, "AIAGENT.example.com:443": 200, "localhost:8890": 200, "127.0.0.1:8890": 200, "[::1]:8890": 200} {
 		if code := get(host); code != want {
 			t.Errorf("Host %s = %d, want %d", host, code, want)
 		}

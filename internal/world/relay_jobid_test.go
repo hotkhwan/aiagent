@@ -11,7 +11,7 @@ import (
 // TestAJobWhoseConversationMovedIsAttachedByItsJobID: after /clear a job keeps
 // its jobId (3ef9360e) while its session id changes (13c52b46-…). The session
 // id's prefix names no job, so `claude attach 13c52b46` failed and every
-// message to the admin session on host-a answered 502.
+// message to the admin session on example-host answered 502.
 func TestAJobWhoseConversationMovedIsAttachedByItsJobID(t *testing.T) {
 	const sid = "13c52b46-8701-43f2-9eeb-01d89932b63d"
 	e := newEnv(t)

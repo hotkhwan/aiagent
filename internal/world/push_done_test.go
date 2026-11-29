@@ -10,9 +10,9 @@ import (
 // when it ended), so the next one notifies again.
 func TestPushItemsIncludeAFinishedTurn(t *testing.T) {
 	at := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
-	idle := Session{SessionID: "aaaa1111", DisplayName: "my-project", Live: true, Status: StatusIdle, LastEventAt: &at}
+	idle := Session{SessionID: "aaaa1111", DisplayName: "exampleapp", Live: true, Status: StatusIdle, LastEventAt: &at}
 	items := pushItems(Snapshot{Sessions: []Session{idle}}, nil)
-	if len(items) != 1 || items[0].Kind != "done" || items[0].Ref != "aaaa1111" || items[0].Name != "my-project" {
+	if len(items) != 1 || items[0].Kind != "done" || items[0].Ref != "aaaa1111" || items[0].Name != "exampleapp" {
 		t.Fatalf("items = %+v", items)
 	}
 	first := items[0].Key

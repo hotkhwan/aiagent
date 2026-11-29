@@ -379,4 +379,9 @@ It refuses unless the tree is clean, on `main` and at that version; builds the
 four platforms, writes and signs `SHA256SUMS` with
 `~/.aiagent-keys/aiagent-release-ed25519.pem`, checks every archive the way an
 installed aiagent will, tags `v0.36.0`, pushes the tag and publishes the release
-with `gh`.
+with `gh`. Set `AIAGENT_RELEASE_KEY` to override the default key path.
+
+For macOS worker sandboxes, `~/.aiagent-keys` is denied by default. Set
+`AIAGENT_SANDBOX_HIDE` to a colon-separated list of additional absolute or
+`~/` paths to deny (for example, `~/private-keys:/opt/private`). Empty and
+relative entries are ignored.

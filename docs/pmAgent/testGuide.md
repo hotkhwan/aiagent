@@ -41,7 +41,7 @@ tmux send-keys -t aiagent-agent:agent claude Enter
 {
   "name": "aiagent-agent",
   "tmuxSession": "aiagent-agent",
-  "dir": "/Users/hotkhwan/Projects/aiagent-agent",
+  "dir": "/home/example/projects/agent",
   "provider": "claude",
   "testCommand": ["go", "test", "-count=1", "./..."]
 }
@@ -53,7 +53,7 @@ tmux send-keys -t aiagent-agent:agent claude Enter
 launchctl kickstart -k gui/$(id -u)/com.aiagent.service
 ```
 
-## 3. ทดสอบบนหน้าเว็บ (`aiagent.joinanny.com` → แท็บ "งาน")
+## 3. ทดสอบบนหน้าเว็บ (`aiagent.example.com` → แท็บ "งาน")
 
 | ขั้น | ทำ | ผลที่ควรเห็น |
 |---|---|---|
@@ -70,7 +70,7 @@ launchctl kickstart -k gui/$(id -u)/com.aiagent.service
 
 | กรณี | วิธี | ผลที่ควรเห็น |
 |---|---|---|
-| งานที่รองานอื่น | สร้างงาน B โดยกรอก blockedBy ไม่ได้จากฟอร์ม — ใช้ API: `curl -s -H "X-Aiagent-Token: $TOKEN" -H 'Content-Type: application/json' -X POST https://aiagent.joinanny.com/aiagent/api/tasks -d '{"projectId":"aiagent","title":"B","acceptanceCriteria":["x"],"blockedBy":["T-0001"]}'` | B ค้างที่ **รอคิว** จน T-0001 เสร็จ; ถ้ายกเลิก T-0001 → B เป็น **ติดขัด** พร้อมชื่อ T-0001 |
+| งานที่รองานอื่น | สร้างงาน B โดยกรอก blockedBy ไม่ได้จากฟอร์ม — ใช้ API: `curl -s -H "X-Aiagent-Token: $TOKEN" -H 'Content-Type: application/json' -X POST https://aiagent.example.com/aiagent/api/tasks -d '{"projectId":"aiagent","title":"B","acceptanceCriteria":["x"],"blockedBy":["T-0001"]}'` | B ค้างที่ **รอคิว** จน T-0001 เสร็จ; ถ้ายกเลิก T-0001 → B เป็น **ติดขัด** พร้อมชื่อ T-0001 |
 | แก้ไฟล์นอกขอบเขต | ให้งานแก้ได้เฉพาะ `README.md` แต่สั่งใน tmux ให้ agent แก้ไฟล์อื่นด้วย | **กลับเข้าคิว** พร้อมเหตุผล "changed files outside the allowed paths: …" |
 | แตะไฟล์ test | งานที่ต้องแก้ `*_test.go` | ผ่านได้ แต่หลักฐานขึ้น "แตะไฟล์ที่ต้องให้คนดู" |
 | agent ติดขัด | บอก agent ให้เขียน `{"status":"blocked","summary":"คำถาม"}` | **ล้มเหลว** พร้อมคำถาม → กด **ส่งกลับเข้าคิว** ได้ |

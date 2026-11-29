@@ -247,7 +247,7 @@ func TestChannelNeverSendsTheKeyOffThisMachine(t *testing.T) {
 			t.Errorf("%s refused: %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"https://aiagent.joinanny.com", "http://192.168.1.5:8890", "http://0.0.0.0:8890", "file:///etc/passwd", "127.0.0.1:8890"} {
+	for _, bad := range []string{"https://aiagent.example.com", "http://192.168.1.5:8890", "http://0.0.0.0:8890", "file:///etc/passwd", "127.0.0.1:8890"} {
 		if err := CheckChannelURL(bad); err == nil {
 			t.Errorf("%s accepted", bad)
 		}

@@ -6,7 +6,7 @@ Read the [threat model](#threat-model) before you expose it to anything.
 
 ## Reporting a vulnerability
 
-Open a [private security advisory](https://github.com/hotkhwan/aiagent/security/advisories/new)
+Open a [private security advisory](https://github.com/hotroom-a/aiagent/security/advisories/new)
 on the GitHub repository rather than a public issue. Leave tokens, pairing QR
 codes and other secrets out of the report; describe how to obtain them instead. There is one maintainer, so expect a human-speed reply, not an SLA.
 
@@ -100,7 +100,7 @@ codes and other secrets out of the report; describe how to obtain them instead. 
 - Redaction is pattern-based. It is a strong second line of defence, not a
   guarantee: assume anything an agent prints could in principle reach the page.
 - **Phone notifications** (`internal/world/push.go`) go through a relay
-  (`--push-relay`, default `https://aiagent-push.hotkhwan.workers.dev`;
+  (`--push-relay`, default `https://aiagent-push.hotroom-a.workers.dev`;
   `--push-relay off` turns them off). Per item the relay receives the
   device's handle, the kind (`answer` / `waiting` / `review` / `done`), the
   session's or review page's id, the character's look, and the session's name
@@ -288,7 +288,7 @@ codes and other secrets out of the report; describe how to obtain them instead. 
   gets a live capability address can read that one page; and a script running
   in another application **on the preview origin itself** can act as its viewer
   there, because it shares the origin.
-- A **room's agent** runs every command in Claude Code's bubblewrap sandbox,
+- A **room's agent** runs every command in Claude Code's bubbroom-brap sandbox,
   where `~/.claude` is read-only and unix sockets are blocked. It files reviews
   and asks for captures by leaving a file in `~/work/.aiagent/in/`, which the
   room's own instance (the same user, outside that sandbox) collects. The
@@ -412,7 +412,7 @@ desktop, leave it off.
 
 ### SSH on the same tunnel (owner, 2026-11-07)
 
-The tunnel now carries a second hostname, `ssh.joinanny.com`, routed to
+The tunnel now carries a second hostname, `ssh.example.com`, routed to
 `ssh://localhost:22` so the owner can reach the shell from the MacBook. That
 one **is** behind Cloudflare Access; the setup is in
 [REMOTE_ACCESS.md](REMOTE_ACCESS.md).
@@ -428,13 +428,13 @@ That happened for a few minutes on 2026-11-07. The route went live first,
 because `lsof -nP -iTCP:22 -sTCP:LISTEN` printed nothing and was read as
 "Remote Login is off" — but macOS socket-activates `sshd`, so launchd holds
 the socket and a process listing shows nothing either way. The ingress is
-commented out again and `ssh.joinanny.com` answers 404 until the Access
+commented out again and `ssh.example.com` answers 404 until the Access
 application exists.
 
 Two lessons worth keeping:
 
 - **Ask a service whether it is up by connecting to it.** `ssh -o BatchMode=yes
-  hotkhwan@127.0.0.1 true` answers in one line; a process listing does not.
+  example@127.0.0.1 true` answers in one line; a process listing does not.
 - **Keys only, before the route goes live.** With `PasswordAuthentication no`
   the same mistake is an annoyance, not an incident.
 

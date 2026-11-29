@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -68,6 +69,7 @@ exit 0`
 // The production policy writes only into the attempt's worktree and temp dir,
 // and denies the operator's state and credentials.
 func TestDefaultPolicyWritesOnlyTheAttemptAndDeniesSecrets(t *testing.T) {
+	t.Setenv("AIAGENT_SANDBOX_HIDE", "")
 	p := DefaultPolicy("/Users/op", "/Users/op/.aiagent", "/Users/op/.aiagent/worktrees/A1", "/var/tmp/A1")
 	if !slices.Equal(p.Writable, []string{"/Users/op/.aiagent/worktrees/A1", "/var/tmp/A1"}) {
 		t.Fatalf("writable = %v", p.Writable)
@@ -75,6 +77,28 @@ func TestDefaultPolicyWritesOnlyTheAttemptAndDeniesSecrets(t *testing.T) {
 	for _, want := range []string{"/Users/op/.ssh", "/Users/op/.cloudflared", "/Users/op/.aiagent", "/Users/op/Library/Keychains", "/Users/op/.aiagent-keys"} {
 		if !slices.Contains(p.Denied, want) {
 			t.Fatalf("%s is not denied: %v", want, p.Denied)
+		}
+	}
+}
+
+func TestDefaultPolicyExtraDeniedPaths(t *testing.T) {
+	t.Setenv("AIAGENT_SANDBOX_HIDE", ":/opt/private:~/extra-keys:relative:~other/keys::")
+	p := DefaultPolicy("/Users/op", "/state", "/work", "/tmp/work")
+	for _, want := range []string{"/opt/private", "/Users/op/extra-keys"} {
+		if !slices.Contains(p.Denied, want) {
+			t.Errorf("%s is not denied: %v", want, p.Denied)
+		}
+	}
+	if len(p.Denied) != 7 {
+		t.Errorf("unexpected denied paths: %v", p.Denied)
+	}
+	profile, err := p.profile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`(deny file-read* file-write* (subpath "/opt/private"))`, `(deny file-read* file-write* (subpath "/Users/op/extra-keys"))`} {
+		if !strings.Contains(profile, want) {
+			t.Errorf("missing %s in profile", want)
 		}
 	}
 }

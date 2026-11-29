@@ -49,7 +49,7 @@ type loginStarted struct {
 // the secret back out of the code the QR carries.
 func startLogin(t *testing.T, e *env, ip string) loginStarted {
 	t.Helper()
-	code, body := loginCall(t, e, "POST", "/aiagent/login-qr", "", "", `{"origin":"https://aiagent.joinanny.com"}`, ip)
+	code, body := loginCall(t, e, "POST", "/aiagent/login-qr", "", "", `{"origin":"https://aiagent.example.com"}`, ip)
 	if code != 200 {
 		t.Fatalf("create: %d %s", code, body)
 	}
@@ -74,7 +74,7 @@ func startLogin(t *testing.T, e *env, ip string) loginStarted {
 		t.Fatalf("expiresAt %q", d.ExpiresAt)
 	}
 	u, err := url.Parse(d.Code)
-	if err != nil || u.Scheme != "aiagent" || u.Host != "login" || u.Query().Get("i") != d.ID || u.Query().Get("u") != "https://aiagent.joinanny.com" {
+	if err != nil || u.Scheme != "aiagent" || u.Host != "login" || u.Query().Get("i") != d.ID || u.Query().Get("u") != "https://aiagent.example.com" {
 		t.Fatalf("code = %q", d.Code)
 	}
 	// the nonce never goes into the QR: a photo of it cannot collect the token
@@ -115,7 +115,7 @@ func TestLoginQRGivesTheWaitingBrowserItsOwnTokenOnce(t *testing.T) {
 	}
 	// the app may see who is asking before it approves
 	code, body := loginCall(t, e, "POST", "/aiagent/api/login-qr/"+l.ID+"/info", admin, "", `{"secret":"`+l.Secret+`"}`, "")
-	if code != 200 || !strings.Contains(body, "Safari") || !strings.Contains(body, `"address":`) || !strings.Contains(body, "https://aiagent.joinanny.com") {
+	if code != 200 || !strings.Contains(body, "Safari") || !strings.Contains(body, `"address":`) || !strings.Contains(body, "https://aiagent.example.com") {
 		t.Fatalf("info: %d %s", code, body)
 	}
 	if code, body := approveLogin(t, e, l, admin); code != 200 {
@@ -290,12 +290,12 @@ func TestLoginQRCreationIsRateLimited(t *testing.T) {
 	for i := 0; i < loginQRPerAddr; i++ {
 		startLogin(t, e, "198.51.100.8")
 	}
-	if code, _ := loginCall(t, e, "POST", "/aiagent/login-qr", "", "", `{"origin":"https://aiagent.joinanny.com"}`, "198.51.100.8"); code != 429 {
+	if code, _ := loginCall(t, e, "POST", "/aiagent/login-qr", "", "", `{"origin":"https://aiagent.example.com"}`, "198.51.100.8"); code != 429 {
 		t.Fatalf("over the limit: %d", code)
 	}
 	// a minute later the address may ask again
 	now = now.Add(loginQRWindow)
-	if code, _ := loginCall(t, e, "POST", "/aiagent/login-qr", "", "", `{"origin":"https://aiagent.joinanny.com"}`, "198.51.100.8"); code != 200 {
+	if code, _ := loginCall(t, e, "POST", "/aiagent/login-qr", "", "", `{"origin":"https://aiagent.example.com"}`, "198.51.100.8"); code != 200 {
 		t.Fatalf("after the window: %d", code)
 	}
 	// and a wrong origin is refused outright
@@ -319,7 +319,7 @@ func TestLoginQRPollGuessingIsLimited(t *testing.T) {
 // The login QR is hidden like every other route while the service is off.
 func TestLoginQRHiddenWhileDisabled(t *testing.T) {
 	e := newEnv(t)
-	if code, _ := loginCall(t, e, "POST", "/aiagent/login-qr", "", "", `{"origin":"https://aiagent.joinanny.com"}`, ""); code != 404 {
+	if code, _ := loginCall(t, e, "POST", "/aiagent/login-qr", "", "", `{"origin":"https://aiagent.example.com"}`, ""); code != 404 {
 		t.Fatalf("disabled: %d", code)
 	}
 }
