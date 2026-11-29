@@ -206,7 +206,7 @@ func (s *Service) userReview(c fiber.Ctx, ticket string) (bool, error) {
 	c.Set("X-Content-Type-Options", "nosniff")
 	c.Set("Referrer-Policy", "no-referrer")
 	c.Set("X-Frame-Options", "SAMEORIGIN")
-	c.Set("Cache-Control", "no-store")
+	c.Set("Cache-Control", "no-store, no-transform")
 	c.Status(fiber.StatusOK).Type("html")
 	return true, c.Send(b)
 }

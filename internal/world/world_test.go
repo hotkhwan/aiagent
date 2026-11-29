@@ -1870,3 +1870,54 @@ func TestAFinishedSessionIsResumedNotRefused(t *testing.T) {
 		t.Fatalf("the relay was started with neither attach nor resume: %q", started)
 	}
 }
+
+// Cloudflare injects analytics and challenge scripts into HTML unless the
+// response carries Cache-Control: no-transform; our strict CSP blocks them
+// and leaves console errors. Pin no-transform alongside no-store and the
+// untouched CSP on the index page, its scripts/CSS, and review pages.
+func TestPageResponsesCarryNoTransform(t *testing.T) {
+	e := newEnv(t)
+	tok, err := e.store.Enable("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"/", "/aiagent", "/aiagent/", "/aiagent/app.js", "/aiagent/i18n.js", "/aiagent/styles.css"} {
+		resp, err := e.app.Test(httptest.NewRequest("GET", p, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != 200 {
+			t.Fatalf("GET %s = %d", p, resp.StatusCode)
+		}
+		cc := resp.Header.Get("Cache-Control")
+		if !strings.Contains(cc, "no-store") || !strings.Contains(cc, "no-transform") {
+			t.Errorf("GET %s Cache-Control = %q, want both no-store and no-transform", p, cc)
+		}
+		if csp := resp.Header.Get("Content-Security-Policy"); csp != securityHeader {
+			t.Errorf("GET %s CSP = %q, want %q", p, csp, securityHeader)
+		}
+	}
+	r, err := FileReview(e.home, "check", "", "", "", "", nil, []byte("<h1>ok</h1>"), e.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, m, _ := e.do(t, "POST", "/aiagent/api/reviews/"+r.ID+"/view", tok, "")
+	if code != 200 {
+		t.Fatalf("review ticket = %d %v", code, m)
+	}
+	url, _ := m["details"].(map[string]any)["url"].(string)
+	resp, err := e.app.Test(httptest.NewRequest("GET", url, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 200 {
+		t.Fatalf("GET %s = %d", url, resp.StatusCode)
+	}
+	cc := resp.Header.Get("Cache-Control")
+	if !strings.Contains(cc, "no-store") || !strings.Contains(cc, "no-transform") {
+		t.Errorf("GET %s Cache-Control = %q, want both no-store and no-transform", url, cc)
+	}
+	if csp := resp.Header.Get("Content-Security-Policy"); csp != reviewViewCSP {
+		t.Errorf("GET %s CSP = %q, want %q", url, csp, reviewViewCSP)
+	}
+}
