@@ -66,6 +66,10 @@ type Session struct {
 	// when the operator has renamed it (names.go), so the UI can offer it back.
 	OriginalName string `json:"originalName,omitempty"`
 	Owner        string `json:"owner"`
+	// Room is the OS-user room whose own instance serves this session ("" = the
+	// main service's own). Set on the admin's list only; the web sends a room's
+	// Codex model change there (X-Aiagent-As).
+	Room string `json:"room,omitempty"`
 	// Role is what the admin sees on the card: "admin" for a session on the
 	// guard's admin list (protected.json), else its room's duty. Admin only.
 	Role string `json:"role,omitempty"`

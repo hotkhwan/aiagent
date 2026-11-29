@@ -2886,7 +2886,10 @@ async function loadModels (room) {
 
 // the room a session lives in, as seen from the admin's own list ('' = the service's own)
 function sessRoom (sess) {
-  return !st.as && sess.owner && sess.owner !== 'root' && sess.repoId === sess.owner ? sess.owner : ''
+  if (st.as) return ''
+  // the server names the room (sess.room); the repoId === owner guess is only for an older server
+  if (sess.room) return sess.room
+  return sess.owner && sess.owner !== 'root' && sess.repoId === sess.owner ? sess.owner : ''
 }
 
 function modelRow (sess) {
@@ -2898,23 +2901,23 @@ function modelRow (sess) {
   const can = sess.live && !codex && sess.messageVia
   const room = codex ? sessRoom(sess) : ''
   loadModels(room).then(ms => {
+    const where = room ? tr('ห้อง ') + room : tr('ของบริการหลัก')
     if (codex) {
-      const where = room ? tr('ห้อง ') + room : tr('ของบริการหลัก')
       row.append(h('select', {
         'aria-label': tr('model เริ่มต้นของ Codex'),
         title: where,
         onchange: async e => {
           const v = e.target.value
           e.target.value = ''
-          if (!v || !await confirmBox(tr('เปลี่ยน model เริ่มต้นของ Codex'), tr('Codex ที่รันอยู่เปลี่ยนจากภายนอกไม่ได้ — ค่านี้มีผลกับ session ใหม่ (~/.codex/config.toml)') + ' · ' + where, tr('เป็น ') + v, tr('เปลี่ยน'))) return
+          if (!v || !await confirmBox(tr('เปลี่ยน model เริ่มต้นของ Codex'), tr('ใช้กับ Codex session ใหม่ที่ aiagent เปิด — session ที่รันอยู่ยังใช้ model เดิม') + ' · ' + where, tr('เป็น ') + v, tr('เปลี่ยน'))) return
           try {
             await api('/codex/model', { method: 'POST', body: { model: v }, as: room })
-            toast(tr('Codex ') + where + tr(' จะใช้ ') + v + tr(' — session ที่รันอยู่ยังใช้ model เดิมจนกว่าจะเริ่มใหม่'))
-          } catch (err) { if (err.message !== 'auth') toast(tr('ส่งไม่สำเร็จ: ') + err.message, true) }
+            toast(tr('Codex ') + where + tr(' จะใช้ ') + v + tr(' กับ session ใหม่ที่ aiagent เปิด — session ที่รันอยู่ยังใช้ model เดิม'))
+          } catch (err) { if (err.message !== 'auth') toast(tr('ส่งไม่สำเร็จ') + ' (' + where + '): ' + err.message, true) }
           st.models = null
           poll()
         }
-      }, h('option', { value: '' }, tr('model เริ่มต้น: ') + (ms.codexDefault || '—')), ...(ms.codex || []).filter(m => m.id !== ms.codexDefault).map(m => h('option', { value: m.id }, m.label))))
+      }, h('option', { value: '' }, tr('model เริ่มต้น') + ' (' + where + '): ' + (ms.codexDefault || '—')), ...(ms.codex || []).filter(m => m.id !== ms.codexDefault).map(m => h('option', { value: m.id }, m.label))))
     } else if (can) {
       const cur = (sess.model || '').toLowerCase()
       row.append(h('select', { 'aria-label': tr('เปลี่ยน model'), onchange: e => { const v = e.target.value; e.target.value = ''; if (v) switchModel(sess, v) } },
