@@ -62,3 +62,26 @@ func TestStillCharacterAvatarShowsTheHead(t *testing.T) {
 		t.Errorf("avatarFace must zoom a still character to its head, not fit the whole figure")
 	}
 }
+
+// The three AI mascot avatars (Claude, Codex, Gemini) must be embedded as PNGs
+// and exposed in stillChars so users can pick them in the character picker.
+func TestAIMascotAvatarsAreAvailable(t *testing.T) {
+	app := readWebFile(t, "app.js")
+	start := strings.Index(app, "const stillChars =")
+	if start < 0 {
+		t.Fatal("app.js has no `const stillChars =`")
+	}
+	end := strings.Index(app[start:], "const charPool =")
+	if end < 0 {
+		t.Fatal("app.js has no `const charPool =` after stillChars")
+	}
+	still := app[start : start+end]
+	for _, name := range []string{"claude", "codex", "gemini"} {
+		if !strings.Contains(still, "'"+name+"'") {
+			t.Errorf("stillChars does not include %q", name)
+		}
+		if _, err := FS.Open("assets/cx-" + name + ".png"); err != nil {
+			t.Errorf("missing embedded avatar assets/cx-%s.png: %v", name, err)
+		}
+	}
+}
