@@ -65,6 +65,21 @@ type Policy struct {
 	// question is answered Yes on the owner's behalf (trust.go). Set with
 	// `aiagent trust-roots`; kept here so a policy save never drops it.
 	TrustedRoots []string `json:"trustedRoots,omitempty"`
+
+	// AutoApproveStart: every session aiagent starts begins in the CLI's own
+	// safe auto-approve mode (autoapprove.go). Default true; false adds no
+	// mode flag. Existing sessions are never touched.
+	AutoApproveStart bool `json:"autoApproveStart"`
+}
+
+// SetAutoApproveStart stores the admin's autoApproveStart switch.
+func (s *Service) SetAutoApproveStart(on bool) (Policy, error) {
+	policyMu.Lock()
+	defer policyMu.Unlock()
+	p := s.LoadPolicy()
+	now := time.Now().UTC()
+	p.AutoApproveStart, p.ChangedAt = on, &now
+	return p, s.savePolicy(p)
 }
 
 const ideaCooldown = 6 * time.Hour
@@ -108,7 +123,7 @@ func seedModelDefaults(d *ModelDefaults) {
 }
 
 func defaultPolicy() Policy {
-	return Policy{IdleMinutes: 30, IdleMaxQuota: 50, IdleTarget: ""}
+	return Policy{IdleMinutes: 30, IdleMaxQuota: 50, IdleTarget: "", AutoApproveStart: true}
 }
 
 func (s *Service) policyPath() string { return filepath.Join(s.Store.dir, "policy.json") }
