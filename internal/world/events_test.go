@@ -664,9 +664,9 @@ func TestEventsTicketSingleUseExpiredAndCapped(t *testing.T) {
 		t.Fatalf("expired ticket = %d, want 401", code)
 	}
 
-	// cap: eventMaxTickets+1 drops the oldest, keeping the rest
+	// cap: eventTicketsPerToken+1 drops this token's oldest, keeping the rest
 	var issued []string
-	for i := 0; i < eventMaxTickets+1; i++ {
+	for i := 0; i < eventTicketsPerToken+1; i++ {
 		tk, code, _ := mintEventTicket(t, base, admin, nil)
 		if code != 200 {
 			t.Fatalf("mint %d = %d", i, code)
@@ -688,6 +688,47 @@ func TestEventsTicketSingleUseExpiredAndCapped(t *testing.T) {
 	}
 	scLast.wait(t, "hello", "", 5*time.Second)
 	scLast.close()
+}
+
+// The cap belongs to each token: one user who mints in a loop evicts only
+// their own tickets, so the admin's ticket (and another user's) stays valid.
+func TestEventsTicketFloodFromOneTokenKeepsOthers(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.store.Enable("t")
+	_, flood, err := e.store.AddUser("flood", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, other, err := e.store.AddUser("other", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fastEvents(e)
+	base := serveEnv(t, e.app)
+
+	adminTk, code, _ := mintEventTicket(t, base, admin, nil)
+	if code != 200 {
+		t.Fatalf("admin mint = %d", code)
+	}
+	otherTk, code, _ := mintEventTicket(t, base, other, nil)
+	if code != 200 {
+		t.Fatalf("other mint = %d", code)
+	}
+	for i := 0; i < 64+eventTicketsPerToken; i++ { // more than the old shared pool of 64
+		if _, code, _ := mintEventTicket(t, base, flood, nil); code != 200 {
+			t.Fatalf("flood mint %d = %d", i, code)
+		}
+	}
+	sc, code := openEventsWithTicket(t, base, adminTk)
+	if code != 200 {
+		t.Fatalf("admin ticket after a flood from another token = %d, want 200", code)
+	}
+	sc.close()
+	sc, code = openEventsWithTicket(t, base, otherTk)
+	if code != 200 {
+		t.Fatalf("other user's ticket after a flood = %d, want 200", code)
+	}
+	sc.close()
 }
 
 func TestEventsTicketUserGetsOnlyUserEventsAndRevokeEndsStream(t *testing.T) {

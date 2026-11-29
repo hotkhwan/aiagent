@@ -44,7 +44,8 @@ set -- "$@" --permission-mode auto
 model() {
 	local m
 	m=$(head -c 64 /run/aiagent-room/model 2>/dev/null)
-	[[ "$m" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]] || m=claude-haiku-5-5
+	# LC_ALL=C in the subshell: under a UTF-8 locale [a-z] can match other letters
+	(LC_ALL=C; [[ "$m" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]]) || m=claude-haiku-5-5
 	printf %s "$m"
 }
 signed_in() { claude auth status >/dev/null 2>&1; }

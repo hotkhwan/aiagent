@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -38,6 +39,66 @@ func TestRoomModelPublishesClaudeNewWithoutRestartingRooms(t *testing.T) {
 	}
 	if len(r.calls) != 0 {
 		t.Fatalf("SetModelDefaults restarted services: %v", r.calls)
+	}
+}
+
+// The room files are written through fixed-name temp files, so a planted
+// model.tmp directory or a defaults.json.tmp symlink used to break the write or
+// redirect it to another file. A temp file is now made fresh, under a unique name.
+func TestRoomFilesIgnorePlantedTempNames(t *testing.T) {
+	e, _, o := osUserEnv(t)
+	o.ModelDir = t.TempDir()
+	victim := filepath.Join(t.TempDir(), "victim")
+	if err := os.WriteFile(victim, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, filepath.Join(o.ModelDir, "defaults.json.tmp")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(o.ModelDir, "model.tmp"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	defs := ModelDefaults{ClaudeAdmin: "claude-sonnet-5-5", ClaudeNew: "sonnet", Agy: "gemini-4-carbon-medium", Codex: "gpt-6.1-terra"}
+	e.svc.writeRoomModel("sonnet", defs)
+
+	if got, _ := os.ReadFile(victim); string(got) != "keep" {
+		t.Fatalf("a planted symlink redirected the write: victim = %q", got)
+	}
+	if got, _ := os.ReadFile(filepath.Join(o.ModelDir, "model")); strings.TrimSpace(string(got)) != "sonnet" {
+		t.Fatalf("room model = %q, want sonnet", got)
+	}
+	var back ModelDefaults
+	raw, _ := os.ReadFile(filepath.Join(o.ModelDir, "defaults.json"))
+	if err := json.Unmarshal(raw, &back); err != nil || back != defs {
+		t.Fatalf("defaults.json = %q (%v)", raw, err)
+	}
+}
+
+// Concurrent publishes must leave each file as one whole value, never a mix.
+func TestRoomFilesStayValidUnderConcurrentWrites(t *testing.T) {
+	e, _, o := osUserEnv(t)
+	o.ModelDir = t.TempDir()
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			m := "sonnet"
+			if i%2 == 1 {
+				m = "haiku"
+			}
+			e.svc.writeRoomModel(m, ModelDefaults{ClaudeNew: m, ClaudeAdmin: "claude-sonnet-5-5", Agy: "gemini-4-carbon-medium", Codex: "gpt-6.1-terra"})
+		}(i)
+	}
+	wg.Wait()
+	got, _ := os.ReadFile(filepath.Join(o.ModelDir, "model"))
+	if s := strings.TrimSpace(string(got)); s != "sonnet" && s != "haiku" {
+		t.Fatalf("room model = %q, not one of the written values", got)
+	}
+	var back ModelDefaults
+	raw, _ := os.ReadFile(filepath.Join(o.ModelDir, "defaults.json"))
+	if err := json.Unmarshal(raw, &back); err != nil || (back.ClaudeNew != "sonnet" && back.ClaudeNew != "haiku") {
+		t.Fatalf("defaults.json = %q (%v)", raw, err)
 	}
 }
 
