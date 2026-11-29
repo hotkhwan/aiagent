@@ -102,8 +102,13 @@ func TestSpawnCodexRevalidatesTheStoredDefault(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, args := e.col.spawnArgvModel("codex", "", "hello", "")
-		if slices.Contains(args, "-m") || slices.Contains(args, bad) {
+		// The bad value is dropped on load and the seeded default takes its
+		// place, so -m may follow with a valid id, never with the bad one.
+		if slices.Contains(args, bad) {
 			t.Fatalf("stored %q reached argv: %v", bad, args)
+		}
+		if i := slices.Index(args, "-m"); i >= 0 && (i+1 >= len(args) || !modelIDRE.MatchString(args[i+1])) {
+			t.Fatalf("-m without a model id: %v", args)
 		}
 	}
 }
