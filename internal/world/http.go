@@ -97,6 +97,9 @@ type Service struct {
 	// nil the PM routes are absent and review pages offer no second opinion.
 	PM       PMAgent
 	PMThread *planner.Thread
+	// pmDeliver types the PM brief into a session; nil means the web's own
+	// message path (pm_session.go). Tests replace it.
+	pmDeliver func(ctx context.Context, sessionID, text string) error
 
 	// OSUsers is set when each user token gets its own OS user (osusers.go).
 	OSUsers *OSUsers
@@ -596,6 +599,7 @@ func (s *Service) snapshotFor(ctx context.Context, who Identity) Snapshot {
 	}
 	if who.Role == RoleAdmin {
 		s.markRoles(snap.Sessions)
+		s.markPM(snap.Sessions)
 	}
 	return snap
 }
@@ -604,6 +608,9 @@ func (s *Service) handleSession(c fiber.Ctx) error {
 	d, err := s.Collector.Detail(c.Context(), c.Params("id"))
 	if err != nil {
 		return s.fail(c, err)
+	}
+	if identity(c).Role == RoleAdmin {
+		d.Session.PM = s.isPMSession(d.Session.SessionID)
 	}
 	return c.JSON(okEnv(d))
 }
