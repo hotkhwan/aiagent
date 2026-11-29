@@ -20,6 +20,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -79,14 +80,52 @@ func (l *uploadLimiter) allow(now time.Time) bool {
 	return true
 }
 
-// isZip reports whether b is a readable archive with at least one entry. The
-// magic bytes alone are four characters anyone can type.
+const (
+	maxZipEntries  = 5000
+	maxZipUnpacked = 500 << 20
+	maxZipRatio    = 200
+	zipRatioFloor  = 1 << 20 // below this much unpacked data the ratio is not judged
+)
+
+// isZip reports whether b is a readable archive that is safe to hand to an
+// agent: at least one entry, a bounded entry count and unpacked size, no
+// absurd compression ratio, and no entry that is a symlink, an absolute path
+// or climbs out with "..". Nothing is extracted here; the declared sizes are
+// only read from the directory.
 func isZip(b []byte) bool {
 	if len(b) < 4 || !bytes.Equal(b[:4], []byte("PK\x03\x04")) {
 		return false
 	}
 	r, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
-	return err == nil && len(r.File) > 0
+	if err != nil || len(r.File) == 0 || len(r.File) > maxZipEntries {
+		return false
+	}
+	var total uint64
+	for _, f := range r.File {
+		if f.Mode()&os.ModeSymlink != 0 || !safeZipName(f.Name) {
+			return false
+		}
+		total += f.UncompressedSize64
+		if total > maxZipUnpacked {
+			return false
+		}
+	}
+	return total <= zipRatioFloor || total/uint64(len(b)) <= maxZipRatio
+}
+
+func safeZipName(n string) bool {
+	if n == "" || strings.ContainsRune(n, 0) || strings.Contains(n, `\`) || strings.HasPrefix(n, "/") {
+		return false
+	}
+	if len(n) >= 2 && n[1] == ':' {
+		return false
+	}
+	for _, part := range strings.Split(n, "/") {
+		if part == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 // uploadKind names the stored extension of an accepted upload, or says why
