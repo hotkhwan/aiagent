@@ -3,9 +3,11 @@ package world
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,8 +47,18 @@ type sseConn struct {
 
 func openEvents(t *testing.T, base, token string, hdr map[string]string) (*sseConn, int) {
 	t.Helper()
+	return openEventsAt(t, base+apiPrefix+"/events", token, hdr)
+}
+
+func openEventsWithTicket(t *testing.T, base, ticket string) (*sseConn, int) {
+	t.Helper()
+	return openEventsAt(t, base+apiPrefix+"/events?ticket="+url.QueryEscape(ticket), "", nil)
+}
+
+func openEventsAt(t *testing.T, target, token string, hdr map[string]string) (*sseConn, int) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	req, _ := http.NewRequestWithContext(ctx, "GET", base+apiPrefix+"/events", nil)
+	req, _ := http.NewRequestWithContext(ctx, "GET", target, nil)
 	if token != "" {
 		req.Header.Set(TokenHeader, token)
 	}
@@ -92,6 +104,39 @@ func openEvents(t *testing.T, base, token string, hdr map[string]string) (*sseCo
 		}
 	}()
 	return sc, 200
+}
+
+func mintEventTicket(t *testing.T, base, token string, hdr map[string]string) (string, int, http.Header) {
+	t.Helper()
+	req, _ := http.NewRequest("POST", base+apiPrefix+"/events/ticket", nil)
+	if token != "" {
+		req.Header.Set(TokenHeader, token)
+	}
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return "", resp.StatusCode, resp.Header
+	}
+	var body struct {
+		Details struct {
+			Ticket string `json:"ticket"`
+		} `json:"details"`
+		Ticket string `json:"ticket"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	tk := body.Details.Ticket
+	if tk == "" {
+		tk = body.Ticket
+	}
+	return tk, resp.StatusCode, resp.Header
 }
 
 func (sc *sseConn) close() { sc.cancel(); sc.resp.Body.Close() }
@@ -522,6 +567,305 @@ func TestEventsTasksPMAndPolicyAreAdminOnly(t *testing.T) {
 			if strings.Contains(body, forbidden) {
 				t.Fatalf("%s stream received %q:\n%s", label, forbidden, body)
 			}
+		}
+	}
+}
+
+func TestEventsTicketRequiresValidToken(t *testing.T) {
+	e := newEnv(t)
+	if code, _, _ := e.do(t, "POST", apiPrefix+"/events/ticket", "", ""); code != 404 {
+		t.Fatalf("disabled service = %d, want 404", code)
+	}
+	admin, err := e.store.Enable("t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := e.do(t, "POST", apiPrefix+"/events/ticket", "", ""); code != 401 {
+		t.Fatalf("no token = %d, want 401", code)
+	}
+	if code, _, _ := e.do(t, "POST", apiPrefix+"/events/ticket", "kaw_wrong", ""); code != 401 {
+		t.Fatalf("wrong token = %d, want 401", code)
+	}
+	if !localPath("/events/ticket") {
+		t.Fatal("a room's request for /events/ticket would be forwarded")
+	}
+
+	base := serveEnv(t, e.app)
+	tk, code, hdr := mintEventTicket(t, base, admin, nil)
+	if code != 200 {
+		t.Fatalf("valid token = %d, want 200", code)
+	}
+	if hdr.Get("Cache-Control") != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", hdr.Get("Cache-Control"))
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(tk)
+	if err != nil || len(raw) != 32 {
+		t.Fatalf("ticket %q is not 32-byte base64url (len=%d, err=%v)", tk, len(raw), err)
+	}
+	// a ticket is never accepted on other API routes and is not consumed by them
+	req, _ := http.NewRequest("GET", base+apiPrefix+"/snapshot?ticket="+url.QueryEscape(tk), nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 401 {
+		t.Fatalf("ticket on /snapshot = %d, want 401", resp.StatusCode)
+	}
+	sc, code := openEventsWithTicket(t, base, tk)
+	if code != 200 {
+		t.Fatalf("ticket after /snapshot attempt = %d, want 200", code)
+	}
+	sc.wait(t, "hello", "", 5*time.Second)
+}
+
+func TestEventsTicketSingleUseExpiredAndCapped(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.store.Enable("t")
+	fastEvents(e)
+	now := time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)
+	var clockMu sync.Mutex
+	e.svc.events.now = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	base := serveEnv(t, e.app)
+
+	// unknown ticket is 401
+	if _, code := openEventsWithTicket(t, base, "unknown-ticket"); code != 401 {
+		t.Fatalf("unknown ticket = %d, want 401", code)
+	}
+
+	// valid ticket works once, second use is 401
+	tk, code, _ := mintEventTicket(t, base, admin, nil)
+	if code != 200 {
+		t.Fatalf("mint = %d", code)
+	}
+	sc, code := openEventsWithTicket(t, base, tk)
+	if code != 200 {
+		t.Fatalf("first use = %d, want 200", code)
+	}
+	sc.wait(t, "hello", "", 5*time.Second)
+	if _, code := openEventsWithTicket(t, base, tk); code != 401 {
+		t.Fatalf("second use = %d, want 401", code)
+	}
+	sc.close()
+
+	// expired ticket is 401
+	tkExp, code, _ := mintEventTicket(t, base, admin, nil)
+	if code != 200 {
+		t.Fatalf("mint exp = %d", code)
+	}
+	clockMu.Lock()
+	now = now.Add(eventTicketTTL)
+	clockMu.Unlock()
+	if _, code := openEventsWithTicket(t, base, tkExp); code != 401 {
+		t.Fatalf("expired ticket = %d, want 401", code)
+	}
+
+	// cap: eventMaxTickets+1 drops the oldest, keeping the rest
+	var issued []string
+	for i := 0; i < eventMaxTickets+1; i++ {
+		tk, code, _ := mintEventTicket(t, base, admin, nil)
+		if code != 200 {
+			t.Fatalf("mint %d = %d", i, code)
+		}
+		issued = append(issued, tk)
+	}
+	if _, code := openEventsWithTicket(t, base, issued[0]); code != 401 {
+		t.Fatalf("evicted oldest ticket = %d, want 401", code)
+	}
+	sc2, code := openEventsWithTicket(t, base, issued[1])
+	if code != 200 {
+		t.Fatalf("second-oldest ticket = %d, want 200", code)
+	}
+	sc2.wait(t, "hello", "", 5*time.Second)
+	sc2.close()
+	scLast, code := openEventsWithTicket(t, base, issued[len(issued)-1])
+	if code != 200 {
+		t.Fatalf("newest ticket = %d, want 200", code)
+	}
+	scLast.wait(t, "hello", "", 5*time.Second)
+	scLast.close()
+}
+
+func TestEventsTicketUserGetsOnlyUserEventsAndRevokeEndsStream(t *testing.T) {
+	e, admin := pmEnv(t, &fakePM{plan: twoStepPlan()})
+	u, user, err := e.store.AddUser("anna", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, phone, err := e.store.AddDevice(Identity{Role: RoleAdmin}, "iPhone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fastEvents(e)
+	const prot = "adm-0000-4000-8000-000000000011"
+	ptr := liveTranscript(t, e, "4646", "1001", prot)
+	otr := liveTranscript(t, e, "4747", "1002", "open-0000-4000-8000-000000000022")
+	if err := os.WriteFile(filepath.Join(e.store.dir, protectedFile), []byte(`{"sessions":["`+prot+`"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base := serveEnv(t, e.app)
+
+	adminTk, code, _ := mintEventTicket(t, base, admin, nil)
+	if code != 200 {
+		t.Fatalf("admin ticket = %d", code)
+	}
+	userTk, code, _ := mintEventTicket(t, base, user, nil)
+	if code != 200 {
+		t.Fatalf("user ticket = %d", code)
+	}
+	phoneTk, code, _ := mintEventTicket(t, base, phone, nil)
+	if code != 200 {
+		t.Fatalf("phone ticket = %d", code)
+	}
+	// keep one unused user ticket to check revocation before redemption too
+	unusedUserTk, code, _ := mintEventTicket(t, base, user, nil)
+	if code != 200 {
+		t.Fatalf("second user ticket = %d", code)
+	}
+
+	as, code := openEventsWithTicket(t, base, adminTk)
+	if code != 200 {
+		t.Fatalf("admin stream = %d", code)
+	}
+	us, code := openEventsWithTicket(t, base, userTk)
+	if code != 200 {
+		t.Fatalf("user stream = %d", code)
+	}
+	ps, code := openEventsWithTicket(t, base, phoneTk)
+	if code != 200 {
+		t.Fatalf("phone stream = %d", code)
+	}
+	as.wait(t, "hello", "", 5*time.Second)
+	us.wait(t, "hello", "", 5*time.Second)
+	ps.wait(t, "hello", "", 5*time.Second)
+
+	if _, err := e.svc.Tasks.Create(taskstore.NewTask{
+		ProjectID:          "api",
+		Title:              "SECRET-TICKET-TASK",
+		AcceptanceCriteria: []string{"pass"},
+	}, taskstore.ActorUser, ""); err != nil {
+		t.Fatal(err)
+	}
+	as.wait(t, "tasks", "", 5*time.Second)
+
+	if _, err := e.svc.PMThread.Ask("SECRET-TICKET-PM"); err != nil {
+		t.Fatal(err)
+	}
+	as.wait(t, "pm", "", 5*time.Second)
+
+	if _, err := e.svc.SetPolicy(true, 80, "claude-haiku-5-5", "gpt-6-luna"); err != nil {
+		t.Fatal(err)
+	}
+	as.wait(t, "policy", "", 5*time.Second)
+
+	appendFile(t, ptr, evLine("m1", "admin work"))
+	as.wait(t, "session", prot, 5*time.Second)
+
+	appendFile(t, otr, evLine("m1", "open work"))
+	us.wait(t, "session", "open-0000-4000-8000-000000000022", 5*time.Second)
+	ps.wait(t, "session", "open-0000-4000-8000-000000000022", 5*time.Second)
+
+	for label, body := range map[string]string{"user": us.text(), "phone": ps.text()} {
+		for _, forbidden := range []string{"event: tasks", "event: pm", "event: policy", "SECRET"} {
+			if strings.Contains(body, forbidden) {
+				t.Fatalf("%s ticket stream received %q:\n%s", label, forbidden, body)
+			}
+		}
+	}
+	if strings.Contains(us.text(), prot) || strings.Contains(us.text(), "adm-") {
+		t.Fatalf("user ticket stream named protected session: %s", us.text())
+	}
+
+	// revoking the user token ends their open ticket stream and invalidates unused tickets
+	if err := e.store.RevokeUser(u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, code := openEventsWithTicket(t, base, unusedUserTk); code != 401 {
+		t.Fatalf("unused ticket of revoked user = %d, want 401", code)
+	}
+	deadline := time.After(2 * time.Second)
+	for {
+		select {
+		case _, ok := <-us.ch:
+			if !ok {
+				return
+			}
+		case <-deadline:
+			t.Fatal("a revoked token's ticket stream stayed open")
+		}
+	}
+}
+
+func TestEventsTicketPreservesAdminAsRoomAndSharesStreamLimit(t *testing.T) {
+	e, _, o := osUserEnv(t)
+	admin, _ := e.store.Enable("t")
+	_, _, _ = e.store.AddUser("anna", "anna")
+	fastEvents(e)
+	var mu sync.Mutex
+	at := "2026-11-04T03:00:01Z"
+	instance(t, o, "anna", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/reviews") {
+			_, _ = w.Write([]byte(`{"code":"SUCCESS","details":{"reviews":[]}}`))
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/tasks") || strings.HasSuffix(r.URL.Path, "/pm") || strings.HasSuffix(r.URL.Path, "/policy") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"code":"SUCCESS","details":{"generatedAt":"` + time.Now().Format(time.RFC3339Nano) + `","sessions":[{"sessionId":"anna-sess","live":true,"status":"idle","lastEventAt":"` + at + `"}]}}`))
+	})
+	base := serveEnv(t, e.app)
+
+	if _, code, _ := mintEventTicket(t, base, admin, map[string]string{AsHeader: "nobody"}); code != 404 {
+		t.Fatalf("ticket for unknown room = %d, want 404", code)
+	}
+	tk, code, _ := mintEventTicket(t, base, admin, map[string]string{AsHeader: "anna"})
+	if code != 200 {
+		t.Fatalf("ticket for anna = %d", code)
+	}
+	as, code := openEventsWithTicket(t, base, tk)
+	if code != 200 {
+		t.Fatalf("open ticket for anna = %d", code)
+	}
+	as.wait(t, "hello", "", 5*time.Second)
+	mu.Lock()
+	at = "2026-11-04T03:00:30Z"
+	mu.Unlock()
+	as.wait(t, "session", "anna-sess", 5*time.Second)
+
+	// ticket streams share the same per-token stream limit & oldest eviction as header streams
+	open := []*sseConn{as}
+	for i := 1; i < eventPerWho; i++ {
+		sc, code := openEvents(t, base, admin, nil)
+		if code != 200 {
+			t.Fatalf("header stream %d = %d", i+1, code)
+		}
+		sc.wait(t, "hello", "", 5*time.Second)
+		open = append(open, sc)
+	}
+	tk5, code, _ := mintEventTicket(t, base, admin, nil)
+	if code != 200 {
+		t.Fatalf("fifth ticket = %d", code)
+	}
+	fifth, code := openEventsWithTicket(t, base, tk5)
+	if code != 200 {
+		t.Fatalf("fifth stream via ticket = %d", code)
+	}
+	fifth.wait(t, "hello", "", 5*time.Second)
+	ended := time.After(3 * time.Second)
+	for gone := false; !gone; {
+		select {
+		case _, ok := <-open[0].ch:
+			gone = !ok
+		case <-ended:
+			t.Fatal("oldest stream was not evicted by a ticket stream for the same token")
 		}
 	}
 }
