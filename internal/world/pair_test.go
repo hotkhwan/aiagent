@@ -47,7 +47,7 @@ type pairIssued struct {
 // issuePair asks for a pairing code with token and returns it and its ticket.
 func issuePair(t *testing.T, e *env, token string) (pairIssued, string) {
 	t.Helper()
-	code, cc, body := pairCall(t, e, "/aiagent/api/connect/pair", token, `{"origin":"https://aiagent.joinanny.com"}`, "")
+	code, cc, body := pairCall(t, e, "/aiagent/api/connect/pair", token, `{"origin":"https://aiagent.example.com"}`, "")
 	if code != 200 || !strings.Contains(cc, "no-store") {
 		t.Fatalf("issue: %d %q %s", code, cc, body)
 	}
@@ -66,7 +66,7 @@ func issuePair(t *testing.T, e *env, token string) (pairIssued, string) {
 	if !pairTicketRE.MatchString(ticket) {
 		t.Fatalf("ticket shape %q", ticket)
 	}
-	if u.Query().Get("u") != "https://aiagent.joinanny.com" {
+	if u.Query().Get("u") != "https://aiagent.example.com" {
 		t.Fatalf("origin in code: %q", env.Details.Code)
 	}
 	if !strings.HasPrefix(env.Details.Code, "aiagent://pair?c=pair_") {
@@ -99,10 +99,10 @@ func TestPairIssueNeedsATokenAndDrawsTheQR(t *testing.T) {
 	_, _ = e.store.Enable("test")
 	_, user, _ := e.store.AddUser("nok", "")
 
-	if code, _, _ := pairCall(t, e, "/aiagent/api/connect/pair", "", `{"origin":"https://aiagent.joinanny.com"}`, ""); code != 401 {
+	if code, _, _ := pairCall(t, e, "/aiagent/api/connect/pair", "", `{"origin":"https://aiagent.example.com"}`, ""); code != 401 {
 		t.Fatalf("no token: %d", code)
 	}
-	if code, _, _ := pairCall(t, e, "/aiagent/api/connect/pair", user, `{"origin":"http://aiagent.joinanny.com"}`, ""); code != 400 {
+	if code, _, _ := pairCall(t, e, "/aiagent/api/connect/pair", user, `{"origin":"http://aiagent.example.com"}`, ""); code != 400 {
 		t.Fatalf("http origin: %d", code)
 	}
 	d, _ := issuePair(t, e, user)

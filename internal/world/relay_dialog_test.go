@@ -37,8 +37,8 @@ var dialogScreens = map[string]string{
 	// (owner: "บางทีสั่งหน้า web มาส่ง cli คนละตัว").
 	"agent view": ` ✽ Global PM                   New review page is filed
 Completed
- ✻ another-app mobile puzzle game  สินค้าในแอปของ WOBBLOO บน Google Play สร้างครบ 5 ตัว
- ∙ my-project DLC v1           Open in a terminal · continue it there
+ ✻ example mobile puzzle game  สินค้าในแอปของ EXAMPLE บน Google Play สร้างครบ 5 ตัว
+ ∙ exampleapp DLC v1           Open in a terminal · continue it there
 ────────────────────────────────
 ❯ describe a task for a new session
 ────────────────────────────────

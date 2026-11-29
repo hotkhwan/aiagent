@@ -4,6 +4,7 @@ package sandbox
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -86,7 +87,7 @@ func quote(s string) string {
 // and temp dir are writable; the operator's home secrets, the aiagent state
 // directory and the keychain are denied.
 func DefaultPolicy(home, stateDir, worktree, tmp string) Policy {
-	return Policy{
+	p := Policy{
 		Writable: []string{worktree, tmp},
 		Denied: []string{
 			filepath.Join(home, ".ssh"),
@@ -96,4 +97,13 @@ func DefaultPolicy(home, stateDir, worktree, tmp string) Policy {
 			stateDir,
 		},
 	}
+	for _, path := range strings.Split(os.Getenv("AIAGENT_SANDBOX_HIDE"), ":") {
+		if strings.HasPrefix(path, "~/") {
+			path = filepath.Join(home, path[2:])
+		} else if !filepath.IsAbs(path) {
+			continue
+		}
+		p.Denied = append(p.Denied, filepath.Clean(path))
+	}
+	return p
 }

@@ -14,23 +14,23 @@ func TestRoomDutiesFile(t *testing.T) {
 	if got := d.Load(); len(got) != 0 {
 		t.Fatalf("missing file = %v", got)
 	}
-	for room, duty := range map[string]string{"tiew": DutyFrontend, "lew": DutyTester, "khwan": DutyBackend, "mo": DutyFullstack} {
+	for room, duty := range map[string]string{"room-c": DutyFrontend, "room-b": DutyTester, "room-a": DutyBackend, "room-d": DutyFullstack} {
 		if err := d.Set(room, duty); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := d.Set("khwan", ""); err != nil {
+	if err := d.Set("room-a", ""); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(d.Path)
-	if !strings.HasSuffix(string(b), "lew=tester\nmo=fullstack\ntiew=frontend\n") || strings.Contains(string(b), "khwan") {
+	if !strings.HasSuffix(string(b), "room-b=tester\nroom-c=frontend\nroom-d=fullstack\n") || strings.Contains(string(b), "room-a") {
 		t.Fatalf("file = %q", b)
 	}
 	if err := os.WriteFile(d.Path, append(b, []byte("bad line\nx=boss\nGon=frontend\n  gon = frontend  \n")...), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	got := d.Load()
-	if len(got) != 4 || got["gon"] != DutyFrontend || got["lew"] != DutyTester || got["mo"] != DutyFullstack {
+	if len(got) != 4 || got["gon"] != DutyFrontend || got["room-b"] != DutyTester || got["room-d"] != DutyFullstack {
 		t.Fatalf("load = %v", got)
 	}
 	if d.Set("gon", "boss") == nil || d.Set("../x", DutyTester) == nil {

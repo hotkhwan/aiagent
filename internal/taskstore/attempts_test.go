@@ -59,7 +59,7 @@ func TestOneProjectHasOneLiveAttemptAtATime(t *testing.T) {
 		t.Fatal("a second attempt on the same project must wait")
 	}
 	other := outboxTask()
-	other.ProjectID = "littleDays"
+	other.ProjectID = "exampleApp"
 	third := readied(t, s, other)
 	start(t, s, third.ID) // another project is not blocked
 

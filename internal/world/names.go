@@ -3,7 +3,7 @@
 // Operator-chosen names for sessions.
 //
 // A session's name comes from the agent CLI — Claude Code derives one from the
-// first prompt, so you end up with "audit my-project repo" on something that
+// first prompt, so you end up with "audit exampleapp repo" on something that
 // has long since moved on.
 //
 // Renaming from the web asks the CLI to rename itself first, by typing

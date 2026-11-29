@@ -11,7 +11,7 @@ import (
 // tokenPair asks for a pairing code for user token id, proving it holds it.
 func tokenPair(t *testing.T, e *env, caller, id, userToken string) (int, string) {
 	t.Helper()
-	body, _ := json.Marshal(map[string]string{"token": userToken, "origin": "https://aiagent.joinanny.com"})
+	body, _ := json.Marshal(map[string]string{"token": userToken, "origin": "https://aiagent.example.com"})
 	code, _, raw := pairCall(t, e, "/aiagent/api/tokens/"+id+"/pair", caller, string(body), "")
 	return code, raw
 }
