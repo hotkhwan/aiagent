@@ -310,7 +310,14 @@ func (s *Service) teammates(ctx context.Context, name string) ([]Session, map[st
 			continue
 		}
 		for _, ss := range s.instanceSessions(ctx, u.OSUser) {
-			if taken[ss.SessionID] || ss.SessionID == "" || p.covers(ss.SessionID) || claimed[ss.SessionID] > 1 {
+			// When protected.json is unreadable (p.all), fail closed for users
+			// (name != "") but do not blind the admin (name == "") to every room;
+			// taken already excludes all of the admin's own sessions.
+			covered := p.covers(ss.SessionID)
+			if name == "" && p.all {
+				covered = false
+			}
+			if taken[ss.SessionID] || ss.SessionID == "" || covered || claimed[ss.SessionID] > 1 {
 				continue
 			}
 			// a room set to admin is on the guard's admin list: other rooms

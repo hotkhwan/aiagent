@@ -1288,7 +1288,13 @@ var EN = {
   'เปิด Business Mode ให้ผู้ใช้แยก login บัญชี AI ของตัวเองได้': 'Enable Business Mode so users can sign into their own AI accounts',
   'เลือกเปิด/ปิดแยกตาม AI ได้ ถ้าปิด (ทั้งหมดหรือบางตัว) ห้องผู้ใช้จะกลับไปใช้บัญชี AI ที่ admin login ไว้': 'Toggle each AI individually; turning off all or specific AIs falls back to the admin sign-in',
   'ใช้บัญชีของ admin': 'Shared admin account',
-  'ไม่ได้เปิดแยกบัญชีสำหรับ AI นี้ ระบบใช้บัญชีที่ admin login ไว้': 'Separate sign-in is off for this AI; using the admin account'
+  'ไม่ได้เปิดแยกบัญชีสำหรับ AI นี้ ระบบใช้บัญชีที่ admin login ไว้': 'Separate sign-in is off for this AI; using the admin account',
+  '🧠 Model ของ Agent หลัก (PM / ค่าเริ่มต้น)': '🧠 Main agent model (PM / default)',
+  'ค่าเริ่มต้นของ CLI (เช่น opus, sonnet)': 'CLI default (e.g. opus, sonnet)',
+  'ใช้กับ PM กลาง, ห้องผู้ใช้ และ session ใหม่ที่ไม่ได้ระบุ model เอง · พิมพ์ชื่อ model ได้อิสระ (เว้นว่าง = ใช้ค่าเริ่มต้นของ CLI)': 'Used by the central PM, user rooms, and new sessions without an explicit model · free-text input (leave blank for the CLI default)',
+  'ตั้ง model หลักเป็น ': 'Set the main model to ',
+  'ล้างค่า model หลักแล้ว (ใช้ค่าเริ่มต้นของ CLI)': 'Cleared the main model (using the CLI default)',
+  'ชื่อโมเดลไม่ถูกต้อง': 'Invalid model name'
 }
 
 var LANG = 'th'

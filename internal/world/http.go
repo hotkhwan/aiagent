@@ -168,6 +168,9 @@ func NewService(store *Store, col *Collector, auditor *audit.Logger) *Service {
 	if col != nil && col.OnTrust == nil {
 		col.OnTrust = s.auditTrust
 	}
+	if col != nil && col.DefaultModel == nil && store != nil {
+		col.DefaultModel = func() string { return s.LoadPolicy().Model }
+	}
 	return s
 }
 
@@ -498,6 +501,7 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Post("/clis/update", s.handleCLIUpdate)
 	api.Get("/policy", s.handlePolicy)
 	api.Post("/policy", s.handleSetPolicy)
+	api.Post("/policy/model", s.handleSetMainModel)
 	api.Post("/policy/idle", s.handleSetIdle)
 	api.Post("/codex/model", s.handleCodexModel)
 	api.Post("/reviews/:id/view", s.handleReviewTicket)
@@ -1203,6 +1207,22 @@ func (s *Service) handleSetPolicy(c fiber.Ctx) error {
 		if err == nil {
 			s.Collector.invalidate()
 			go s.PolicyTick(context.Background())
+		}
+		return fiber.Map{"policy": p}, err
+	})
+}
+
+func (s *Service) handleSetMainModel(c fiber.Ctx) error {
+	var body struct {
+		Model string `json:"model"`
+	}
+	if err := c.Bind().Body(&body); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(failEnv("AIAGENT_BAD_REQUEST", "ข้อมูลที่ส่งมาไม่ใช่ JSON ที่ถูกต้อง"))
+	}
+	return s.mutate(c, "aiagent.mainModel", []string{body.Model}, func() (any, error) {
+		p, err := s.SetMainModel(body.Model)
+		if err == nil && s.Collector != nil {
+			s.Collector.invalidate()
 		}
 		return fiber.Map{"policy": p}, err
 	})

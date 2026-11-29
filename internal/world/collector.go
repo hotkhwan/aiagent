@@ -51,6 +51,9 @@ type Collector struct {
 	// empty trusts nothing. OnTrust records each attempt (the audit log).
 	TrustedRoots func() []string
 	OnTrust      func(dir string, changed []string, err error)
+	// DefaultModel returns the admin's configured main model (policy.json
+	// "model") when no workspace/request model overrides it.
+	DefaultModel func() string
 	// Channels reaches terminal and VS Code sessions that run `aiagent
 	// channel` (channels.go); nil, the default, leaves them read-only.
 	Channels *ChannelHub
@@ -328,10 +331,20 @@ func (c *Collector) collectLocked(ctx context.Context) Snapshot {
 		}
 	}
 	for i := range snap.Sessions {
-		c.decideStop(&snap.Sessions[i])
-		c.decideMessage(&snap.Sessions[i])
-		c.relayPrompt(ctx, &snap.Sessions[i], tm.sessions)
-		if ss := &snap.Sessions[i]; ss.Prompt == nil && ss.MessageVia == "channel" {
+		ss := &snap.Sessions[i]
+		if ss.Model == "" {
+			wsName := ss.DispatchVia
+			if wsName == "" {
+				wsName = ss.Workspace
+			}
+			if w, ok := c.lookupWorkspace(wsName); ok && w.model != "" {
+				ss.Model = w.model
+			}
+		}
+		c.decideStop(ss)
+		c.decideMessage(ss)
+		c.relayPrompt(ctx, ss, tm.sessions)
+		if ss.Prompt == nil && ss.MessageVia == "channel" {
 			ss.Prompt = c.Channels.Prompt(ss.SessionID)
 		}
 	}

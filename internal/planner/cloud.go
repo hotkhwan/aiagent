@@ -46,6 +46,9 @@ type Cloud struct {
 	Exec    Exec
 	Path    string        // the claude binary
 	Timeout time.Duration // one try; 3 minutes if zero
+	// Model returns an optional model override (e.g. from policy.json "model");
+	// nil or empty leaves the Claude CLI on its own default.
+	Model func() string
 }
 
 // Name is how the UI labels this adapter.
@@ -173,7 +176,7 @@ func (c *Cloud) once(ctx context.Context, sk skill, input any, refused string) (
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	out, err := c.Exec.Run(ctx, dir, stdin, c.Path,
+	args := []string{
 		"-p",
 		"--output-format", "json",
 		"--json-schema", sk.schema,
@@ -183,7 +186,13 @@ func (c *Cloud) once(ctx context.Context, sk skill, input any, refused string) (
 		"--no-session-persistence",
 		"--permission-prompts", "none",
 		"--system-prompt", sk.system,
-	)
+	}
+	if c.Model != nil {
+		if m := strings.TrimSpace(c.Model()); m != "" {
+			args = append(args, "--model", m)
+		}
+	}
+	out, err := c.Exec.Run(ctx, dir, stdin, c.Path, args...)
 	env, ok := parseEnvelope(out)
 	switch {
 	case err != nil && ok && env.Result != "":

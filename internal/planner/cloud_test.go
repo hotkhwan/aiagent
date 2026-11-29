@@ -209,3 +209,24 @@ func TestSubscriptionEnvDropsProviderKeys(t *testing.T) {
 		t.Errorf("env = %q, want %q", got, want)
 	}
 }
+
+func TestCloudPlanPassesConfiguredModelFlag(t *testing.T) {
+	fx := &fakeExec{outs: []string{envelopeOf(t, goodPlan()), envelopeOf(t, goodPlan())}}
+	model := ""
+	c := &Cloud{Exec: fx, Path: "/opt/bin/claude", Model: func() string { return model }}
+
+	if _, _, err := c.Plan(context.Background(), planContext); err != nil {
+		t.Fatalf("Plan without model: %v", err)
+	}
+	if slices.Contains(fx.calls[0].args, "--model") {
+		t.Fatalf("empty model should not pass --model: %v", fx.calls[0].args)
+	}
+
+	model = "  opus  "
+	if _, _, err := c.Plan(context.Background(), planContext); err != nil {
+		t.Fatalf("Plan with model: %v", err)
+	}
+	if got, ok := argAfter(fx.calls[1].args, "--model"); !ok || got != "opus" {
+		t.Fatalf("--model = %q (present %v), want opus; argv = %v", got, ok, fx.calls[1].args)
+	}
+}
