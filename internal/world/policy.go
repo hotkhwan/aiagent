@@ -31,6 +31,9 @@ import (
 
 // Policy is the operator's auto-downgrade setting plus what it changed.
 type Policy struct {
+	// Model is the admin's chosen model for the main/PM agent and default new
+	// workspace sessions; empty leaves each CLI on its own default.
+	Model        string            `json:"model,omitempty"`
 	Enabled      bool              `json:"enabled"`
 	ThresholdPct float64           `json:"thresholdPct"`
 	ClaudeModel  string            `json:"claudeModel"`
@@ -71,9 +74,18 @@ const restoreGap = 15
 var (
 	claudeModelRE = regexp.MustCompile(`^(opus|sonnet|haiku|fable|claude-(opus|sonnet|haiku|fable)-[0-9]{1,2}(-[0-9]{1,2})?)$`)
 	codexModelRE  = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,40}$`)
+	mainModelRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`)
 	codexModelKey = regexp.MustCompile(`(?m)^model\s*=\s*"[^"\n]*"\s*$`)
 	policyMu      sync.Mutex
 )
+
+// validModelName accepts an optional CLI model identifier across providers
+// without restricting it to a closed list (accepted Gemini/agy model names are
+// not fixed in code), while blocking flags (leading '-') and shell/whitespace
+// characters.
+func validModelName(s string) bool {
+	return s == "" || mainModelRE.MatchString(s)
+}
 
 func defaultPolicy() Policy {
 	return Policy{ThresholdPct: 85, ClaudeModel: "claude-haiku-5-5", CodexModel: "gpt-6-luna", IdleMinutes: 30, IdleMaxQuota: 50, IdleTarget: ""}
@@ -121,6 +133,21 @@ func (s *Service) SetPolicy(enabled bool, threshold float64, claudeModel, codexM
 	p := s.LoadPolicy()
 	now := time.Now().UTC()
 	p.Enabled, p.ThresholdPct, p.ClaudeModel, p.CodexModel, p.ChangedAt = enabled, threshold, claudeModel, codexModel, &now
+	return p, s.savePolicy(p)
+}
+
+// SetMainModel validates and stores the main agent's configured model in
+// policy.json (empty string clears it back to CLI defaults).
+func (s *Service) SetMainModel(model string) (Policy, error) {
+	model = strings.TrimSpace(model)
+	if !validModelName(model) {
+		return Policy{}, &APIError{400, "AIAGENT_BAD_MODEL", "ชื่อโมเดลไม่ถูกต้อง"}
+	}
+	policyMu.Lock()
+	defer policyMu.Unlock()
+	p := s.LoadPolicy()
+	now := time.Now().UTC()
+	p.Model, p.ChangedAt = model, &now
 	return p, s.savePolicy(p)
 }
 

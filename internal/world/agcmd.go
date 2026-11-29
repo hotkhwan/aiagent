@@ -219,7 +219,7 @@ func agentReady(cmd string) bool { return IsAgentCommand(cmd) }
 func (c *Collector) workspaces(tm tmuxState) []Workspace {
 	out := make([]Workspace, 0, len(c.Workspaces))
 	for _, w := range c.Workspaces {
-		ws := Workspace{Name: w.name, TmuxSession: w.session, Dir: w.dir}
+		ws := Workspace{Name: w.name, TmuxSession: w.session, Dir: w.dir, Model: w.model}
 		if fi, err := os.Stat(w.dir); err == nil && fi.IsDir() {
 			ws.DirExists = true
 		}

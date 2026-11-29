@@ -478,24 +478,25 @@ func idSet(ids []string) map[string]bool {
 	return m
 }
 
-// forRole marks protected sessions and, for a user, strips everything about
-// them but their existence and state.
+// forRole marks protected sessions for non-admin callers and strips everything
+// about them but their existence and state. An admin is never locked out of
+// their own sessions (which still carry Role == "admin" via markRoles), so
+// Protected stays false for RoleAdmin — otherwise mobile/push callers that
+// treat (protected && messageBlocked) as a user-hidden session would hide the
+// admin's own interactive sessions from them.
 func (s *Service) forRole(id Identity, snap Snapshot) Snapshot {
 	p := s.protectionsFor(snap.Sessions)
 	looks := s.loadLooks()
 	out := make([]Session, 0, len(snap.Sessions))
 	for _, ss := range snap.Sessions {
 		ss.Look = looks[ss.SessionID]
-		if p.covers(ss.SessionID) {
-			ss.Protected = true
-			if id.Role != RoleAdmin {
-				const why = "session ของผู้ดูแล — ดูข้อความและสั่งงานได้เฉพาะ admin"
-				ss = Session{
-					SessionID: ss.SessionID, RuntimeType: ss.RuntimeType, ProviderID: ss.ProviderID,
-					DisplayName: RoleAdmin, Look: ss.Look, Status: ss.Status, Live: ss.Live, LiveEvidence: ss.LiveEvidence,
-					ActivityType: ActivityUnknown, StartedAt: ss.StartedAt, LastEventAt: ss.LastEventAt,
-					Kind: ss.Kind, Protected: true, MessageBlocked: why, StopBlocked: why,
-				}
+		if id.Role != RoleAdmin && p.covers(ss.SessionID) {
+			const why = "session ของผู้ดูแล — ดูข้อความและสั่งงานได้เฉพาะ admin"
+			ss = Session{
+				SessionID: ss.SessionID, RuntimeType: ss.RuntimeType, ProviderID: ss.ProviderID,
+				DisplayName: RoleAdmin, Look: ss.Look, Status: ss.Status, Live: ss.Live, LiveEvidence: ss.LiveEvidence,
+				ActivityType: ActivityUnknown, StartedAt: ss.StartedAt, LastEventAt: ss.LastEventAt,
+				Kind: ss.Kind, Protected: true, MessageBlocked: why, StopBlocked: why,
 			}
 		}
 		out = append(out, ss)

@@ -166,6 +166,7 @@ type Workspace struct {
 	Name         string     `json:"name"`
 	TmuxSession  string     `json:"tmuxSession"`
 	Dir          string     `json:"dir"`
+	Model        string     `json:"model,omitempty"`
 	DirExists    bool       `json:"dirExists"`
 	TmuxAlive    bool       `json:"tmuxAlive"`
 	AgentCommand string     `json:"agentCommand,omitempty"`
