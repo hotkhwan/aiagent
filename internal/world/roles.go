@@ -257,7 +257,7 @@ const apiPrefix = "/aiagent/api"
 // double-encoded id slips past the protected-session check below.
 var userRoutes = map[string][]*regexp.Regexp{
 	"GET": compileAll(
-		`/me`, `/guides/user-(manual|slides)`, `/snapshot`, `/models`, `/reviews`,
+		`/me`, `/guides/user-(manual|slides)`, `/snapshot`, `/events`, `/models`, `/reviews`,
 		`/sessions/[A-Za-z0-9-]+`, `/sessions/[A-Za-z0-9-]+/(messages|suggest)`,
 		`/uploads/[A-Za-z0-9.-]+`,
 		`/faces`, `/faces/account`, `/faces/sessions/[A-Za-z0-9-]+`,
@@ -517,10 +517,14 @@ func (s *Service) forRole(id Identity, snap Snapshot) Snapshot {
 // reviewsFor hides from a user the pages filed by a protected session, and
 // those that name no session, whose origin is unknown.
 func (s *Service) reviewsFor(c fiber.Ctx, rs []Review) []Review {
-	if identity(c).Role == RoleAdmin {
+	return s.reviewsOf(c.Context(), identity(c), rs)
+}
+
+func (s *Service) reviewsOf(ctx context.Context, who Identity, rs []Review) []Review {
+	if who.Role == RoleAdmin {
 		return rs
 	}
-	p := s.protections(c.Context())
+	p := s.protections(ctx)
 	out := []Review{}
 	for _, r := range rs {
 		if r.SessionID != "" && !p.covers(r.SessionID) {
