@@ -15,6 +15,7 @@
 //	POST /aiagent/api/pm/proposals/:id/confirm  token — optional edits → a queued task
 //	POST /aiagent/api/pm/proposals/:id/dismiss  token
 //	POST /aiagent/api/pm/reset                  token — start a new conversation
+//	POST /aiagent/api/pm/session                admin — make a session the PM (pm_session.go)
 package world
 
 import (
@@ -61,6 +62,7 @@ func (s *Service) mountPM(api fiber.Router) {
 	api.Post("/pm/proposals/:id/confirm", s.handlePMConfirm)
 	api.Post("/pm/proposals/:id/dismiss", s.handlePMDismiss)
 	api.Post("/pm/reset", s.handlePMReset)
+	api.Post("/pm/session", s.handlePMSession)
 }
 
 // agentStates says, per provider, whether a task could be routed to it now:

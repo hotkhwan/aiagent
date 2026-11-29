@@ -75,7 +75,9 @@ type Session struct {
 	Role string `json:"role,omitempty"`
 	// Pinnable marks a session of the main service itself, which the admin
 	// can put on the guard's list by hand (POST /sessions/:id/admin). Admin only.
-	Pinnable  bool   `json:"pinnable,omitempty"`
+	Pinnable bool `json:"pinnable,omitempty"`
+	// PM marks the session that is this machine's PM (pm_session.go). Admin only.
+	PM        bool   `json:"pm,omitempty"`
 	Cwd       string `json:"cwd"`
 	RepoID    string `json:"repoId"`
 	Workspace string `json:"workspace,omitempty"`

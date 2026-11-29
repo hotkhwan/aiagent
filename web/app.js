@@ -2059,7 +2059,7 @@ function sessionCard (sess) {
   },
   ava,
   h('div', { class: 'sMain' },
-    h('b', null, nameOf(sess), roleBadge(sess.role)),
+    h('b', null, nameOf(sess), roleBadge(sess.role), pmBadge(sess)),
     h('span', { class: 'sMeta' },
       runtimeName[sess.runtimeType] + ' · ' + (sess.repoId || '—') + (sess.gitBranch ? ' · ' + sess.gitBranch : ''),
       sess.model ? h('span', { class: 'sModel', title: sess.model }, ' · 🧠 ' + modelName(sess.model)) : null)),
@@ -2141,7 +2141,7 @@ function renderInspector () {
     const sess = st.snap.sessions.find(x => x.sessionId === sel.id)
     if (sess) {
       const tab = st.tab || 'chat'
-      const key = [sess.sessionId, charFor(sess.sessionId), tab, sess.prompt ? sess.prompt.question + sess.prompt.options.length + (sess.prompt.ask ? '|' + sess.prompt.ask.active + (sess.prompt.ask.review ? 'r' : '') + (sess.prompt.ask.questions || []).length + sess.prompt.ask.tabs.map(t => t.answered ? 1 : 0).join('') : '') : '', sess.status, sess.activityType, sess.messageVia, sess.stopVia, sess.live, sess.role, sess.pinnable, sess.model || ''].join('|')
+      const key = [sess.sessionId, charFor(sess.sessionId), tab, sess.prompt ? sess.prompt.question + sess.prompt.options.length + (sess.prompt.ask ? '|' + sess.prompt.ask.active + (sess.prompt.ask.review ? 'r' : '') + (sess.prompt.ask.questions || []).length + sess.prompt.ask.tabs.map(t => t.answered ? 1 : 0).join('') : '') : '', sess.status, sess.activityType, sess.messageVia, sess.stopVia, sess.live, sess.role, sess.pinnable, sess.pm, sess.model || ''].join('|')
       if (tab === 'chat' && st.inspKey === key && box.querySelector('.chatLog')) {
         updateChat()
         return
@@ -2236,6 +2236,25 @@ async function setSessionAdmin (sess, on) {
     r => r.admin === on ? nameOf(sess) + (on ? tr(' เป็น admin แล้ว') : tr(' ไม่เป็น admin แล้ว')) : nameOf(sess) + tr(' ยังเป็น admin เพราะอยู่ใน workspace ที่ป้องกันไว้ และบทบาทของคุณคือ admin'))
 }
 
+// The PM session: the one session the admin makes this machine's PM. The badge
+// and the button are for the admin only; a user's session list never carries sess.pm.
+function pmBadge (sess) {
+  if (!sess.pm) return null
+  return h('span', { class: 'roleBadge role-admin', title: tr('session นี้เป็น PM ของเครื่อง รับงานจาก admin แล้วส่งต่อให้ worker') }, 'PM')
+}
+function pmToggle (sess) {
+  if (isUser() || st.as || sess.protected || !sess.live) return null
+  return h('button', { type: 'button', class: sess.pm ? 'pill ask' : 'pill work', title: tr('session นี้จะรับงานจาก admin แล้วส่งต่อให้ worker ของเครื่อง'), onclick: () => setPMSession(sess, !sess.pm) }, sess.pm ? tr('เลิกเป็น PM') : tr('ตั้งเป็น PM'))
+}
+async function setPMSession (sess, on) {
+  const body = on
+    ? tr('session นี้จะอ่านบรีฟแล้วส่งงานให้ worker ของเครื่อง และ PM มีได้ครั้งละ 1 session')
+    : tr('session นี้จะหยุดเป็น PM')
+  if (!await confirmBox(on ? tr('ตั้งเป็น PM') : tr('เลิกเป็น PM'), body, nameOf(sess), on ? tr('ตั้งเป็น PM') : tr('เลิกเป็น PM'))) return
+  act('/pm/session', { sessionId: sess.sessionId, on },
+    r => nameOf(sess) + (r.pm === sess.sessionId ? tr(' เป็น PM แล้ว') + (r.delivered ? '' : tr(' · ส่งข้อความไม่ได้ ลองใหม่อีกครั้ง')) : tr(' ไม่ได้เป็น PM แล้ว')))
+}
+
 function sessionHeader (sess) {
   const ava = h('button', { type: 'button', class: 'ava avaPick', title: tr('เปลี่ยนตัวละคร'), 'aria-label': tr('เปลี่ยนตัวละคร'), onclick: () => openCharPicker(sess) }, avatarFace(sess))
   ava.style.background = 'color-mix(in srgb, ' + agentColor(sess) + ' 18%, transparent)'
@@ -2245,12 +2264,13 @@ function sessionHeader (sess) {
     h('div', { class: 'sessTop' },
       h('button', { type: 'button', class: 'ghost', onclick: back }, tr('← ภาพรวม')),
       h('div', { class: 'who' }, ava, h('div', null,
-        h('h2', { class: 'nameRow' }, h('span', null, nameOf(sess)),
+        h('h2', { class: 'nameRow' }, h('span', null, nameOf(sess)), pmBadge(sess),
           sess.readOnly || sess.protected && isUser() ? null : h('button', { type: 'button', class: 'ghost renameBtn', title: tr('เปลี่ยนชื่อที่แสดงในเว็บ'), 'aria-label': tr('เปลี่ยนชื่อ'), onclick: () => renameSession(sess) }, '✎')),
         h('p', null, runtimeName[sess.runtimeType] + ' · ' + (sess.repoId || '—')))),
       h('div', { class: 'state' }, stateDot, stateText(sess),
         !sess.live && sess.runtimeType === 'claudeCode' && sess.cwd ? h('button', { type: 'button', class: 'pill work', title: tr('เปิดบทสนทนานี้ต่อ โดยไม่พิมพ์ข้อความเข้าไป'), onclick: () => doResume(sess) }, tr('เปิดต่อ')) : null,
         adminToggle(sess),
+        pmToggle(sess),
         (sess.subAgents || []).length
         ? h('button', { type: 'button', class: 'pill work subToggle' + (st.subsOpen ? ' on' : ''), 'aria-expanded': String(!!st.subsOpen), onclick: () => { st.subsOpen = !st.subsOpen; st.inspKey = ''; renderInspector() } }, '+' + sess.subAgents.length + ' sub-agent ' + (st.subsOpen ? '▴' : '▾'))
         : null),

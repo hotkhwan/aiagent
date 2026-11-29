@@ -70,6 +70,10 @@ type Policy struct {
 	// safe auto-approve mode (autoapprove.go). Default true; false adds no
 	// mode flag. Existing sessions are never touched.
 	AutoApproveStart bool `json:"autoApproveStart"`
+
+	// PMSession is the one session that is this machine's PM (pm_session.go).
+	// Empty means the built-in PM only. Admin only.
+	PMSession string `json:"pmSession,omitempty"`
 }
 
 // SetAutoApproveStart stores the admin's autoApproveStart switch.
