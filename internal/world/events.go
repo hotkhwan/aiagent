@@ -83,6 +83,8 @@ type sseEvent struct {
 type eventStream struct {
 	scope eventScope
 	whoK  string
+	seq   uint64        // opening order, for giving way to a newer stream
+	gone  chan struct{} // closed when a newer stream of the token took the slot
 	mu    sync.Mutex
 	pend  []sseEvent
 	wake  chan struct{}
@@ -123,6 +125,7 @@ type eventHub struct {
 	perWho  map[string]int
 	prev    map[string]eventState
 	rev     uint64
+	seq     uint64
 	stop    context.CancelFunc
 	runCtx  context.Context
 
@@ -142,20 +145,34 @@ func streamWho(who Identity) string {
 	return who.Role + "|" + who.UserID + "|" + who.Name + "|" + who.DeviceID
 }
 
-// open registers a stream, or returns nil when its token already has
-// eventPerWho open. The first stream starts the watcher.
+// openStream registers a stream. A token keeps at most eventPerWho open: past
+// that its oldest stream gives way. The server cannot tell a closed client
+// from a quiet one until a write fails (the next ping), so a reloaded page or
+// a phone that dropped off the tunnel leaves a stream behind for a while, and
+// refusing the newest one would lock out the page actually being looked at.
+// The first stream starts the watcher.
 func (s *Service) openStream(sc eventScope) *eventStream {
 	h := &s.events
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	k := streamWho(sc.who)
 	if h.perWho[k] >= eventPerWho {
-		return nil
+		var oldest *eventStream
+		for es := range h.streams {
+			if es.whoK == k && (oldest == nil || es.seq < oldest.seq) {
+				oldest = es
+			}
+		}
+		if oldest != nil {
+			h.dropLocked(oldest)
+			close(oldest.gone)
+		}
 	}
 	if h.streams == nil {
 		h.streams, h.perWho, h.prev = map[*eventStream]struct{}{}, map[string]int{}, map[string]eventState{}
 	}
-	es := &eventStream{scope: sc, whoK: k, wake: make(chan struct{}, 1)}
+	h.seq++
+	es := &eventStream{scope: sc, whoK: k, seq: h.seq, gone: make(chan struct{}), wake: make(chan struct{}, 1)}
 	h.streams[es] = struct{}{}
 	h.perWho[k]++
 	if h.stop == nil {
@@ -172,6 +189,11 @@ func (s *Service) closeStream(es *eventStream) {
 	h := &s.events
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.dropLocked(es)
+}
+
+// dropLocked forgets a stream, and stops the watcher with the last; h.mu is held.
+func (h *eventHub) dropLocked(es *eventStream) {
 	if _, ok := h.streams[es]; !ok {
 		return
 	}
@@ -425,9 +447,6 @@ func (s *Service) handleEvents(c fiber.Ctx) error {
 		}
 	}
 	es := s.openStream(sc)
-	if es == nil {
-		return c.Status(fiber.StatusTooManyRequests).JSON(failEnv("AIAGENT_TOO_MANY_STREAMS", "เปิดการเชื่อมต่อสดไว้หลายที่เกินไป ปิดบางแท็บก่อน"))
-	}
 	// the stream ends when this token stops naming the same identity
 	tokenSum := sha256.Sum256([]byte(c.Get(TokenHeader)))
 	rev := s.baseline(c.Context(), sc)
@@ -499,6 +518,8 @@ func (s *Service) runStream(w *bufio.Writer, conn net.Conn, done <-chan struct{}
 	for {
 		select {
 		case <-done:
+			return
+		case <-es.gone:
 			return
 		case <-end.C:
 			return

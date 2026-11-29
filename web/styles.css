@@ -93,6 +93,9 @@ code, pre, .mono { font-family: ui-monospace, 'IBM Plex Mono', monospace; font-s
 /* With the text gone the margin would hang off the end of the dot. */
 .conn.ok.live::before { margin-right: 0 }
 .conn.ok.live { cursor: default }
+/* polling only: a quiet grey dot and a short note, not an alarm */
+.conn.ok.poll::before { color: var(--muted) }
+.conn.ok.poll { cursor: help }
 .conn.bad { color: var(--rose) }
 .banner { padding: 10px 24px; background: rgba(245,184,75,.12); color: var(--amber); border-bottom: 1px solid var(--line) }
 .banner.bad { background: rgba(242,114,127,.12); color: var(--rose) }

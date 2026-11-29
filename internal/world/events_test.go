@@ -286,14 +286,45 @@ func TestEventsLimitStreamsAndFreeSlots(t *testing.T) {
 		sc.wait(t, "hello", "", 5*time.Second)
 		open = append(open, sc)
 	}
-	if _, code := openEvents(t, base, admin, nil); code != 429 {
-		t.Fatalf("fifth stream = %d, want 429", code)
+	// A page that reloads, or a phone that drops off a tunnel, leaves its old
+	// stream open until a write to it fails (the next ping, 20 s or more;
+	// behind cloudflared longer). Refusing the newest stream then locked the
+	// one page the owner was looking at out of live updates (owner,
+	// 2026-11-29: "doesn't work on aiagent.joinanny.com"). The newest stream
+	// takes the slot of the oldest instead.
+	fifth, code := openEvents(t, base, admin, nil)
+	if code != 200 {
+		t.Fatalf("fifth stream = %d, want 200 (the oldest gives way)", code)
 	}
-	// another token has its own slots
+	fifth.wait(t, "hello", "", 5*time.Second)
+	ended := time.After(3 * time.Second)
+	for gone := false; !gone; {
+		select {
+		case _, ok := <-open[0].ch:
+			gone = !ok
+		case <-ended:
+			t.Fatal("the oldest stream stayed open after a newer one took its slot")
+		}
+	}
+	if n := e.svc.openStreams(); n != eventPerWho {
+		t.Fatalf("%d streams open, want %d", n, eventPerWho)
+	}
+	open = append(open[1:], fifth)
+	// another token has its own slots, and takes none of the admin's
 	if sc, code := openEvents(t, base, user, nil); code != 200 {
 		t.Fatalf("user stream = %d", code)
 	} else {
+		sc.wait(t, "hello", "", 5*time.Second)
 		sc.close()
+	}
+	for _, sc := range open {
+		select {
+		case _, ok := <-sc.ch:
+			if !ok {
+				t.Fatal("another token's stream ended one of the admin's")
+			}
+		default:
+		}
 	}
 	open[0].close()
 	deadline := time.Now().Add(3 * time.Second)
