@@ -27,7 +27,7 @@ import (
 const (
 	DefaultClaudeAdminModel = "claude-sonnet-5-5"
 	DefaultClaudeNewModel   = "claude-haiku-5-5"
-	DefaultAgyModel         = "gemini-4-carbon-medium"
+	DefaultAgyModel         = "gemini-4-hydrogen-medium"
 	DefaultCodexModel       = "gpt-6.1-terra"
 )
 

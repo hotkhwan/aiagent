@@ -192,7 +192,7 @@ func TestCreateSessionWorktreeAutoModeAndMessaging(t *testing.T) {
 		t.Fatalf("claude spawnArgv = %q %v", binCl, argsCl)
 	}
 	binAgy, argsAgy := e.col.spawnArgv("agy", "", "hello")
-	if binAgy == "" || strings.Join(argsAgy, " ") != "--mode accept-edits --model gemini-4-carbon-medium -i hello" {
+	if binAgy == "" || strings.Join(argsAgy, " ") != "--mode accept-edits --model gemini-4-hydrogen-medium -i hello" {
 		t.Fatalf("agy spawnArgv = %q %v", binAgy, argsAgy)
 	}
 

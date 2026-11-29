@@ -2992,7 +2992,7 @@ async function policyBox () {
   const codexDl = makeDl('codexModelOpts', ms.codex)
   const ca = h('input', { type: 'text', list: 'mainModelOpts', maxlength: 64, value: defs.claudeAdmin || 'claude-sonnet-5-5' })
   const cn = h('input', { type: 'text', list: 'mainModelOpts', maxlength: 64, value: defs.claudeNew || 'claude-haiku-5-5' })
-  const ag = h('input', { type: 'text', list: 'agyModelOpts', maxlength: 64, value: defs.agy || 'gemini-4-carbon-medium' })
+  const ag = h('input', { type: 'text', list: 'agyModelOpts', maxlength: 64, value: defs.agy || 'gemini-4-hydrogen-medium' })
   const cx = h('input', { type: 'text', list: 'codexModelOpts', maxlength: 64, value: defs.codex || 'gpt-6.1-terra' })
   const saveDefaults = async () => {
     try {
