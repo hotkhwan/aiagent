@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v0.45.1 (2026-11-29)
+
+- fix(web): a Claude background job that the CLI still lists as done (`claude agents` "Completed") is shown in its own "Session ที่เสร็จแล้ว" group with the status "เสร็จแล้ว" instead of the ended list; it still stays out of the village and the online counter, and it can be messaged again
+
 ## v0.45.0 (2026-11-29)
 
 - feat(world,web): the automatic model downgrade when quota runs out is removed: aiagent never switches an agent's model on its own again, a request to enable it is refused, old `policy.json` and room-policy files still load, and the quota banner only reports numbers; the admin changes models by hand
