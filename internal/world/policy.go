@@ -1,19 +1,14 @@
-// internal/aiagent/policy.go
+// internal/world/policy.go
 //
-// Auto model downgrade. When the operator turns it on, a background check
-// (every minute) compares the provider-reported plan usage with a threshold:
+// Operator policy stored in policy.json:
+//   - Admin-configured default models per provider/role (Defaults):
+//     claudeAdmin, claudeNew, agy, codex.
+//   - Optional idle-ideas proposal prompt when an agent has been idle long
+//     enough and plan quota has room (never switches models).
+//   - Trusted folder roots for Claude Code (trust.go).
 //
-//   - Claude: every live Claude Code session the web can reach (agcmd/relay)
-//     that is not already on the economy model gets `/model <economy>`; the
-//     model it had is remembered and put back once usage falls below the
-//     restore level (threshold − 15 points) or the window resets.
-//   - Codex: running Codex sessions cannot be switched from outside, so the
-//     economy model becomes the default for NEW sessions (`model` in
-//     ~/.codex/config.toml of the service home); the previous value is
-//     restored the same way.
-//
-// Never estimated: with no "actual" reading nothing changes. Every switch is
-// audited as aiagent.autoModel.
+// Automatic model downgrade on quota usage has been removed: aiagent never
+// switches or restores any session's model on its own.
 package world
 
 import (
@@ -29,23 +24,32 @@ import (
 	"github.com/hotkhwan/aiagent/internal/audit"
 )
 
-// Policy is the operator's auto-downgrade setting plus what it changed.
+const (
+	DefaultClaudeAdminModel = "claude-sonnet-5-5"
+	DefaultClaudeNewModel   = "claude-haiku-5-5"
+	DefaultAgyModel         = "gemini-4-carbon-medium"
+	DefaultCodexModel       = "gpt-6.1-terra"
+)
+
+// ModelDefaults holds the admin-configured default model IDs for new sessions.
+type ModelDefaults struct {
+	ClaudeAdmin string `json:"claudeAdmin"`
+	ClaudeNew   string `json:"claudeNew"`
+	Agy         string `json:"agy"`
+	Codex       string `json:"codex"`
+}
+
+// Policy is the operator's stored settings in policy.json. Legacy auto-downgrade
+// fields in older policy.json files are ignored on load.
 type Policy struct {
-	// Model is the admin's chosen model for the main/PM agent and default new
-	// workspace sessions; empty leaves each CLI on its own default.
-	Model        string  `json:"model,omitempty"`
-	Enabled      bool    `json:"enabled"`
-	ThresholdPct float64 `json:"thresholdPct"`
-	ClaudeModel  string  `json:"claudeModel"`
-	CodexModel   string  `json:"codexModel"`
-	// CodexDefaultModel is the model aiagent passes (-m) to NEW Codex sessions
-	// it starts. aiagent's own setting: the service cannot write ~/.codex.
-	CodexDefaultModel string            `json:"codexDefaultModel,omitempty"`
-	Switched          map[string]string `json:"switched,omitempty"` // sessionId → model it had
-	CodexPrev         *string           `json:"codexPrev,omitempty"`
-	LastAction        string            `json:"lastAction,omitempty"`
-	LastActionAt      *time.Time        `json:"lastActionAt,omitempty"`
-	ChangedAt         *time.Time        `json:"changedAt,omitempty"`
+	// Model is kept in sync with Defaults.ClaudeAdmin when explicitly set via
+	// POST /policy/model or POST /policy/defaults; migrated on read.
+	Model string `json:"model,omitempty"`
+	// CodexDefaultModel is kept in sync with Defaults.Codex when explicitly set
+	// via POST /codex/model or POST /policy/defaults; migrated on read.
+	CodexDefaultModel string        `json:"codexDefaultModel,omitempty"`
+	Defaults          ModelDefaults `json:"defaults"`
+	ChangedAt         *time.Time    `json:"changedAt,omitempty"`
 
 	// Idle ideas: when the target agent has been idle long enough and both
 	// plans have room, ask it (once per cooldown) to PROPOSE improvements to
@@ -72,46 +76,83 @@ const IdeaBrief = `[อัตโนมัติจาก AI Agent World · agent
 	`ปรึกษา Codex ได้แบบอ่านอย่างเดียว: codex exec --sandbox read-only "<คำถาม>". ` +
 	`สรุปเป็นหน้า HTML สั้น ๆ แล้วส่งด้วย aiagent review --title "ข้อเสนอช่วงว่าง: <หัวข้อ>" page.html แล้วหยุดรอคำตอบในห้องทดสอบ`
 
-const restoreGap = 15
-
 var (
 	claudeModelRE = regexp.MustCompile(`^(opus|sonnet|haiku|fable|claude-(opus|sonnet|haiku|fable)-[0-9]{1,2}(-[0-9]{1,2})?)$`)
-	codexModelRE  = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,40}$`)
-	mainModelRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`)
-	// codexDefaultRE is the id of a Codex model that may become an argv entry:
-	// no leading '-', no space, no shell character.
-	codexDefaultRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	modelIDRE     = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	// codexDefaultRE is kept as an alias for modelIDRE: no leading '-', no
+	// whitespace, no shell characters.
+	codexDefaultRE = modelIDRE
 	codexModelKey  = regexp.MustCompile(`(?m)^model\s*=\s*"[^"\n]*"\s*$`)
 	policyMu       sync.Mutex
 )
 
-// validModelName accepts an optional CLI model identifier across providers
-// without restricting it to a closed list (accepted Gemini/agy model names are
-// not fixed in code), while blocking flags (leading '-') and shell/whitespace
-// characters.
+// validModelName accepts an optional CLI model identifier matching modelIDRE,
+// blocking flags (leading '-'), uppercase/colons, and shell/whitespace chars.
 func validModelName(s string) bool {
-	return s == "" || mainModelRE.MatchString(s)
+	return s == "" || modelIDRE.MatchString(s)
+}
+
+func seedModelDefaults(d *ModelDefaults) {
+	if d.ClaudeAdmin == "" {
+		d.ClaudeAdmin = DefaultClaudeAdminModel
+	}
+	if d.ClaudeNew == "" {
+		d.ClaudeNew = DefaultClaudeNewModel
+	}
+	if d.Agy == "" {
+		d.Agy = DefaultAgyModel
+	}
+	if d.Codex == "" {
+		d.Codex = DefaultCodexModel
+	}
 }
 
 func defaultPolicy() Policy {
-	return Policy{ThresholdPct: 85, ClaudeModel: "claude-haiku-5-5", CodexModel: "gpt-6-luna", IdleMinutes: 30, IdleMaxQuota: 50, IdleTarget: ""}
+	return Policy{IdleMinutes: 30, IdleMaxQuota: 50, IdleTarget: ""}
 }
 
 func (s *Service) policyPath() string { return filepath.Join(s.Store.dir, "policy.json") }
 
-// LoadPolicy reads the policy (defaults when absent).
+// LoadPolicy reads policy.json, migrating legacy model/codexDefaultModel keys
+// and seeding any empty Defaults fields. Unknown legacy fields are ignored.
 func (s *Service) LoadPolicy() Policy {
 	p := defaultPolicy()
 	if b, err := os.ReadFile(s.policyPath()); err == nil {
 		_ = json.Unmarshal(b, &p)
 	}
-	if p.Switched == nil {
-		p.Switched = map[string]string{}
+	if p.Defaults.ClaudeAdmin == "" && modelIDRE.MatchString(p.Model) {
+		p.Defaults.ClaudeAdmin = p.Model
 	}
+	if p.Defaults.Codex == "" && modelIDRE.MatchString(p.CodexDefaultModel) {
+		p.Defaults.Codex = p.CodexDefaultModel
+	}
+	// Inside a user's room instance, fall back to the host admin's published
+	// defaults before seeding built-in values.
+	if s.Collector != nil && s.Collector.IsUserRoom {
+		if b, err := os.ReadFile("/run/aiagent-room/defaults.json"); err == nil {
+			var hostDefs ModelDefaults
+			if json.Unmarshal(b, &hostDefs) == nil {
+				if p.Defaults.ClaudeAdmin == "" && modelIDRE.MatchString(hostDefs.ClaudeAdmin) {
+					p.Defaults.ClaudeAdmin = hostDefs.ClaudeAdmin
+				}
+				if p.Defaults.ClaudeNew == "" && modelIDRE.MatchString(hostDefs.ClaudeNew) {
+					p.Defaults.ClaudeNew = hostDefs.ClaudeNew
+				}
+				if p.Defaults.Agy == "" && modelIDRE.MatchString(hostDefs.Agy) {
+					p.Defaults.Agy = hostDefs.Agy
+				}
+				if p.Defaults.Codex == "" && modelIDRE.MatchString(hostDefs.Codex) {
+					p.Defaults.Codex = hostDefs.Codex
+				}
+			}
+		}
+	}
+	seedModelDefaults(&p.Defaults)
 	return p
 }
 
 func (s *Service) savePolicy(p Policy) error {
+	seedModelDefaults(&p.Defaults)
 	b, _ := json.MarshalIndent(p, "", "  ")
 	if err := os.MkdirAll(s.Store.dir, 0o700); err != nil {
 		return err
@@ -123,37 +164,126 @@ func (s *Service) savePolicy(p Policy) error {
 	return os.Rename(tmp, s.policyPath())
 }
 
-// SetPolicy validates and stores the operator's settings.
-func (s *Service) SetPolicy(enabled bool, threshold float64, claudeModel, codexModel string) (Policy, error) {
-	if threshold < 30 || threshold > 99 {
-		return Policy{}, &APIError{400, "AIAGENT_BAD_THRESHOLD", "เกณฑ์ต้องเป็น 30–99%"}
+// ValidateModel checks id against ^[a-z0-9][a-z0-9._-]{0,63}$ and against the
+// provider's available model list when that list is non-empty.
+func (c *Collector) ValidateModel(provider, id string) error {
+	id = strings.TrimSpace(id)
+	if !modelIDRE.MatchString(id) {
+		return &APIError{400, "AIAGENT_BAD_MODEL", "ชื่อโมเดลไม่ถูกต้อง"}
 	}
-	if !claudeModelRE.MatchString(claudeModel) {
-		return Policy{}, &APIError{400, "AIAGENT_BAD_MODEL", "ไม่รู้จักโมเดล Claude นี้"}
+	switch provider {
+	case "claude":
+		if c != nil {
+			if menu := c.ClaudeModelMenu(); len(menu) > len(claudeAliasMenu) {
+				for _, m := range menu {
+					if m[0] == id {
+						return nil
+					}
+				}
+				return &APIError{400, "AIAGENT_BAD_MODEL", "ไม่รู้จักโมเดล Claude นี้"}
+			}
+		}
+		if !claudeModelRE.MatchString(id) {
+			return &APIError{400, "AIAGENT_BAD_MODEL", "ไม่รู้จักโมเดล Claude นี้"}
+		}
+		return nil
+	case "agy", "gemini":
+		if claudeModelRE.MatchString(id) {
+			return &APIError{400, "AIAGENT_BAD_MODEL", "ไม่รู้จักโมเดล Antigravity นี้"}
+		}
+		if c != nil {
+			if list := c.AgyModels(); len(list) > 0 {
+				for _, m := range list {
+					if m.ID == id {
+						return nil
+					}
+				}
+				return &APIError{400, "AIAGENT_BAD_MODEL", "ไม่รู้จักโมเดล Antigravity นี้"}
+			}
+		}
+		return nil
+	case "codex":
+		if claudeModelRE.MatchString(id) {
+			return &APIError{400, "AIAGENT_BAD_MODEL", "ไม่รู้จักโมเดล Codex นี้"}
+		}
+		if c != nil {
+			if list := c.CodexModels(); len(list) > 0 {
+				for _, m := range list {
+					if m.ID == id {
+						return nil
+					}
+				}
+				return &APIError{400, "AIAGENT_BAD_MODEL", "ไม่รู้จักโมเดล Codex นี้"}
+			}
+		}
+		return nil
+	default:
+		return &APIError{400, "AIAGENT_BAD_PROVIDER", "provider ต้องเป็น claude, codex หรือ agy"}
 	}
-	if !codexModelRE.MatchString(codexModel) {
-		return Policy{}, &APIError{400, "AIAGENT_BAD_MODEL", "ไม่รู้จักโมเดล Codex นี้"}
-	}
-	policyMu.Lock()
-	defer policyMu.Unlock()
-	p := s.LoadPolicy()
-	now := time.Now().UTC()
-	p.Enabled, p.ThresholdPct, p.ClaudeModel, p.CodexModel, p.ChangedAt = enabled, threshold, claudeModel, codexModel, &now
-	return p, s.savePolicy(p)
 }
 
-// SetMainModel validates and stores the main agent's configured model in
-// policy.json (empty string clears it back to CLI defaults).
+func (s *Service) validateModel(provider, id string) error {
+	if s.Collector != nil {
+		return s.Collector.ValidateModel(provider, id)
+	}
+	var bare *Collector
+	return bare.ValidateModel(provider, id)
+}
+
+// SetModelDefaults validates and persists all four default models.
+func (s *Service) SetModelDefaults(d ModelDefaults) (Policy, error) {
+	d.ClaudeAdmin = strings.TrimSpace(d.ClaudeAdmin)
+	d.ClaudeNew = strings.TrimSpace(d.ClaudeNew)
+	d.Agy = strings.TrimSpace(d.Agy)
+	d.Codex = strings.TrimSpace(d.Codex)
+	if err := s.validateModel("claude", d.ClaudeAdmin); err != nil {
+		return Policy{}, err
+	}
+	if err := s.validateModel("claude", d.ClaudeNew); err != nil {
+		return Policy{}, err
+	}
+	if err := s.validateModel("agy", d.Agy); err != nil {
+		return Policy{}, err
+	}
+	if err := s.validateModel("codex", d.Codex); err != nil {
+		return Policy{}, err
+	}
+	policyMu.Lock()
+	p := s.LoadPolicy()
+	now := time.Now().UTC()
+	p.Defaults = d
+	p.Model = d.ClaudeAdmin
+	p.CodexDefaultModel = d.Codex
+	p.ChangedAt = &now
+	err := s.savePolicy(p)
+	policyMu.Unlock()
+	if err == nil {
+		s.writeRoomModel(d.ClaudeNew, d)
+	}
+	return p, err
+}
+
+// SetMainModel validates and stores the admin's main Claude model (claudeAdmin)
+// in policy.json. Empty string clears the legacy "model" override back to the
+// seeded default.
 func (s *Service) SetMainModel(model string) (Policy, error) {
 	model = strings.TrimSpace(model)
-	if !validModelName(model) {
-		return Policy{}, &APIError{400, "AIAGENT_BAD_MODEL", "ชื่อโมเดลไม่ถูกต้อง"}
+	if model != "" {
+		if err := s.validateModel("claude", model); err != nil {
+			return Policy{}, err
+		}
 	}
 	policyMu.Lock()
 	defer policyMu.Unlock()
 	p := s.LoadPolicy()
 	now := time.Now().UTC()
-	p.Model, p.ChangedAt = model, &now
+	p.Model = model
+	if model == "" {
+		p.Defaults.ClaudeAdmin = DefaultClaudeAdminModel
+	} else {
+		p.Defaults.ClaudeAdmin = model
+	}
+	p.ChangedAt = &now
 	return p, s.savePolicy(p)
 }
 
@@ -162,16 +292,23 @@ func (s *Service) SetMainModel(model string) (Policy, error) {
 // returns the policy as it was before, so the caller can report the previous
 // choice.
 func (s *Service) SetCodexDefault(model string) (Policy, error) {
-	if !codexDefaultRE.MatchString(model) {
-		return Policy{}, &APIError{400, "AIAGENT_BAD_MODEL", "ไม่รู้จักโมเดล Codex นี้"}
+	model = strings.TrimSpace(model)
+	if err := s.validateModel("codex", model); err != nil {
+		return Policy{}, err
 	}
 	policyMu.Lock()
-	defer policyMu.Unlock()
 	p := s.LoadPolicy()
 	prev := p
 	now := time.Now().UTC()
-	p.CodexDefaultModel, p.ChangedAt = model, &now
-	return prev, s.savePolicy(p)
+	p.CodexDefaultModel = model
+	p.Defaults.Codex = model
+	p.ChangedAt = &now
+	err := s.savePolicy(p)
+	policyMu.Unlock()
+	if err == nil {
+		s.writeRoomModel(p.Defaults.ClaudeNew, p.Defaults)
+	}
+	return prev, err
 }
 
 func worstUsed(qs []Quota, provider string) (float64, bool) {
@@ -187,106 +324,18 @@ func worstUsed(qs []Quota, provider string) (float64, bool) {
 	return worst, ok
 }
 
-func sameModel(have, want string) bool {
-	have, want = strings.ToLower(have), strings.ToLower(want)
-	if have == want {
-		return true
-	}
-	for _, f := range []string{"opus", "sonnet", "haiku", "fable"} {
-		if strings.Contains(want, f) && strings.Contains(have, f) && (want == f || strings.HasPrefix(have, want)) {
-			return true
-		}
-	}
-	return false
-}
-
-func (s *Service) auditAuto(target, model, result, errText string) {
-	if s.Auditor == nil {
-		return
-	}
-	_ = s.Auditor.Write(audit.Record{Event: "result", RPC: "aiagent.autoModel", AdminSub: "policy", ParamsHash: paramsHash(target, model), Result: result, Err: errText})
-}
-
-// PolicyTick applies the policy once. Returns what it did (for tests/UI).
+// PolicyTick runs the periodic policy check. It never changes or restores any
+// session's model; only the optional idle-ideas proposal prompt may run.
 func (s *Service) PolicyTick(ctx context.Context) []string {
 	policyMu.Lock()
 	defer policyMu.Unlock()
 	p := s.LoadPolicy()
-	var did []string
 	snap := s.Collector.Snapshot(ctx)
-	note := func(msg string) {
-		did = append(did, msg)
-		now := time.Now().UTC()
-		p.LastAction, p.LastActionAt = msg, &now
-	}
-	// ---- Claude sessions ----
-	used, ok := worstUsed(snap.Quotas, "anthropic")
-	switch {
-	case p.Enabled && ok && used >= p.ThresholdPct:
-		for _, ss := range snap.Sessions {
-			if !ss.Live || ss.RuntimeType != "claudeCode" || ss.MessageVia == "" || ss.Kind == "sub" {
-				continue
-			}
-			if _, done := p.Switched[ss.SessionID]; done || sameModel(ss.Model, p.ClaudeModel) {
-				continue
-			}
-			_, err := s.Collector.SendToSession(ctx, ss.SessionID, "/model "+p.ClaudeModel)
-			if err != nil {
-				s.auditAuto(ss.SessionID, p.ClaudeModel, "error", err.Error())
-				continue
-			}
-			s.auditAuto(ss.SessionID, p.ClaudeModel, "ok", "")
-			p.Switched[ss.SessionID] = ss.Model
-			note("Claude ใช้ไป " + pct(used) + " → " + ss.DisplayName + " เปลี่ยนเป็น " + p.ClaudeModel)
-		}
-	case len(p.Switched) > 0 && (!p.Enabled || !ok || used < p.ThresholdPct-restoreGap):
-		for sid, prev := range p.Switched {
-			live := false
-			for _, ss := range snap.Sessions {
-				live = live || (ss.SessionID == sid && ss.Live && ss.MessageVia != "")
-			}
-			if live && prev != "" && claudeModelRE.MatchString(aliasOf(prev)) {
-				if _, err := s.Collector.SendToSession(ctx, sid, "/model "+aliasOf(prev)); err != nil {
-					s.auditAuto(sid, prev, "error", err.Error())
-					continue
-				}
-				s.auditAuto(sid, prev, "ok", "")
-				note("คืน model เดิม (" + aliasOf(prev) + ") ให้ session " + shortID(sid))
-			}
-			delete(p.Switched, sid)
-		}
-	}
-	// ---- Codex default for new sessions ----
-	cused, cok := worstUsed(snap.Quotas, "openai")
-	cfg := filepath.Join(s.Collector.serviceHome(), ".codex", "config.toml")
-	switch {
-	case p.Enabled && cok && cused >= p.ThresholdPct && p.CodexPrev == nil:
-		prev, err := setCodexModel(cfg, p.CodexModel)
-		if err == nil {
-			p.CodexPrev = &prev
-			s.auditAuto("codex-config", p.CodexModel, "ok", "")
-			if prev != p.CodexModel {
-				note("Codex ใช้ไป " + pct(cused) + " → session ใหม่ใช้ " + p.CodexModel)
-			}
-		} else {
-			s.auditAuto("codex-config", p.CodexModel, "error", err.Error())
-		}
-	case p.CodexPrev != nil && (!p.Enabled || !cok || cused < p.ThresholdPct-restoreGap):
-		if *p.CodexPrev != "" && *p.CodexPrev != p.CodexModel {
-			if _, err := setCodexModel(cfg, *p.CodexPrev); err != nil {
-				s.auditAuto("codex-config", *p.CodexPrev, "error", err.Error())
-				break
-			}
-			s.auditAuto("codex-config", *p.CodexPrev, "ok", "")
-			note("คืน model เดิมของ Codex (" + *p.CodexPrev + ")")
-		}
-		p.CodexPrev = nil
-	}
 	if msg := s.idleIdeas(ctx, &p, snap); msg != "" {
-		note(msg)
+		_ = s.savePolicy(p)
+		return []string{msg}
 	}
-	_ = s.savePolicy(p)
-	return did
+	return nil
 }
 
 // SetIdlePolicy stores the idle-ideas settings.
@@ -355,66 +404,6 @@ func (s *Service) idleIdeas(ctx context.Context, p *Policy, snap Snapshot) strin
 		return "ส่งงานช่วงว่างให้ " + ss.DisplayName + " (เสนอก่อน รออนุมัติ)"
 	}
 	return ""
-}
-
-func pct(f float64) string {
-	return strings.TrimSuffix(strings.TrimSuffix(fmtFloat(f), ".0"), ".") + "%"
-}
-
-func fmtFloat(f float64) string {
-	b, _ := json.Marshal(float64(int(f*10)) / 10)
-	return string(b)
-}
-
-// aliasOf maps a reported model id (claude-opus-5-5) to a /model argument.
-func aliasOf(id string) string {
-	id = strings.ToLower(id)
-	if claudeModelRE.MatchString(id) {
-		return id
-	}
-	for _, f := range []string{"opus", "sonnet", "haiku", "fable"} {
-		if strings.Contains(id, f) {
-			return f
-		}
-	}
-	return ""
-}
-
-// setCodexModel sets `model = "<m>"` in a Codex config.toml (top level),
-// returning the previous value ("" when unset). Other lines are kept.
-func setCodexModel(path, model string) (string, error) {
-	if !codexModelRE.MatchString(model) {
-		return "", &APIError{400, "AIAGENT_BAD_MODEL", "ไม่รู้จักโมเดล Codex นี้"}
-	}
-	b, err := os.ReadFile(path)
-	if err != nil && !os.IsNotExist(err) {
-		return "", err
-	}
-	text := string(b)
-	// only the top-level table: stop at the first [section]
-	head, rest := text, ""
-	if i := regexp.MustCompile(`(?m)^\[`).FindStringIndex(text); i != nil {
-		head, rest = text[:i[0]], text[i[0]:]
-	}
-	prev := ""
-	if m := codexModelKey.FindString(head); m != "" {
-		prev = strings.Trim(strings.TrimSpace(strings.SplitN(m, "=", 2)[1]), `"`)
-		head = codexModelKey.ReplaceAllString(head, `model = "`+model+`"`)
-	} else {
-		head = `model = "` + model + `"` + "\n" + head
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return "", err
-	}
-	mode := os.FileMode(0o600)
-	if fi, err := os.Stat(path); err == nil {
-		mode = fi.Mode().Perm()
-	}
-	tmp := path + ".aiagent.tmp"
-	if err := os.WriteFile(tmp, []byte(head+rest), mode); err != nil {
-		return "", err
-	}
-	return prev, os.Rename(tmp, path)
 }
 
 // StartPolicy runs PolicyTick every minute while the feature is enabled.

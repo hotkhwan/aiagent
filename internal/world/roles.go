@@ -285,6 +285,7 @@ func compileAll(ps ...string) []*regexp.Regexp {
 
 var (
 	sessionPathRE         = regexp.MustCompile(`^/sessions/([A-Za-z0-9-]+)`)
+	sessionModelPathRE    = regexp.MustCompile(`^/sessions/([A-Za-z0-9-]+)/model$`)
 	reviewPathRE          = regexp.MustCompile(`^/reviews/([A-Za-z0-9._-]+)/`)
 	userAccountActionPath = regexp.MustCompile(`^/accounts/(claude|codex|agy)/(login|code|cancel|logout)$`)
 )
@@ -295,11 +296,13 @@ func (s *Service) userMay(c fiber.Ctx) bool {
 	if !ok {
 		return false
 	}
+	who := identity(c)
+	biz := s.businessForUser(who)
 	// Business Mode: when the admin enables separate AI accounts on an
 	// --os-users host, room users may manage only their own room's allowed
-	// provider logins (requests forward to their own OS user instance).
-	if s.OSUsers != nil && identity(c).OSUser != "" {
-		biz := s.loadRoomPolicy().Business
+	// provider logins and Codex default (requests forward to their own OS user
+	// instance).
+	if s.OSUsers != nil && who.OSUser != "" {
 		if c.Method() == "GET" && path == "/accounts" {
 			return biz.Enabled
 		}
@@ -307,6 +310,14 @@ func (s *Service) userMay(c fiber.Ctx) bool {
 			if m := userAccountActionPath.FindStringSubmatch(path); m != nil {
 				return biz.Allows(m[1])
 			}
+			if path == "/codex/model" {
+				return biz.Allows("codex")
+			}
+		}
+	}
+	if c.Method() == "POST" {
+		if m := sessionModelPathRE.FindStringSubmatch(path); m != nil {
+			return biz.Allows("claude") && !s.protections(c.Context()).covers(m[1])
 		}
 	}
 	allowed := false

@@ -43,6 +43,9 @@ type CreateSessionRequest struct {
 	Name      string `json:"name"`
 	Worktree  *bool  `json:"worktree"` // nil defaults to true
 	Prompt    string `json:"prompt"`
+	// Role identifies whether the session is being started for the admin
+	// ("admin", default) or for a user/room ("user"). Never read from JSON.
+	Role string `json:"-"`
 }
 
 // CreateSessionResult is returned to the caller once the tmux agent is up.
@@ -226,14 +229,16 @@ func (c *Collector) CreateSession(ctx context.Context, req CreateSessionRequest)
 		return CreateSessionResult{}, err
 	}
 	model := strings.TrimSpace(req.Model)
-	if !validModelName(model) {
-		return CreateSessionResult{}, &APIError{400, "AIAGENT_BAD_MODEL", "ชื่อโมเดลไม่ถูกต้อง"}
+	if model != "" {
+		if err := c.ValidateModel(prov, model); err != nil {
+			return CreateSessionResult{}, err
+		}
 	}
-	if model == "" {
+	if model == "" && w.model != "" && (w.provider == "" || w.provider == prov || (w.provider == "gemini" && prov == "agy")) {
 		model = w.model
 	}
-	if model == "" && c.DefaultModel != nil {
-		model = strings.TrimSpace(c.DefaultModel())
+	if model == "" {
+		model = c.defaultSpawnModel(prov, req.Role)
 	}
 	var prompt string
 	if strings.TrimSpace(req.Prompt) != "" {
@@ -249,7 +254,7 @@ func (c *Collector) CreateSession(ctx context.Context, req CreateSessionRequest)
 			return CreateSessionResult{}, err
 		}
 	}
-	bin, args := c.spawnArgvModel(prov, display, prompt, model)
+	bin, args := c.spawnArgvForRole(prov, display, prompt, model, req.Role)
 	if !c.cliInstalled(bin) {
 		return CreateSessionResult{}, ErrConflict("ไม่พบ CLI ของ " + prov + " (" + bin + ") บนเครื่องนี้")
 	}
@@ -319,6 +324,46 @@ func (c *Collector) CreateSession(ctx context.Context, req CreateSessionRequest)
 	}, nil
 }
 
+func (c *Collector) defaultSpawnModel(prov, role string) string {
+	isUser := role == RoleUser || c.IsUserRoom
+	var defs ModelDefaults
+	if c.ModelDefaults != nil {
+		defs = c.ModelDefaults()
+	}
+	switch prov {
+	case "claude":
+		if isUser {
+			if defs.ClaudeNew != "" && modelIDRE.MatchString(defs.ClaudeNew) {
+				return defs.ClaudeNew
+			}
+			return DefaultClaudeNewModel
+		}
+		if c.DefaultModel != nil {
+			if m := strings.TrimSpace(c.DefaultModel()); m != "" && modelIDRE.MatchString(m) {
+				return m
+			}
+		}
+		if defs.ClaudeAdmin != "" && modelIDRE.MatchString(defs.ClaudeAdmin) {
+			return defs.ClaudeAdmin
+		}
+		return DefaultClaudeAdminModel
+	case "agy":
+		if defs.Agy != "" && modelIDRE.MatchString(defs.Agy) {
+			return defs.Agy
+		}
+		return DefaultAgyModel
+	case "codex":
+		if c.CodexDefault != nil {
+			return c.storedCodexDefault()
+		}
+		if defs.Codex != "" && modelIDRE.MatchString(defs.Codex) {
+			return defs.Codex
+		}
+		return ""
+	}
+	return ""
+}
+
 // spawnArgv returns the fixed binary and argv for starting each CLI in auto
 // mode with an optional initial prompt.
 func (c *Collector) spawnArgv(provider, name, prompt string) (string, []string) {
@@ -326,8 +371,16 @@ func (c *Collector) spawnArgv(provider, name, prompt string) (string, []string) 
 }
 
 func (c *Collector) spawnArgvModel(provider, name, prompt, model string) (string, []string) {
+	return c.spawnArgvForRole(provider, name, prompt, model, "")
+}
+
+func (c *Collector) spawnArgvForRole(provider, name, prompt, model, role string) (string, []string) {
+	model = strings.TrimSpace(model)
 	switch provider {
 	case "claude":
+		if model == "" {
+			model = c.defaultSpawnModel("claude", role)
+		}
 		args := []string{"--permission-mode", "auto"}
 		if model != "" && validModelName(model) {
 			args = append(args, "--model", model)
@@ -341,9 +394,23 @@ func (c *Collector) spawnArgvModel(provider, name, prompt, model string) (string
 		return c.ClaudeBin(), args
 	case "codex":
 		args := []string{"--no-daemon", "--sandbox", "workspace-write", "--ask-for-approval", "never"}
-		// aiagent's own Codex default (never the Claude main model); one
-		// separate argv entry, re-validated here
-		if m := c.storedCodexDefault(); m != "" {
+		m := ""
+		if model != "" && modelIDRE.MatchString(model) && !claudeModelRE.MatchString(model) {
+			if list := c.CodexModels(); len(list) > 0 {
+				for _, cm := range list {
+					if cm.ID == model {
+						m = model
+						break
+					}
+				}
+			} else {
+				m = model
+			}
+		}
+		if m == "" {
+			m = c.defaultSpawnModel("codex", role)
+		}
+		if m != "" && modelIDRE.MatchString(m) {
 			args = append(args, "-m", m)
 		}
 		if prompt != "" {
@@ -352,14 +419,20 @@ func (c *Collector) spawnArgvModel(provider, name, prompt, model string) (string
 		return c.codexBin(), args
 	default: // agy
 		args := []string{"--mode", "auto"}
-		// only an id the agy CLI itself listed, so a Claude model name or a
-		// typed string never reaches it
-		if model != "" && validModelName(model) {
-			for _, m := range c.AgyModels() {
-				if m.ID == model {
-					args = append(args, "--model", model)
-					break
+		m := model
+		if m == "" {
+			m = c.defaultSpawnModel("agy", role)
+		}
+		if m != "" && validModelName(m) && !claudeModelRE.MatchString(m) {
+			if list := c.AgyModels(); len(list) > 0 {
+				for _, am := range list {
+					if am.ID == m {
+						args = append(args, "--model", m)
+						break
+					}
 				}
+			} else {
+				args = append(args, "--model", m)
 			}
 		}
 		if prompt != "" {

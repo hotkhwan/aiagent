@@ -547,7 +547,7 @@ func TestEventsTasksPMAndPolicyAreAdminOnly(t *testing.T) {
 	}
 	checkRev(as.wait(t, "pm", "", 5*time.Second))
 
-	if _, err := e.svc.SetPolicy(true, 80, "claude-haiku-5-5", "gpt-6-luna"); err != nil {
+	if _, err := e.svc.SetMainModel("sonnet"); err != nil {
 		t.Fatal(err)
 	}
 	checkRev(as.wait(t, "policy", "", 5*time.Second))
@@ -757,7 +757,7 @@ func TestEventsTicketUserGetsOnlyUserEventsAndRevokeEndsStream(t *testing.T) {
 	}
 	as.wait(t, "pm", "", 5*time.Second)
 
-	if _, err := e.svc.SetPolicy(true, 80, "claude-haiku-5-5", "gpt-6-luna"); err != nil {
+	if _, err := e.svc.SetMainModel("sonnet"); err != nil {
 		t.Fatal(err)
 	}
 	as.wait(t, "policy", "", 5*time.Second)
