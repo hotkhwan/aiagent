@@ -23,7 +23,7 @@ import (
 
 var deviceRoutes = map[string][]string{
 	"GET": {
-		`/me`, `/snapshot`, `/models`, `/reviews`, `/guides/user-(manual|slides)`,
+		`/me`, `/snapshot`, `/events`, `/models`, `/reviews`, `/guides/user-(manual|slides)`,
 		`/sessions/[A-Za-z0-9-]+`, `/sessions/[A-Za-z0-9-]+/(messages|suggest)`,
 		`/uploads/[A-Za-z0-9.-]+`, `/reviews/[A-Za-z0-9._-]+/code`,
 		`/faces`, `/faces/account`, `/faces/sessions/[A-Za-z0-9-]+`,

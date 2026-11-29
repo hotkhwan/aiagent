@@ -24,8 +24,8 @@ func TestChatShowsAMessageWhileItIsSending(t *testing.T) {
 		t.Errorf("sendChat must clear st.sending once the send has answered")
 	}
 
-	if !strings.Contains(jsFunc(t, app, "updateChat"), "drawSending()") {
-		t.Errorf("updateChat rebuilds the log; it must draw the sending message again or a refresh removes it")
+	if !strings.Contains(jsFunc(t, app, "updateChat"), "drawSending(") {
+		t.Errorf("updateChat redraws the log; it must draw the sending message again or a refresh removes it")
 	}
 
 	draw2 := jsFunc(t, app, "drawSending")
