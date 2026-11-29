@@ -119,6 +119,27 @@ listen on anything but loopback without a TLS certificate.
 On a Mac mini (arm64, release v0.36.2) the download, signature check and
 install took about 2 seconds; the page answered right after `aiagent serve`.
 
+### Or let your own AI agent install it
+
+If you already use Claude Code, Codex or Antigravity, paste this into it. It
+uses the same signed release and the same installer as above, and it is told to
+ask before it opens anything to the network:
+
+```text
+Install AI Agent World (aiagent) on this computer from
+https://github.com/hotkhwan/aiagent. Use the latest GitHub release: download
+packaging/install-release.sh, read it to me, then run it so that the ed25519
+signature and the checksum are verified before anything is installed. Do not
+pipe unverified downloads into a shell. Then run `aiagent enable` and
+`aiagent serve`, open http://127.0.0.1:8890/aiagent, and tell me how to pair the
+phone app with the "📱 App" button. Ask me before you open any port, tunnel or
+firewall rule. `aiagent enable` prints a token once: show it to me and do not
+save it anywhere.
+```
+
+Everything stays on your own machine and your own AI account. The token is a
+password: anyone who sees it can drive your agents, so keep that chat private.
+
 To build from a checkout instead, or to install the service unit and the agent
 CLIs as well, see [Just the viewer, for one user](docs/INSTALL.md#just-the-viewer-for-one-user).
 For a Linux server with rooms, see [The whole thing, on a Linux server](docs/INSTALL.md#the-whole-thing-on-a-linux-server).
