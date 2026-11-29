@@ -3,6 +3,14 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v0.48.1 (2026-11-29)
+
+Security fixes from a review of v0.44.0 to v0.48.0:
+- fix(world): a user token can no longer message a workspace whose live session is pinned or protected by the admin guard (single-host installs); an uploaded zip is refused when its declared sizes would wrap past the limit, or when it holds a special file, a duplicate or case-folded name, or a `.` or `.git` path part; each token now caps its own SSE tickets (4) so one token can no longer evict another token's or the admin's ticket
+- fix(world): Business Mode for a Claude session's model needs an `--os-users` room user, like the Codex path; a model id in `policy.json` that is not a model id (for example one starting with `-`) is dropped on load and re-seeded; the files under `/run/aiagent-room` are written under one mutex through an atomic writer instead of fixed temp names
+- fix(world,packaging): a session name that starts with `-` is not passed to `--name`; the model id check in `agent-loop.sh` runs in the C locale
+- fix(docs): the security advisory link, the push relay host and a word in `docs/SECURITY.md` that an earlier cleanup had broken are restored
+
 ## v0.48.0 (2026-11-29)
 
 - feat(world,web,packaging): any live session can be made the working PM by the admin (`POST /aiagent/api/pm/session`, admin only, audited, one PM at a time): the session gets a "PM" badge and a button to give up the role, aiagent writes a short brief (`<state dir>/pm/brief.md`, at most 4 KB, workers with provider, model and status, no tokens or key paths) and types one short message into that session through the normal delivery path; a protected session, an admin-guard session or a session that lives in a room user's account is refused; the PM is told not to spawn sub-agents but to send work to its workers
