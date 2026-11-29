@@ -344,6 +344,10 @@ func (s *Service) teammateOf(ctx context.Context, name, sessionID string) string
 // withOthers adds to a user's own snapshot their teammates' sessions, to read,
 // and this service's live protected sessions, existence and state only.
 func (s *Service) withOthers(c fiber.Ctx, name string, b []byte) []byte {
+	return s.withOthersFor(c.Context(), identity(c), name, b)
+}
+
+func (s *Service) withOthersFor(ctx context.Context, who Identity, name string, b []byte) []byte {
 	var env struct {
 		Code    string                     `json:"code"`
 		Details map[string]json.RawMessage `json:"details"`
@@ -352,8 +356,8 @@ func (s *Service) withOthers(c fiber.Ctx, name string, b []byte) []byte {
 	if json.Unmarshal(b, &env) != nil || env.Details == nil || json.Unmarshal(env.Details["sessions"], &own) != nil {
 		return b
 	}
-	others, _ := s.teammates(c.Context(), name)
-	for _, ss := range s.forRole(identity(c), s.Collector.Snapshot(c.Context())).Sessions {
+	others, _ := s.teammates(ctx, name)
+	for _, ss := range s.forRole(who, s.Collector.Snapshot(ctx)).Sessions {
 		if ss.Protected && ss.Live {
 			others = append(others, ss)
 		}
@@ -377,7 +381,7 @@ func (s *Service) withOthers(c fiber.Ctx, name string, b []byte) []byte {
 
 // localPaths are answered here even while a request is for a user's instance.
 func localPath(path string) bool {
-	return path == "/me" || path == "/push/devices" || path == "/push/devices/remove" || path == "/connect/pair" || path == "/connect/pair/cancel" || path == "/connect/devices" || strings.HasPrefix(path, "/connect/devices/") || strings.HasPrefix(path, "/login-qr/") || path == "/preview/ticket" || path == "/vault" || strings.HasPrefix(path, "/vault/") || path == "/environments" || strings.HasPrefix(path, "/environments/") || strings.HasPrefix(path, "/guides/") || path == "/rooms" || path == "/tokens" || strings.HasPrefix(path, "/tokens/") ||
+	return path == "/me" || path == "/events" || path == "/push/devices" || path == "/push/devices/remove" || path == "/connect/pair" || path == "/connect/pair/cancel" || path == "/connect/devices" || strings.HasPrefix(path, "/connect/devices/") || strings.HasPrefix(path, "/login-qr/") || path == "/preview/ticket" || path == "/vault" || strings.HasPrefix(path, "/vault/") || path == "/environments" || strings.HasPrefix(path, "/environments/") || strings.HasPrefix(path, "/guides/") || path == "/rooms" || path == "/tokens" || strings.HasPrefix(path, "/tokens/") ||
 		// photo faces are per token, the same whichever room the phone is in
 		path == "/faces" || strings.HasPrefix(path, "/faces/") ||
 		// the guard's admin list is the main service's: a room never answers this

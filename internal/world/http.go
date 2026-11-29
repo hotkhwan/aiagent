@@ -4,6 +4,7 @@
 //
 //	GET  /aiagent                      the AI Agent World page (404 while disabled)
 //	GET  /aiagent/api/snapshot         token
+//	GET  /aiagent/api/events           token — server-sent events: what changed, never what it says (events.go)
 //	POST /aiagent/api/preview/ticket   token — {room} → one-time link to a room's page
 //	GET  /aiagent/api/sessions/:id     token — session + tool timeline
 //	GET  /aiagent/api/runs/:id/log     token — agcmd eng run notes (tail)
@@ -119,6 +120,8 @@ type Service struct {
 	roomRev roomReviewCache
 	roomCap roomCaptureState
 	mates   mateCache
+	// events are the live streams (events.go)
+	events eventHub
 
 	mu       sync.Mutex
 	failures map[string][]time.Time
@@ -431,6 +434,7 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Get("/preview/capture/wanted", s.handleCaptureWanted)
 	api.Post("/preview/capture/result", s.handleCaptureResult)
 	api.Get("/snapshot", s.handleSnapshot)
+	api.Get("/events", s.handleEvents)
 	api.Get("/sessions/:id", s.handleSession)
 	api.Get("/runs/:id/log", s.handleRunLog)
 	api.Post("/missions", s.handleMission)
@@ -525,20 +529,26 @@ func (s *Service) handleAsset(c fiber.Ctx) error {
 }
 
 func (s *Service) handleSnapshot(c fiber.Ctx) error {
-	snap := s.Collector.Snapshot(c.Context())
+	return c.JSON(okEnv(s.snapshotFor(c.Context(), identity(c))))
+}
+
+// snapshotFor is what /snapshot answers who on this service (the live events
+// fingerprint the same value, events.go).
+func (s *Service) snapshotFor(ctx context.Context, who Identity) Snapshot {
+	snap := s.Collector.Snapshot(ctx)
 	snap.Sessions = s.applyNames(snap.Sessions)
 	snap.nonNil() // applyNames can hand back nil for an empty list
 	snap.Pending = s.PendingFor("")
-	snap = s.forRole(identity(c), snap)
-	if s.OSUsers != nil && identity(c).Role == RoleAdmin {
+	snap = s.forRole(who, snap)
+	if s.OSUsers != nil && who.Role == RoleAdmin {
 		// the rooms too, so the admin sees what each user sees
-		rooms, _ := s.teammates(c.Context(), "")
+		rooms, _ := s.teammates(ctx, "")
 		snap.Sessions = append(snap.Sessions, rooms...)
 	}
-	if identity(c).Role == RoleAdmin {
+	if who.Role == RoleAdmin {
 		s.markRoles(snap.Sessions)
 	}
-	return c.JSON(okEnv(snap))
+	return snap
 }
 
 func (s *Service) handleSession(c fiber.Ctx) error {
@@ -929,17 +939,22 @@ func (s *Service) handleLogout(c fiber.Ctx) error {
 }
 
 func (s *Service) handleReviews(c fiber.Ctx) error {
+	return c.JSON(okEnv(fiber.Map{"reviews": s.reviewListFor(c.Context(), identity(c))}))
+}
+
+// reviewListFor is what /reviews answers who on this service.
+func (s *Service) reviewListFor(ctx context.Context, who Identity) []Review {
 	rs := s.Collector.Reviews()
 	if rs == nil {
 		rs = []Review{}
 	}
-	rs = s.reviewsFor(c, rs)
-	if identity(c).Role == RoleAdmin {
-		more, _ := s.roomReviews(c.Context())
+	rs = s.reviewsOf(ctx, who, rs)
+	if who.Role == RoleAdmin {
+		more, _ := s.roomReviews(ctx)
 		rs = append(rs, more...)
 		sort.SliceStable(rs, func(i, j int) bool { return rs[i].CreatedAt.After(rs[j].CreatedAt) })
 	}
-	return c.JSON(okEnv(fiber.Map{"reviews": rs}))
+	return rs
 }
 
 const reviewViewCSP = "sandbox allow-scripts allow-popups; default-src 'none'; img-src data: blob:; media-src data: blob:; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"

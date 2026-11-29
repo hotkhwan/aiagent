@@ -43,14 +43,43 @@ function h (tag, attrs, ...kids) {
   const e = document.createElement(tag)
   for (const k in (attrs || {})) {
     if (k === 'class') e.className = attrs[k]
-    else if (k.startsWith('on')) e.addEventListener(k.slice(2), attrs[k])
-    else if (attrs[k] !== undefined && attrs[k] !== null && attrs[k] !== false) e.setAttribute(k, attrs[k])
+    else if (k.startsWith('on')) { e.addEventListener(k.slice(2), attrs[k]); e._on = true } else if (attrs[k] !== undefined && attrs[k] !== null && attrs[k] !== false) e.setAttribute(k, attrs[k])
   }
   for (const kid of kids.flat()) {
     if (kid === null || kid === undefined || kid === false) continue
     e.append(kid instanceof Node ? kid : document.createTextNode(String(kid)))
   }
   return e
+}
+// patch puts kids into box the way replaceChildren would, but keeps every old
+// node that equals its new one, so a refresh rebuilds only what changed and
+// the place being read does not move. A node with a listener of its own is
+// kept only when it is equal as a whole: its handler may name other data.
+function patch (box, ...kids) {
+  const top = box.scrollTop
+  const want = kids.flat(Infinity).filter(k => k !== null && k !== undefined && k !== false && k !== '')
+    .map(k => k instanceof Node ? k : document.createTextNode(String(k)))
+  patchKids(box, want)
+  if (box.scrollTop !== top) box.scrollTop = top
+}
+function patchKids (box, want) {
+  const old = [...box.childNodes]
+  want.forEach((n, i) => {
+    const o = old[i]
+    if (!o) { box.append(n); return }
+    if (o.isEqualNode(n)) return
+    if (o.nodeType === 1 && n.nodeType === 1 && o.tagName === n.tagName && !o._on && !n._on && sameAttrs(o, n)) {
+      patchKids(o, [...n.childNodes])
+      return
+    }
+    box.replaceChild(n, o)
+  })
+  for (let i = old.length - 1; i >= want.length; i--) old[i].remove()
+}
+function sameAttrs (a, b) {
+  if (a.attributes.length !== b.attributes.length) return false
+  for (const at of a.attributes) if (b.getAttribute(at.name) !== at.value) return false
+  return true
 }
 function s (tag, attrs, parent) {
   const e = document.createElementNS(ns, tag)
@@ -235,6 +264,7 @@ async function poll () {
     }
     await loadBoard()
     render()
+    ensureEvents()
   } catch (e) {
     if (e.message === 'auth') return
     // Anything that is not an auth failure is a bug in here, not a network
@@ -246,14 +276,110 @@ async function poll () {
     }
   }
   renderConn()
-  // a hidden tab polls slowly (less work for the box and the browser)
-  st.timer = setTimeout(poll, document.hidden ? 30000 : pollMs)
+  // a hidden tab polls slowly (less work for the box and the browser); while
+  // the live stream is up it says what changed, and this is only a safety net.
+  // The PM thread and the task board are not on the stream: their views keep
+  // the normal pace.
+  const board = st.view === 'pm' || st.view === 'tasks' || st.view === 'review'
+  st.timer = setTimeout(poll, document.hidden ? 30000 : streamUp() && !board ? safetyMs : pollMs)
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && st.token) poll() })
 
+// ---------- live events ----------
+// GET /api/events tells what changed (snapshot, one session's messages,
+// reviews) and never what it says; the page then refetches only that. It is
+// read with fetch() and a ReadableStream, not EventSource, because
+// EventSource cannot send the X-Aiagent-Token header. While the stream is
+// down the poll above runs at its normal pace.
+const safetyMs = 60000
+// a stream that has said nothing for this long (pings come every 20 s) is dead
+const streamQuietMs = 45000
+function streamUp () { return !!st.ev && st.ev.up && Date.now() - st.ev.seen < streamQuietMs }
+function ensureEvents () {
+  if (!st.token || typeof ReadableStream === 'undefined' || typeof TextDecoder === 'undefined') return
+  if (st.ev && st.ev.token === st.token && st.ev.as === st.as) return
+  stopEvents()
+  const ev = { token: st.token, as: st.as, up: false, seen: 0, fails: 0, ctl: null }
+  st.ev = ev
+  runEvents(ev)
+}
+function stopEvents () {
+  clearTimeout(st.evRetry)
+  if (st.ev && st.ev.ctl) st.ev.ctl.abort()
+  st.ev = null
+}
+async function runEvents (ev) {
+  ev.ctl = new AbortController()
+  let res = null
+  try {
+    res = await fetch('/aiagent/api/events', { headers: authHeaders(), cache: 'no-store', signal: ev.ctl.signal })
+  } catch (e) { res = null }
+  if (st.ev !== ev) return
+  // a refused token is the poll's to report; the stream just stops
+  if (res && res.status === 401) { stopEvents(); return }
+  if (res && res.ok && res.body) {
+    const reader = res.body.getReader()
+    const dec = new TextDecoder()
+    let buf = ''
+    try {
+      for (;;) {
+        const { value, done } = await reader.read()
+        if (done || st.ev !== ev) break
+        ev.seen = Date.now()
+        buf += dec.decode(value, { stream: true })
+        let i
+        while ((i = buf.indexOf('\n\n')) >= 0) {
+          const frame = buf.slice(0, i)
+          buf = buf.slice(i + 2)
+          let name = ''
+          let data = ''
+          for (const line of frame.split('\n')) {
+            if (line.startsWith('event:')) name = line.slice(6).trim()
+            else if (line.startsWith('data:')) data += line.slice(5).trim()
+          }
+          if (name) onEvent(ev, name, data)
+        }
+      }
+    } catch (e) { /* dropped or aborted */ }
+  }
+  if (st.ev !== ev) return
+  // down: poll at the normal pace again, and reconnect with backoff
+  const wasUp = ev.up
+  ev.up = false
+  if (wasUp) { clearTimeout(st.timer); st.timer = setTimeout(poll, pollMs) }
+  const wait = Math.min(30000, 1000 * Math.pow(2, ev.fails)) + Math.round(Math.random() * 500)
+  ev.fails = wasUp ? 0 : ev.fails + 1
+  clearTimeout(st.evRetry)
+  st.evRetry = setTimeout(() => { if (st.ev === ev) runEvents(ev) }, wait)
+}
+function onEvent (ev, name, data) {
+  let d = {}
+  try { d = JSON.parse(data || '{}') } catch (e) { return }
+  if (name === 'hello') {
+    ev.up = true
+    ev.fails = 0
+    // whatever happened while the stream was down
+    soon(poll)
+  } else if (name === 'snapshot') {
+    soon(poll)
+  } else if (name === 'reviews') {
+    st.revAt = 0
+    soon(poll)
+  } else if (name === 'session') {
+    if (st.sel && st.sel.kind === 'session' && st.sel.id === d.id) updateChat()
+  }
+}
+// soon runs fn once for a burst of events
+function soon (fn) {
+  clearTimeout(st.soonTimer)
+  st.soonTimer = setTimeout(fn, 150)
+}
+
 function renderConn () {
   const c = $('conn')
-  const fresh = st.lastOk && Date.now() - st.lastOk < staleMs
+  // the stream going quiet is noticed here (renderConn runs every 2 s)
+  if (st.ev && st.ev.up && !streamUp() && st.ev.ctl) st.ev.ctl.abort()
+  const fresh = streamUp() || (st.lastOk && Date.now() - st.lastOk < staleMs)
   $('stage').classList.toggle('stale', !fresh)
   if (fresh) {
     // Connected is the uninteresting case, and the clock next to it repeated
@@ -1861,6 +1987,7 @@ function sessionCard (sess) {
   return h('button', {
     type: 'button',
     class: 'sCard' + (sess.live ? '' : ' off'),
+    'data-sid': sess.sessionId,
     onclick: () => select('session', sess.sessionId)
   },
   ava,
@@ -1888,7 +2015,7 @@ function renderList () {
   const head = (...cols) => h('thead', null, h('tr', null, cols.map(c => h('th', null, c))))
   const live = st.snap.sessions.filter(x => x.live)
   const ended = st.snap.sessions.filter(x => !x.live)
-  box.replaceChildren(
+  patch(box,
     h('h3', null, tr('Agent ที่ออนไลน์ (') + live.length + ')'),
     live.length ? h('div', { class: 'sCards' }, live.map(sessionCard)) : h('p', { class: 'note' }, tr('ยังไม่มี agent ที่ออนไลน์')),
     isUser() ? '' : h('h3', null, tr('งาน agcmd (') + st.snap.runs.length + ')'),
@@ -1948,8 +2075,21 @@ function renderInspector () {
         return
       }
       st.inspKey = key
+      // The same session's panel redrawn (its state or prompt changed) keeps
+      // its conversation and where the reader is in it, and the panel's own
+      // scroll: only a new session starts at the foot of its chat.
+      const oldLog = box.querySelector('.chatLog')
+      const keepLog = tab === 'chat' && oldLog && oldLog.dataset.sid === sess.sessionId ? oldLog : null
+      const top = box.scrollTop
+      const logTop = keepLog ? keepLog.scrollTop : 0
       box.replaceChildren(...sessionPanel(sess, tab).flat().filter(Boolean))
-      if (tab === 'chat') updateChat(true)
+      if (keepLog) {
+        const fresh = box.querySelector('.chatLog')
+        if (fresh) fresh.replaceWith(keepLog)
+        keepLog.scrollTop = logTop
+        box.scrollTop = top
+      }
+      if (tab === 'chat') updateChat(!keepLog)
       return
     }
   }
@@ -2265,7 +2405,7 @@ function copyText (text, btn, secret) {
 }
 
 function chatPanel (sess) {
-  const log = h('div', { class: 'chatLog', 'aria-live': 'polite' }, h('p', { class: 'note' }, tr('กำลังโหลดบทสนทนา…')))
+  const log = h('div', { class: 'chatLog', 'aria-live': 'polite', 'data-sid': sess.sessionId }, h('p', { class: 'note' }, tr('กำลังโหลดบทสนทนา…')))
   const parts = [log]
   // A held message the agent later refused is not "waiting": it is never
   // tried again, and saying "will type when free" hid that it never went.
@@ -2289,21 +2429,64 @@ function chatPanel (sess) {
 
 // drawSending shows the message being sent at the foot of its session's chat.
 // A send waits for the transcript to show it (up to ~8 s on the server), and
-// the chat looked frozen meanwhile. updateChat rebuilds the log on every
-// refresh, so it calls this again; the transcript's own copy replaces it once
-// st.sending is cleared.
-function drawSending () {
+// the chat looked frozen meanwhile. updateChat calls this again after every
+// refresh of the log; the transcript's own copy replaces it once st.sending
+// is cleared.
+function drawSending (follow) {
   const log = $('insp').querySelector('.chatLog')
   if (!log) return
   const old = log.querySelector('.msg.sending')
   if (old) old.remove()
   const s = st.sending
   if (!s || !st.sel || st.sel.id !== s.sid) return
+  const top = log.scrollTop
   const lost = s.sent && s.delivery === 'unknown'
   log.append(h('div', { class: 'msg user sending' + (s.sent ? ' sent' : '') + (lost ? ' lost' : '') },
     h('div', { class: 'who2' }, tr('ผู้ใช้') + ' · ' + (lost ? '⚠ ' + tr('ยังไม่ยืนยันว่าถึง agent') : s.sent ? tr('ส่งแล้ว') : tr('กำลังส่ง…'))),
     mdBody(s.text, 'body')))
-  log.scrollTop = log.scrollHeight
+  // a message just sent is shown; a reader scrolled up while it waits stays
+  // where they are when the chat refreshes
+  if (old && follow === false) log.scrollTop = top
+  else log.scrollTop = log.scrollHeight
+}
+
+// drawMessages brings the log to msgs without rebuilding what it already
+// shows: new messages are appended, a changed tail is redrawn, and when the
+// oldest scroll out of the window the reader's place is kept.
+function msgKey (m) { return m.role + '|' + m.at + '|' + m.text.length + '|' + m.text.slice(-60) }
+function msgNode (m) {
+  const el = h('div', { class: 'msg ' + m.role },
+    h('div', { class: 'who2' }, (m.role === 'user' ? tr('ผู้ใช้') : 'agent') + ' · ' + fmtTime(m.at)),
+    mdBody(m.text, 'body'), msgImages(m.text))
+  el._k = msgKey(m)
+  return el
+}
+function drawMessages (log, msgs) {
+  const sending = log.querySelector('.msg.sending')
+  if (sending) sending.remove()
+  const shown = [...log.children].filter(el => el._k)
+  const keys = msgs.map(msgKey)
+  if (!msgs.length || shown.length !== log.children.length || !shown.length) {
+    // first draw, or nothing to keep (a placeholder note)
+    log.replaceChildren(...(msgs.length ? msgs.map(msgNode) : [h('p', { class: 'note' }, tr('ยังไม่มีข้อความ'))]))
+    if (sending) log.append(sending)
+    return
+  }
+  // the window moved on: the oldest shown messages are gone from it
+  let cut = shown.findIndex(el => el._k === keys[0])
+  if (cut < 0) cut = shown.length
+  if (cut > 0) {
+    const before = log.scrollHeight
+    for (const el of shown.slice(0, cut)) el.remove()
+    log.scrollTop = Math.max(0, log.scrollTop - (before - log.scrollHeight))
+  }
+  const rest = shown.slice(cut)
+  let same = 0
+  while (same < rest.length && same < keys.length && rest[same]._k === keys[same]) same++
+  for (const el of rest.slice(same)) el.remove()
+  for (const m of msgs.slice(same)) log.append(msgNode(m))
+  // the message being sent stays at the foot; drawSending redraws it
+  if (sending) log.append(sending)
 }
 
 // settleSending drops an unconfirmed message once the transcript shows it.
@@ -2330,11 +2513,9 @@ async function updateChat (force) {
     if (!log || (!force && st.chatSig === sig)) return
     st.chatSig = sig
     const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80
-    log.replaceChildren(...(msgs.length ? msgs.map(m => h('div', { class: 'msg ' + m.role },
-      h('div', { class: 'who2' }, (m.role === 'user' ? tr('ผู้ใช้') : 'agent') + ' · ' + fmtTime(m.at)),
-      mdBody(m.text, 'body'), msgImages(m.text))) : [h('p', { class: 'note' }, tr('ยังไม่มีข้อความ'))]))
+    drawMessages(log, msgs)
     if (force || nearBottom) log.scrollTop = log.scrollHeight
-    drawSending()
+    drawSending(force || nearBottom)
     const lastAgent = [...msgs].reverse().find(m => m.role === 'assistant')
     st.suggest = suggestFrom(lastAgent ? lastAgent.text : '')
     drawSuggest()
@@ -2350,7 +2531,8 @@ async function updateChat (force) {
     }
   } catch (e) {
     const log = $('insp').querySelector('.chatLog')
-    if (log && e.message !== 'auth') log.replaceChildren(h('p', { class: 'note' }, tr('โหลดบทสนทนาไม่ได้: ') + e.message))
+    // a failed refresh keeps the conversation already on screen
+    if (log && e.message !== 'auth' && !log.querySelector('.msg')) log.replaceChildren(h('p', { class: 'note' }, tr('โหลดบทสนทนาไม่ได้: ') + e.message))
   }
 }
 
@@ -4294,6 +4476,7 @@ async function doRunStatus (run, action) {
 // ---------- login / views ----------
 function showLogin (msg) {
   clearTimeout(st.timer)
+  stopEvents()
   const d = $('login')
   $('loginErr').textContent = msg || ''
   const petals = $('loginPetals')
