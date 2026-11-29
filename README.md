@@ -6,9 +6,9 @@
 
 **Your AI team. In your pocket. On your own infrastructure.**
 
-A self-hosted personal command center for Claude Code and Codex. See the real
-AI agent sessions on your machine come to life, follow their progress, and
-answer them from your phone.
+A self-hosted personal command center for Claude Code, Codex and Antigravity.
+See the real AI agent sessions on your machine come to life, follow their
+progress, and answer them from your phone.
 
 One person. Many agents. One world.
 
@@ -32,14 +32,17 @@ One person. Many agents. One world.
 ## Why AI Agent World
 
 A pastel village in your browser that shows the AI coding agents actually
-running on your machine — Claude Code and Codex — and lets you send them work
-through a narrow, audited channel.
+running on your machine — Claude Code, Codex and Antigravity — and lets you send
+them work through a narrow, audited channel.
 
 - **Real sessions, not a simulation.** Every character moves because a
   session's state changed on disk: no decorative animation stands in for work
   that is not happening.
-- **Claude Code and Codex in one place.** Sessions you started in a terminal,
-  in VS Code, in tmux or as background jobs, grouped into houses and rooms.
+- **Claude Code, Codex and Antigravity in one place.** Sessions you started in a
+  terminal, in VS Code, in tmux or as background jobs, grouped into houses and
+  rooms. Antigravity (`agy`) runs in tmux and is read from its terminal screen:
+  its own conversations are private, so there is no history or sub-agent view
+  for it.
 - **Your agents walk to their work.** Plan, research, build, test, deploy,
   waiting for you, resting: an agent goes to the room that matches what it last
   actually did.
@@ -79,7 +82,7 @@ through a narrow, audited channel.
 | | |
 |---|---|
 | A computer that runs your agents | macOS or Linux, arm64 or amd64 |
-| Agents to look at | [Claude Code](https://docs.anthropic.com/en/docs/claude-code) and/or [Codex CLI](https://github.com/openai/codex), signed in with your own account |
+| Agents to look at | [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex CLI](https://github.com/openai/codex) and/or the Antigravity CLI (`agy`), signed in with your own account |
 | To check the release signature | OpenSSL 3 (macOS ships LibreSSL: `brew install openssl@3` first) |
 | To send messages to agents | `tmux` (viewing works without it) |
 
@@ -159,7 +162,7 @@ from a checkout keeps the git update in 👤 Accounts as well.
 
 ## Phone app
 
-**AI Agent World** for iPhone and Android: see what waits for you (an agent's
+**AI Agent World** for iPhone (TestFlight beta; no Android release yet): see what waits for you (an agent's
 question, a blocked agent, a review), answer it, and command your agents by text,
 picture or voice, with a notification when one needs you or finishes. It talks to
 your own aiagent server; nothing passes through anyone else's except the push
