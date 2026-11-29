@@ -3,6 +3,11 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v0.49.0 (2026-11-29)
+
+- feat(world): a new Antigravity (agy) session that aiagent starts is put in Auto mode ("edits & safe commands auto-approved"): once the agy screen shows its footer, aiagent sends one Shift+Tab and accepts the result only when the footer reads `auto` (if it lands on `plan` it is corrected back to `accept-edits`); only when the auto-approve start switch is on, only for agy (Codex uses Shift+Tab for its plan mode), nothing for running sessions, and the wait runs in the background without holding the managed-sessions lock
+- feat(world,web): the seeded Antigravity default model is Gemini 4 Hydrogen (`gemini-4-hydrogen-medium`); a value the admin stored is not touched
+
 ## v0.48.1 (2026-11-29)
 
 Security fixes from a review of v0.44.0 to v0.48.0:
