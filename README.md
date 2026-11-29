@@ -25,9 +25,11 @@ One person. Many agents. One world.
   <br><sub>Captured from a real aiagent instance running demo sessions.</sub>
 </p>
 
-> **Status: alpha.** It has been run by its author on one machine. The security
-> model below is real and tested, but this has not had an outside audit, and
-> the UI defaults to Thai. See [Known gaps](#known-gaps).
+> **Status: 1.0.** The features described here work, are covered by tests
+> (`go test ./...`) and are in daily use by their author on macOS and Linux
+> machines. The security model below is real and tested and has had a review of
+> its own releases, but it has **not** had an outside audit, it is maintained
+> by one person, and the UI defaults to Thai. See [Known gaps](#known-gaps).
 
 ## Why AI Agent World
 
@@ -283,7 +285,13 @@ version, including what is **not** protected, is in
 - **No tests for the browser code.** The Go side has tests and the embedded
   art is checked against its spec (`go test ./...`), but `web/app.js` itself
   has none.
-- Alpha: one author, one machine, no external security review.
+- **Rooms keep their own auto-approve setting.** On a Linux server with rooms,
+  the admin's "start in auto-approve mode" switch does not yet reach the
+  rooms' own launchers; they keep the built-in setting.
+- **Antigravity (`agy`) is read from its terminal screen.** Its conversations
+  are private, so there is no history or sub-agent view for it, and its usage is
+  not shown in the quota panel.
+- No external security review; one maintainer.
 
 ## Contribute and support
 
