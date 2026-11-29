@@ -100,6 +100,9 @@ type Service struct {
 	// pmDeliver types the PM brief into a session; nil means the web's own
 	// message path (pm_session.go). Tests replace it.
 	pmDeliver func(ctx context.Context, sessionID, text string) error
+	// pmRoomOf names the room account a session lives in, "" for the admin's
+	// own; nil asks the OS-user teammates (pm_session.go). Tests replace it.
+	pmRoomOf func(ctx context.Context, sessionID string) string
 
 	// OSUsers is set when each user token gets its own OS user (osusers.go).
 	OSUsers *OSUsers

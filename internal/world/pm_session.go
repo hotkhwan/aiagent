@@ -102,9 +102,33 @@ func (s *Service) handlePMSession(c fiber.Ctx) error {
 	})
 }
 
+// pmRoomRefusal is the room check on its own: a session that lives in a room
+// user's account can never be the PM. owner is the lookup (roomOwner in
+// production), so the rule is testable without OS-user sockets.
+func pmRoomRefusal(ctx context.Context, owner func(context.Context, string) string, id string) error {
+	if owner(ctx, id) != "" {
+		return ErrConflict("session นี้อยู่ในบัญชีของผู้ใช้ห้อง PM ต้องเป็น session ของ admin เอง จึงตั้งไม่ได้")
+	}
+	return nil
+}
+
+// roomOwner names the room account a session lives in, "" for the admin's own.
+func (s *Service) roomOwner(ctx context.Context, id string) string {
+	if s.pmRoomOf != nil {
+		return s.pmRoomOf(ctx, id)
+	}
+	if s.OSUsers == nil {
+		return ""
+	}
+	return s.teammateOf(ctx, "", id)
+}
+
 // checkPMTarget refuses a session that is not running here, or that sits in a
-// protected workspace or on the guard's list.
+// protected workspace or on the guard's list, or that lives in a room user's account.
 func (s *Service) checkPMTarget(ctx context.Context, id string) error {
+	if err := pmRoomRefusal(ctx, s.roomOwner, id); err != nil {
+		return err
+	}
 	snap := s.Collector.Snapshot(ctx).Sessions
 	var found *Session
 	for i := range snap {

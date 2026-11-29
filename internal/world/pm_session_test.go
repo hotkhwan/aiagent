@@ -113,6 +113,48 @@ func TestPMSessionRefusesUnknownProtectedAndMalformed(t *testing.T) {
 	}
 }
 
+// A session that lives in a room user's account is never the PM: the brief
+// would reach that user with the admin's workers in it. The lookup is a fake
+// here (a real room needs an OS-user instance on a socket).
+func TestPMRoomSessionIsRefusedByTheLookup(t *testing.T) {
+	inRoom := func(_ context.Context, id string) string {
+		if id == pmAPIID {
+			return "lew"
+		}
+		return ""
+	}
+	var ae *APIError
+	if err := pmRoomRefusal(context.Background(), inRoom, pmAPIID); !errors.As(err, &ae) || ae.Status != 409 {
+		t.Fatalf("room session: %v, want a 409 APIError", err)
+	}
+	if err := pmRoomRefusal(context.Background(), inRoom, pmWebID); err != nil {
+		t.Fatalf("the admin's own session was refused: %v", err)
+	}
+}
+
+func TestPMSessionRefusesARoomUsersSession(t *testing.T) {
+	e, admin, _ := newPMSessionEnv(t)
+	sent := fakeDelivery(e, nil)
+	e.svc.pmRoomOf = func(_ context.Context, id string) string {
+		if id == pmAPIID {
+			return "lew"
+		}
+		return ""
+	}
+	if code, m := setPM(t, e, admin, pmAPIID, true); code != 409 {
+		t.Fatalf("room session as PM: %d %v, want 409", code, m)
+	}
+	if got := e.svc.LoadPolicy().PMSession; got != "" {
+		t.Errorf("PMSession = %q after a room refusal; want empty", got)
+	}
+	if len(*sent) != 0 {
+		t.Errorf("a room session was sent the brief: %v", *sent)
+	}
+	if code, m := setPM(t, e, admin, pmWebID, true); code != 200 {
+		t.Fatalf("the admin's own session as PM: %d %v, want 200", code, m)
+	}
+}
+
 func TestPMSessionIsAtMostOne(t *testing.T) {
 	e, admin, _ := newPMSessionEnv(t)
 	fakeDelivery(e, nil)
@@ -162,7 +204,7 @@ func TestPMSessionBriefListsWorkersOnly(t *testing.T) {
 	if strings.Contains(brief, "- admin ") {
 		t.Errorf("brief lists the protected workspace as a worker:\n%s", brief)
 	}
-	for _, secret := range []string{"/home/dev", pmAPIID, "token", "secret", ".ssh"} {
+	for _, secret := range []string{"/home/dev", pmAPIID, "token", "secret", ".ssh", "protected.json", "/.local/state", e.store.dir} {
 		if strings.Contains(brief, secret) {
 			t.Errorf("brief leaks %q:\n%s", secret, brief)
 		}
@@ -173,6 +215,13 @@ func TestPMSessionBriefListsWorkersOnly(t *testing.T) {
 	id, text, _ := strings.Cut((*sent)[0], "|")
 	if id != pmAPIID {
 		t.Errorf("message went to %q; want the PM %q", id, pmAPIID)
+	}
+	// the only state path the message may name is the brief file itself
+	if n := strings.Count(text, e.store.dir); n != 1 || !strings.Contains(text, filepath.Join(e.store.dir, "pm", "brief.md")) {
+		t.Errorf("PM message names the state directory %d times; want exactly the brief path: %q", n, text)
+	}
+	if strings.Contains(text, "protected.json") || strings.Contains(text, "/.local/state") {
+		t.Errorf("PM message leaks a state path: %q", text)
 	}
 	for _, want := range []string{"brief.md", "agcmd dispatch", "sub-agents"} {
 		if !strings.Contains(text, want) {
