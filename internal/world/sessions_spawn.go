@@ -341,12 +341,27 @@ func (c *Collector) spawnArgvModel(provider, name, prompt, model string) (string
 		return c.ClaudeBin(), args
 	case "codex":
 		args := []string{"--no-daemon", "--sandbox", "workspace-write", "--ask-for-approval", "never"}
+		// aiagent's own Codex default (never the Claude main model); one
+		// separate argv entry, re-validated here
+		if m := c.storedCodexDefault(); m != "" {
+			args = append(args, "-m", m)
+		}
 		if prompt != "" {
 			args = append(args, prompt)
 		}
 		return c.codexBin(), args
 	default: // agy
 		args := []string{"--mode", "auto"}
+		// only an id the agy CLI itself listed, so a Claude model name or a
+		// typed string never reaches it
+		if model != "" && validModelName(model) {
+			for _, m := range c.AgyModels() {
+				if m.ID == model {
+					args = append(args, "--model", model)
+					break
+				}
+			}
+		}
 		if prompt != "" {
 			args = append(args, "-i", prompt)
 		}
