@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v0.44.2 (2026-11-29)
+
+- fix(world,agcmd): an idle Antigravity (agy) pane that prints "esc to cancel" under its input box is no longer taken for an open dialog, so web, app and `agcmd dispatch` messages are no longer refused with 409; an agy pane still counts as a dialog for a real menu, a permission question, the survey bar or a setup picker, and Claude Code and Codex panes behave as before
+
 ## v0.44.1 (2026-11-29)
 
 - fix(world): a plain numbered list in an agy report (for example "1. ... 2. ...") is no longer taken for a menu, so the old "Needs answer" card no longer comes back after a real prompt is answered; a menu on an agy screen needs a cursor marker or a known permission question above it, and an agy session shows "needs answer" only for a real prompt
