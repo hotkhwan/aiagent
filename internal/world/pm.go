@@ -156,7 +156,7 @@ func (s *Service) handlePM(c fiber.Ctx) error {
 // value, events.go).
 func (s *Service) pmPayload(ctx context.Context) fiber.Map {
 	v := s.PMThread.View()
-	return fiber.Map{
+	out := fiber.Map{
 		"adapter":       s.PM.Name(),
 		"thinking":      v.Thinking,
 		"thinkingSince": v.ThinkingSince,
@@ -166,6 +166,12 @@ func (s *Service) pmPayload(ctx context.Context) fiber.Map {
 			"agents":   s.pmAgents(ctx),
 		},
 	}
+	if s.Store != nil {
+		if m := s.LoadPolicy().Model; m != "" {
+			out["model"] = m
+		}
+	}
+	return out
 }
 
 func (s *Service) handlePMMessage(c fiber.Ctx) error {

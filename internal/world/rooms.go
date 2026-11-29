@@ -96,8 +96,15 @@ func (s *Service) saveRoomPolicy(p RoomPolicy) error {
 // roomModel decides the model from the weekly reading. The switch back waits
 // for a few points less, so a reading on the line does not flap.
 func roomModel(p RoomPolicy, weekly float64, known bool, current string) string {
+	return roomModelFor(p, roomMainModel, weekly, known, current)
+}
+
+func roomModelFor(p RoomPolicy, mainModel string, weekly float64, known bool, current string) string {
+	if mainModel == "" {
+		mainModel = roomMainModel
+	}
 	if !p.Enabled || !known {
-		return roomMainModel
+		return mainModel
 	}
 	limit := p.WeeklyPct
 	if current == roomLowModel {
@@ -106,7 +113,7 @@ func roomModel(p RoomPolicy, weekly float64, known bool, current string) string 
 	if weekly > limit {
 		return roomLowModel
 	}
-	return roomMainModel
+	return mainModel
 }
 
 // weeklyUsage is the freshest actual 7-day reading of this service and the
@@ -226,7 +233,11 @@ func (s *Service) applyRoomModel(ctx context.Context, now time.Time) {
 	o := s.OSUsers
 	cur, changed := o.currentModel()
 	weekly, known := s.weeklyUsage(ctx)
-	want := roomModel(s.loadRoomPolicy(), weekly, known, cur)
+	main := roomMainModel
+	if m := s.LoadPolicy().Model; claudeModelRE.MatchString(m) {
+		main = m
+	}
+	want := roomModelFor(s.loadRoomPolicy(), main, weekly, known, cur)
 	if want != cur {
 		rec := audit.Record{Event: "intent", RPC: "aiagent.roomModel", AdminSub: "policy", ParamsHash: paramsHash(want)}
 		if err := s.Auditor.Write(rec); err != nil {

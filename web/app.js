@@ -2056,7 +2056,9 @@ function sessionCard (sess) {
   ava,
   h('div', { class: 'sMain' },
     h('b', null, nameOf(sess), roleBadge(sess.role)),
-    h('span', { class: 'sMeta' }, runtimeName[sess.runtimeType] + ' · ' + (sess.repoId || '—') + (sess.gitBranch ? ' · ' + sess.gitBranch : ''))),
+    h('span', { class: 'sMeta' },
+      runtimeName[sess.runtimeType] + ' · ' + (sess.repoId || '—') + (sess.gitBranch ? ' · ' + sess.gitBranch : ''),
+      sess.model ? h('span', { class: 'sModel', title: sess.model }, ' · 🧠 ' + modelName(sess.model)) : null)),
   h('div', { class: 'sRight' },
     h('em', { class: 'pill ' + tone }, state),
     h('span', { class: 'sNums' },
@@ -2132,7 +2134,7 @@ function renderInspector () {
     const sess = st.snap.sessions.find(x => x.sessionId === sel.id)
     if (sess) {
       const tab = st.tab || 'chat'
-      const key = [sess.sessionId, charFor(sess.sessionId), tab, sess.prompt ? sess.prompt.question + sess.prompt.options.length + (sess.prompt.ask ? '|' + sess.prompt.ask.active + (sess.prompt.ask.review ? 'r' : '') + (sess.prompt.ask.questions || []).length + sess.prompt.ask.tabs.map(t => t.answered ? 1 : 0).join('') : '') : '', sess.status, sess.activityType, sess.messageVia, sess.stopVia, sess.live, sess.role, sess.pinnable].join('|')
+      const key = [sess.sessionId, charFor(sess.sessionId), tab, sess.prompt ? sess.prompt.question + sess.prompt.options.length + (sess.prompt.ask ? '|' + sess.prompt.ask.active + (sess.prompt.ask.review ? 'r' : '') + (sess.prompt.ask.questions || []).length + sess.prompt.ask.tabs.map(t => t.answered ? 1 : 0).join('') : '') : '', sess.status, sess.activityType, sess.messageVia, sess.stopVia, sess.live, sess.role, sess.pinnable, sess.model || ''].join('|')
       if (tab === 'chat' && st.inspKey === key && box.querySelector('.chatLog')) {
         updateChat()
         return
@@ -2913,7 +2915,7 @@ function policySlot () {
   return slot
 }
 async function policyBox () {
-  const boxEl = h('div', { class: 'advice policy' }, h('b', null, tr('⚙️ ลด model อัตโนมัติเมื่อ quota เกิน')))
+  const boxEl = h('div', { class: 'advice policy' }, h('b', null, tr('🧠 Model ของ Agent หลัก (PM / ค่าเริ่มต้น)')))
   let p, ms, roots
   try {
     if (st.policy === undefined) await fetchPolicy()
@@ -2923,6 +2925,27 @@ async function policyBox () {
     roots = r.trustedRoots || []
     ms = await loadModels()
   } catch (e) { return boxEl }
+  const seenModels = new Set()
+  const dl = h('datalist', { id: 'mainModelOpts' },
+    ...[...(ms.claude || []), ...(ms.codex || [])].filter(m => m && m.id && !seenModels.has(m.id) && seenModels.add(m.id)).map(m => h('option', { value: m.id }, m.label)))
+  const mm = h('input', { type: 'text', list: 'mainModelOpts', maxlength: 64, placeholder: tr('ค่าเริ่มต้นของ CLI (เช่น opus, sonnet)'), value: p.model || '' })
+  const saveMain = async () => {
+    try {
+      const v = mm.value.trim()
+      const res = await api('/policy/model', { method: 'POST', body: { model: v } })
+      if (st.policy && res && res.policy) st.policy = Object.assign({}, st.policy, { policy: res.policy })
+      mm.value = (res && res.policy && res.policy.model) || ''
+      toast(mm.value ? tr('ตั้ง model หลักเป็น ') + mm.value + tr(' แล้ว') : tr('ล้างค่า model หลักแล้ว (ใช้ค่าเริ่มต้นของ CLI)'))
+      poll()
+    } catch (e) { toast(tr('บันทึกไม่ได้: ') + e.message, true) }
+  }
+  boxEl.append(
+    dl,
+    h('label', { class: 'polRow' }, h('span', null, 'Model →'), mm),
+    h('p', { class: 'note' }, tr('ใช้กับ PM กลาง, ห้องผู้ใช้ และ session ใหม่ที่ไม่ได้ระบุ model เอง · พิมพ์ชื่อ model ได้อิสระ (เว้นว่าง = ใช้ค่าเริ่มต้นของ CLI)')),
+    h('button', { type: 'button', class: 'pri', onclick: saveMain }, tr('บันทึก')),
+    h('hr'),
+    h('b', null, tr('⚙️ ลด model อัตโนมัติเมื่อ quota เกิน')))
   const on = h('input', { type: 'checkbox' })
   on.checked = !!p.enabled
   const th = h('input', { type: 'number', min: 30, max: 99, step: 1, value: p.thresholdPct })
@@ -3434,7 +3457,7 @@ async function openReview (id) {
   // A room's page the admin has approved can be handed to the admin's own
   // session, which is the one allowed to push and open the merge request. It
   // is a second, separate act: approving answers the room and nothing more.
-  const adminSess = isUser() ? [] : st.snap.sessions.filter(x => x.protected && x.live && x.messageVia)
+  const adminSess = isUser() ? [] : st.snap.sessions.filter(x => (x.role === 'admin' || x.protected) && x.live && x.messageVia)
   let handOver = null
   if (r.owner && r.status === 'approved' && adminSess.length) {
     const pick = h('select', { 'aria-label': tr('session ของ admin') }, ...adminSess.map(x => h('option', { value: x.sessionId }, x.displayName)))

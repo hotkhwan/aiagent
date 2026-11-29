@@ -510,3 +510,21 @@ func TestEverySelectIsReadable(t *testing.T) {
 		t.Fatal("the page is dark only: :root should say color-scheme: dark so native controls match")
 	}
 }
+
+func TestSessionListShowsModelAndPolicyHasMainModelInput(t *testing.T) {
+	b, err := fs.ReadFile(FS, "app.js")
+	if err != nil {
+		t.Fatalf("read app.js: %v", err)
+	}
+	src := string(b)
+	for _, want := range []string{
+		"class: 'sModel'",
+		"modelName(sess.model)",
+		"api('/policy/model'",
+		"list: 'mainModelOpts'",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("app.js missing %q", want)
+		}
+	}
+}
