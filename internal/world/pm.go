@@ -149,17 +149,23 @@ func (s *Service) handlePM(c fiber.Ctx) error {
 	if !s.pmOn() {
 		return hidden(c)
 	}
+	return c.JSON(okEnv(s.pmPayload(c.Context())))
+}
+
+// pmPayload is what GET /pm returns (the live events fingerprint the same
+// value, events.go).
+func (s *Service) pmPayload(ctx context.Context) fiber.Map {
 	v := s.PMThread.View()
-	return c.JSON(okEnv(fiber.Map{
+	return fiber.Map{
 		"adapter":       s.PM.Name(),
 		"thinking":      v.Thinking,
 		"thinkingSince": v.ThinkingSince,
 		"messages":      v.Messages,
 		"context": fiber.Map{
 			"projects": s.pmProjects(s.Tasks.List()),
-			"agents":   s.pmAgents(c.Context()),
+			"agents":   s.pmAgents(ctx),
 		},
-	}))
+	}
 }
 
 func (s *Service) handlePMMessage(c fiber.Ctx) error {

@@ -8,6 +8,9 @@
 //	event: snapshot data: {"rev":N}              the caller's /snapshot changed
 //	event: session  data: {"id":"<id>","rev":N}  that session's messages changed
 //	event: reviews  data: {"rev":N}              the caller's /reviews changed
+//	event: tasks    data: {"rev":N}              /tasks changed (admin web only)
+//	event: pm       data: {"rev":N}              /pm changed (admin web only)
+//	event: policy   data: {"rev":N}              /policy changed (admin web only)
 //	: ping                                       every 20 s, for proxies
 //
 // One watcher, running only while a stream is open, looks every ~1.5 s at
@@ -59,8 +62,18 @@ type eventScope struct {
 	as string
 }
 
+// adminWeb reports whether this scope may call the admin-only board and
+// machine routes (/tasks, /pm, /policy): neither user tokens (roles.go) nor
+// paired phones (devicegate.go) may call them.
+func (sc eventScope) adminWeb() bool {
+	return sc.who.Role == RoleAdmin && sc.who.DeviceID == ""
+}
+
 func (sc eventScope) key() string {
 	if sc.who.Role == RoleAdmin {
+		if sc.who.DeviceID != "" {
+			return "admin-device|" + sc.as
+		}
 		return "admin|" + sc.as
 	}
 	return "user|" + userKey(sc.who) + "|" + sc.who.OSUser
@@ -70,6 +83,9 @@ func (sc eventScope) key() string {
 type eventState struct {
 	snap     string
 	reviews  string
+	tasks    string
+	pm       string
+	policy   string
 	sessions map[string]string
 }
 
@@ -293,6 +309,15 @@ func (s *Service) eventsTick(ctx context.Context) {
 		if old.reviews != cur.reviews {
 			evs = append(evs, sseEvent{name: "reviews"})
 		}
+		if old.tasks != cur.tasks {
+			evs = append(evs, sseEvent{name: "tasks"})
+		}
+		if old.pm != cur.pm {
+			evs = append(evs, sseEvent{name: "pm"})
+		}
+		if old.policy != cur.policy {
+			evs = append(evs, sseEvent{name: "policy"})
+		}
 		for id, fp := range cur.sessions {
 			if was, ok := old.sessions[id]; ok && was != fp {
 				evs = append(evs, sseEvent{name: "session", id: id})
@@ -325,9 +350,11 @@ func (s *Service) eventsTick(ctx context.Context) {
 	}
 }
 
-// eventState fingerprints what the scope's /snapshot and /reviews answer.
+// eventState fingerprints what the scope's /snapshot and /reviews (and, for
+// an admin browser, /tasks, /pm and /policy) answer.
 func (s *Service) eventState(ctx context.Context, sc eventScope) (eventState, bool) {
 	var snapJSON, revJSON []byte
+	var tasksFP, pmFP, policyFP string
 	var sessions []Session
 	local := map[string]string{} // session id → transcript, this service's own
 	room := sc.as
@@ -345,6 +372,18 @@ func (s *Service) eventState(ctx context.Context, sc eventScope) (eventState, bo
 		status, _, rb, err := s.OSUsers.do(ctx, room, "GET", apiPrefix+"/reviews", "", nil)
 		if err != nil || status != 200 {
 			return eventState{}, false
+		}
+		if sc.adminWeb() {
+			var ok bool
+			if tasksFP, ok = s.roomOptionalPrint(ctx, room, "/tasks"); !ok {
+				return eventState{}, false
+			}
+			if pmFP, ok = s.roomOptionalPrint(ctx, room, "/pm"); !ok {
+				return eventState{}, false
+			}
+			if policyFP, ok = s.roomOptionalPrint(ctx, room, "/policy"); !ok {
+				return eventState{}, false
+			}
 		}
 		var env struct {
 			Details struct {
@@ -364,6 +403,27 @@ func (s *Service) eventState(ctx context.Context, sc eventScope) (eventState, bo
 		if revJSON, err = json.Marshal(s.reviewListFor(ctx, sc.who)); err != nil {
 			return eventState{}, false
 		}
+		if sc.adminWeb() {
+			if s.Tasks != nil {
+				tb, err := json.Marshal(fiber.Map{"tasks": s.Tasks.List()})
+				if err != nil {
+					return eventState{}, false
+				}
+				tasksFP = fingerprint(tb)
+			}
+			if s.pmOn() {
+				pb, err := json.Marshal(s.pmPayload(ctx))
+				if err != nil {
+					return eventState{}, false
+				}
+				pmFP = fingerprint(pb)
+			}
+			polb, err := json.Marshal(s.policyPayload())
+			if err != nil {
+				return eventState{}, false
+			}
+			policyFP = fingerprint(polb)
+		}
 		sessions = snap.Sessions
 		for _, ss := range s.Collector.Snapshot(ctx).Sessions {
 			if ss.sourcePath != "" {
@@ -371,7 +431,14 @@ func (s *Service) eventState(ctx context.Context, sc eventScope) (eventState, bo
 			}
 		}
 	}
-	st := eventState{snap: fingerprint(snapJSON), reviews: fingerprint(revJSON), sessions: map[string]string{}}
+	st := eventState{
+		snap:     fingerprint(snapJSON),
+		reviews:  fingerprint(revJSON),
+		tasks:    tasksFP,
+		pm:       pmFP,
+		policy:   policyFP,
+		sessions: map[string]string{},
+	}
 	for _, ss := range sessions {
 		// a user reads no protected session's messages, so hears nothing of them
 		if ss.SessionID == "" || (sc.who.Role != RoleAdmin && ss.Protected) {
@@ -380,6 +447,22 @@ func (s *Service) eventState(ctx context.Context, sc eventScope) (eventState, bo
 		st.sessions[ss.SessionID] = sessionPrint(ss, local[ss.SessionID])
 	}
 	return st, true
+}
+
+// roomOptionalPrint fingerprints one optional route on a room's instance. A
+// 404 means that feature is off there (empty fingerprint, not an error).
+func (s *Service) roomOptionalPrint(ctx context.Context, room, path string) (string, bool) {
+	status, _, b, err := s.OSUsers.do(ctx, room, "GET", apiPrefix+path, "", nil)
+	if err != nil {
+		return "", false
+	}
+	if status == fiber.StatusNotFound {
+		return "", true
+	}
+	if status != fiber.StatusOK {
+		return "", false
+	}
+	return fingerprint(b), true
 }
 
 // sessionPrint changes when a session's messages may have: its transcript's
