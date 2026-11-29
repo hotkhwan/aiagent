@@ -1,8 +1,8 @@
 # AI Agent World app — Privacy Policy
 
-Last updated: 27 November 2026
+Last updated: 30 November 2026
 
-AI Agent World (the iPhone and Android app, bundle `com.joinanny.aiagent`) is a
+AI Agent World (the iPhone app, bundle `com.joinanny.aiagent`) is a
 remote control for an **aiagent server that you run yourself**. This page says
 what the app handles and where it goes.
 
@@ -17,9 +17,8 @@ what the app handles and where it goes.
 ## What the app stores on your phone
 
 - **Connect codes (server address + access token).** Kept in the phone's secure
-  storage (iOS Keychain, readable only on this device, not synced to iCloud;
-  Android Keystore-backed storage, excluded from backups). Removing a profile
-  deletes its token.
+  storage (iOS Keychain, readable only on this device, not synced to iCloud).
+  Removing a profile deletes its token.
 - **Your plan** (free or multi-profile) and push registration handles, in the
   same secure storage.
 
@@ -47,7 +46,7 @@ to us**.
 To tell you when an agent needs you or finishes, the app registers with the
 push relay `aiagent-push.hotkhwan.workers.dev` (Cloudflare Workers) and with
 Google Firebase Cloud Messaging, which delivers through Apple Push Notification
-service or Google. The relay stores, for each registration: the device's push
+service. The relay stores, for each registration: the device's push
 token, the platform, and the server address. Your server then sends the relay,
 per notification: the registration handle, the kind (answer / instructions /
 review / finished), the session or page **name**, and its id. **No access token
@@ -57,14 +56,14 @@ phone's settings; removing a profile withdraws its registration.
 ## Voice and pictures
 
 - **Voice:** the microphone button uses the phone's speech recognition
-  (Apple Speech on iOS, Google on Android), which may process audio on the
+  (Apple Speech), which may process audio on the
   provider's servers. The app keeps no recording; only the resulting text is
   sent, and only to your server, when you press Send.
 - **Camera and photos:** used only when you choose to attach a picture.
 
 ## Purchases
 
-The multi-profile subscription is sold by Apple (or Google). We do not receive
+The multi-profile subscription is sold by Apple. We do not receive
 your payment details.
 
 ## Children
