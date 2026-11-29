@@ -471,7 +471,7 @@ function renderBanner () {
   if (worst) {
     b.hidden = false
     b.className = 'banner'
-    b.textContent = tr('AI กำลังประหยัดพลังงาน — ') + providerName[worst.providerId] + tr(' ใช้ไป ') + Math.round(worst.usedPercent) + '% (' + modeLabel[worst.mode] + ')' + (worst.resetsAt ? tr(' · รีเซ็ต ') + new Date(worst.resetsAt).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' }) : '')
+    b.textContent = providerName[worst.providerId] + tr(' ใช้ไป ') + Math.round(worst.usedPercent) + '%' + (worst.windowMinutes ? ' (' + windowName(worst.windowMinutes) + ')' : '') + (worst.resetsAt ? tr(' · รีเซ็ต ') + new Date(worst.resetsAt).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' }) : '')
   } else if (warn) {
     b.hidden = false
     b.className = 'banner'
@@ -2892,16 +2892,24 @@ function sessRoom (sess) {
   return sess.owner && sess.owner !== 'root' && sess.repoId === sess.owner ? sess.owner : ''
 }
 
+function userMayPickModel (sess) {
+  const b = st.me && st.me.business
+  if (!b || !b.enabled || sess.readOnly || sess.protected) return false
+  if (sess.runtimeType === 'codexCli') return !!b.codex
+  if (sess.runtimeType === 'agyCli') return !!b.agy
+  return !!b.claude
+}
+
 function modelRow (sess) {
   const row = h('div', { class: 'modelRow' }, h('span', { class: 'modelChip', title: sess.model || '' }, '🧠 ' + modelName(sess.model)))
-  if (isUser()) { row.append(h('small', { class: 'note' }, tr('admin เป็นผู้กำหนด model'))); return row }
+  if (isUser() && !userMayPickModel(sess)) { row.append(h('small', { class: 'note' }, tr('admin เป็นผู้กำหนด model'))); return row }
   const codex = sess.runtimeType === 'codexCli'
   // Antigravity: never the Claude list, and nothing is typed into its pane
   if (sess.runtimeType === 'agyCli') { row.append(h('small', { class: 'note' }, tr('model ของ Antigravity เลือกตอนเริ่ม session — เปลี่ยนระหว่างรันไม่ได้'))); return row }
   const can = sess.live && !codex && sess.messageVia
-  const room = codex ? sessRoom(sess) : ''
+  const room = codex && !isUser() ? sessRoom(sess) : ''
   loadModels(room).then(ms => {
-    const where = room ? tr('ห้อง ') + room : tr('ของบริการหลัก')
+    const where = isUser() ? tr('ห้องของคุณ') : room ? tr('ห้อง ') + room : tr('ของบริการหลัก')
     if (codex) {
       row.append(h('select', {
         'aria-label': tr('model เริ่มต้นของ Codex'),
@@ -2930,14 +2938,14 @@ function modelRow (sess) {
   return row
 }
 
-// ----- auto downgrade policy (overview panel) -----
+// ----- admin model defaults & idle policy (overview panel) -----
 function policySlot () {
   const slot = h('div', { class: 'policySlot' })
   policyBox().then(el => slot.replaceChildren(el))
   return slot
 }
 async function policyBox () {
-  const boxEl = h('div', { class: 'advice policy' }, h('b', null, tr('🧠 Model ของ Agent หลัก (PM / ค่าเริ่มต้น)')))
+  const boxEl = h('div', { class: 'advice policy' }, h('b', null, tr('🧠 Model เริ่มต้น (ตั้งโดย admin)')))
   let p, ms, roots
   try {
     if (st.policy === undefined) await fetchPolicy()
@@ -2947,50 +2955,48 @@ async function policyBox () {
     roots = r.trustedRoots || []
     ms = await loadModels()
   } catch (e) { return boxEl }
-  const seenModels = new Set()
-  const dl = h('datalist', { id: 'mainModelOpts' },
-    ...[...(ms.claude || []), ...(ms.agy || []), ...(ms.codex || [])].filter(m => m && m.id && !seenModels.has(m.id) && seenModels.add(m.id)).map(m => h('option', { value: m.id }, m.label)))
-  const mm = h('input', { type: 'text', list: 'mainModelOpts', maxlength: 64, placeholder: tr('ค่าเริ่มต้นของ CLI (เช่น opus, sonnet)'), value: p.model || '' })
-  const saveMain = async () => {
+  const defs = p.defaults || {}
+  const makeDl = (id, items) => {
+    const seen = new Set()
+    return h('datalist', { id }, ...(items || []).filter(m => m && m.id && !seen.has(m.id) && seen.add(m.id)).map(m => h('option', { value: m.id }, m.label)))
+  }
+  const claudeDl = makeDl('mainModelOpts', ms.claude)
+  const agyDl = makeDl('agyModelOpts', ms.agy)
+  const codexDl = makeDl('codexModelOpts', ms.codex)
+  const ca = h('input', { type: 'text', list: 'mainModelOpts', maxlength: 64, value: defs.claudeAdmin || 'claude-sonnet-5-5' })
+  const cn = h('input', { type: 'text', list: 'mainModelOpts', maxlength: 64, value: defs.claudeNew || 'claude-haiku-5-5' })
+  const ag = h('input', { type: 'text', list: 'agyModelOpts', maxlength: 64, value: defs.agy || 'gemini-4-carbon-medium' })
+  const cx = h('input', { type: 'text', list: 'codexModelOpts', maxlength: 64, value: defs.codex || 'gpt-6.1-terra' })
+  const saveDefaults = async () => {
     try {
-      const v = mm.value.trim()
-      const res = await api('/policy/model', { method: 'POST', body: { model: v } })
+      const res = await api('/policy/defaults', {
+        method: 'POST',
+        body: {
+          claudeAdmin: ca.value.trim(),
+          claudeNew: cn.value.trim(),
+          agy: ag.value.trim(),
+          codex: cx.value.trim()
+        }
+      })
       if (st.policy && res && res.policy) st.policy = Object.assign({}, st.policy, { policy: res.policy })
-      mm.value = (res && res.policy && res.policy.model) || ''
-      toast(mm.value ? tr('ตั้ง model หลักเป็น ') + mm.value + tr(' แล้ว') : tr('ล้างค่า model หลักแล้ว (ใช้ค่าเริ่มต้นของ CLI)'))
+      const nd = (res && res.policy && res.policy.defaults) || {}
+      if (nd.claudeAdmin) ca.value = nd.claudeAdmin
+      if (nd.claudeNew) cn.value = nd.claudeNew
+      if (nd.agy) ag.value = nd.agy
+      if (nd.codex) cx.value = nd.codex
+      st.models = null
+      toast(tr('บันทึก model เริ่มต้นแล้ว'))
       poll()
     } catch (e) { toast(tr('บันทึกไม่ได้: ') + e.message, true) }
   }
   boxEl.append(
-    dl,
-    h('label', { class: 'polRow' }, h('span', null, 'Model →'), mm),
-    h('p', { class: 'note' }, tr('ใช้กับ PM กลาง, ห้องผู้ใช้ และ session ใหม่ที่ไม่ได้ระบุ model เอง · พิมพ์ชื่อ model ได้อิสระ (เว้นว่าง = ใช้ค่าเริ่มต้นของ CLI)')),
-    h('button', { type: 'button', class: 'pri', onclick: saveMain }, tr('บันทึก')),
-    h('hr'),
-    h('b', null, tr('⚙️ ลด model อัตโนมัติเมื่อ quota เกิน')))
-  const on = h('input', { type: 'checkbox' })
-  on.checked = !!p.enabled
-  const th = h('input', { type: 'number', min: 30, max: 99, step: 1, value: p.thresholdPct })
-  const cm = h('select', null, ...(ms.claude || []).map(m => h('option', { value: m.id }, m.label)))
-  cm.value = p.claudeModel
-  const xm = h('select', null, ...(ms.codex || []).map(m => h('option', { value: m.id }, m.label)))
-  if (![...xm.options].some(o => o.value === p.codexModel)) xm.append(h('option', { value: p.codexModel }, p.codexModel))
-  xm.value = p.codexModel
-  const save = async () => {
-    try {
-      const res = await api('/policy', { method: 'POST', body: { enabled: on.checked, thresholdPct: Number(th.value), claudeModel: cm.value, codexModel: xm.value } })
-      if (st.policy && res && res.policy) st.policy = Object.assign({}, st.policy, { policy: res.policy })
-      toast(on.checked ? tr('เปิดลด model อัตโนมัติที่ ') + th.value + '%' : tr('ปิดลด model อัตโนมัติแล้ว (จะคืน model เดิมให้)'))
-    } catch (e) { toast(tr('บันทึกไม่ได้: ') + e.message, true) }
-  }
-  boxEl.append(
-    h('label', { class: 'polRow' }, on, h('span', null, tr('เปิดใช้'))),
-    h('label', { class: 'polRow' }, h('span', null, tr('เมื่อใช้ไปเกิน')), th, h('span', null, '%')),
-    h('label', { class: 'polRow' }, h('span', null, 'Claude →'), cm),
-    h('label', { class: 'polRow' }, h('span', null, tr('Codex (session ใหม่) →')), xm),
-    h('p', { class: 'note' }, tr('ตรวจทุก 1 นาที · คืน model เดิมเมื่อใช้ลดลงต่ำกว่าเกณฑ์ 15 จุด หรือรอบรีเซ็ต · บันทึก audit ทุกครั้ง')),
-    p.lastAction ? h('p', { class: 'note' }, tr('ล่าสุด: ') + p.lastAction + ' · ' + ago(p.lastActionAt)) : '',
-    h('button', { type: 'button', class: 'pri', onclick: save }, tr('บันทึก')))
+    claudeDl, agyDl, codexDl,
+    h('label', { class: 'polRow' }, h('span', null, tr('Claude (admin / PM) →')), ca),
+    h('label', { class: 'polRow' }, h('span', null, tr('Claude (ห้องผู้ใช้ / session ใหม่) →')), cn),
+    h('label', { class: 'polRow' }, h('span', null, 'Antigravity (agy) →'), ag),
+    h('label', { class: 'polRow' }, h('span', null, 'Codex →'), cx),
+    h('p', { class: 'note' }, tr('ใช้เมื่อเปิด session ใหม่ตามผู้ให้บริการและบทบาท · ระบบไม่สลับหรือลด model อัตโนมัติเมื่อ quota เต็ม')),
+    h('button', { type: 'button', class: 'pri', onclick: saveDefaults }, tr('บันทึก')))
   const io = h('input', { type: 'checkbox' })
   io.checked = !!p.idleIdeas
   const im = h('input', { type: 'number', min: 10, max: 1440, step: 5, value: p.idleMinutes || 30 })
@@ -3792,10 +3798,7 @@ async function drawRooms () {
   const box = $('roomBody')
   let r
   try { r = await api('/rooms') } catch (e) { box.replaceChildren(); return }
-  const on = h('input', { type: 'checkbox', id: 'roomOn' })
-  on.checked = r.policy.enabled
-  const pct = h('input', { type: 'number', id: 'roomPct', min: 10, max: 99, step: 1, value: r.policy.weeklyPct })
-  const biz = r.policy.business || {}
+  const biz = (r.policy && r.policy.business) || {}
   const bizOn = h('input', { type: 'checkbox', id: 'bizOn' })
   bizOn.checked = !!biz.enabled
   const bizClaude = h('input', { type: 'checkbox', id: 'bizClaude' })
@@ -3818,17 +3821,16 @@ async function drawRooms () {
   const save = async () => {
     const business = { enabled: bizOn.checked, claude: bizClaude.checked, codex: bizCodex.checked, agy: bizAgy.checked }
     try {
-      await api('/rooms', { method: 'POST', body: { enabled: on.checked, weeklyPct: Number(pct.value), business } })
-      toast(tr('บันทึกแล้ว มีผลภายใน 1 นาที'))
+      await api('/rooms', { method: 'POST', body: { business } })
+      toast(tr('บันทึกการตั้งค่าห้องแล้ว'))
     } catch (e) { toast(tr('ไม่สำเร็จ: ') + e.message, true) }
     drawRooms()
   }
   box.replaceChildren(
     h('div', { class: 'accCard' },
       h('div', { class: 'accTop' }, h('b', null, tr('Model ของห้อง user'))),
-      h('p', null, tr('ตอนนี้: ') + modelName(r.model || 'opus') + ' · ' + tr('ใช้รายสัปดาห์: ') + (r.weekly === undefined ? tr('ไม่ทราบ') : Math.round(r.weekly) + '%')),
-      h('label', { class: 'polRow' }, on, h('span', null, tr('เปลี่ยนเป็น ') + modelName(r.lowModel) + tr(' เมื่อรายสัปดาห์เกิน')), pct, h('span', null, '%')),
-      h('p', { class: 'note' }, tr('ปกติใช้ Opus รุ่นล่าสุด user เปลี่ยน model เองไม่ได้ ระบบสลับเมื่อห้องว่างและคุยต่อจากเดิม ถ้าไม่ทราบค่าจะใช้ Opus'))),
+      h('p', null, tr('ตอนนี้: ') + modelName(r.model || 'claude-haiku-5-5') + ' · ' + tr('ใช้รายสัปดาห์: ') + (r.weekly === undefined ? tr('ไม่ทราบ') : Math.round(r.weekly) + '%')),
+      h('p', { class: 'note' }, tr('ตั้งค่า model เริ่มต้นของห้องได้ที่แผงตั้งค่าของ admin · ผู้ใช้ที่ได้เปิด Business Mode เปลี่ยน model ของตัวเองได้'))),
     h('div', { class: 'accCard' },
       h('div', { class: 'accTop' }, h('b', null, tr('Business Mode (แยกบัญชี AI ของผู้ใช้)'))),
       h('label', { class: 'remember' }, bizOn, ' ', tr('เปิด Business Mode ให้ผู้ใช้แยก login บัญชี AI ของตัวเองได้')),

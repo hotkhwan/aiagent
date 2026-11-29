@@ -52,12 +52,18 @@ type Collector struct {
 	// empty trusts nothing. OnTrust records each attempt (the audit log).
 	TrustedRoots func() []string
 	OnTrust      func(dir string, changed []string, err error)
-	// DefaultModel returns the admin's configured main model (policy.json
-	// "model") when no workspace/request model overrides it.
+	// DefaultModel returns the admin's configured main Claude model when no
+	// workspace/request model overrides it.
 	DefaultModel func() string
 	// CodexDefault returns the Codex model aiagent itself stores for new
-	// Codex sessions (policy.json "codexDefaultModel"); "" when none.
+	// Codex sessions (policy.json); "" when none.
 	CodexDefault func() string
+	// ModelDefaults returns the four admin-configured default models
+	// (claudeAdmin, claudeNew, agy, codex).
+	ModelDefaults func() ModelDefaults
+	// IsUserRoom marks a collector running inside a user room instance
+	// (--listen systemd), where un-overridden Claude spawns use claudeNew.
+	IsUserRoom bool
 	// Channels reaches terminal and VS Code sessions that run `aiagent
 	// channel` (channels.go); nil, the default, leaves them read-only.
 	Channels *ChannelHub

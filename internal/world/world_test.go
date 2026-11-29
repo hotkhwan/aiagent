@@ -1290,10 +1290,9 @@ func TestUsageAfterAccountSwitch(t *testing.T) {
 	}
 }
 
-// TestPolicyDowngradeAndRestore: over the threshold a reachable Claude
-// session gets the economy model and Codex's default changes; below the
-// restore level both go back.
-func TestPolicyDowngradeAndRestore(t *testing.T) {
+// TestPolicyDowngradeRemoved: automatic model downgrade and restore no longer
+// run on quota spikes or drops; SetModelDefaults persists admin defaults only.
+func TestPolicyDowngradeRemoved(t *testing.T) {
 	e := newEnv(t)
 	e.now = time.Now()
 	fakeProcPPID(t, e.proc, "5001", "51", "1")
@@ -1307,45 +1306,24 @@ func TestPolicyDowngradeAndRestore(t *testing.T) {
 		if err := RunStatusline(strings.NewReader(in), io.Discard, e.home, time.Now()); err != nil {
 			t.Fatal(err)
 		}
-		// codex reading: reuse the quota path by faking an actual openai row is
-		// not possible here, so Codex is exercised through setCodexModel below
 		e.col.invalidate()
 	}
-	if _, err := e.svc.SetPolicy(true, 80, "claude-haiku-5-5", "gpt-6-luna"); err != nil {
-		t.Fatal(err)
+	usage(95)
+	if did := e.svc.PolicyTick(context.Background()); len(did) != 0 {
+		t.Fatalf("PolicyTick at 95%% acted: %v", did)
 	}
-	usage(91)
-	did := e.svc.PolicyTick(context.Background())
-	var sent []string
+	usage(20)
+	if did := e.svc.PolicyTick(context.Background()); len(did) != 0 {
+		t.Fatalf("PolicyTick at 20%% acted: %v", did)
+	}
 	for _, c := range e.runner.callsTo("tmux") {
-		if c[0] == "send-keys" && c[len(c)-1] != "Enter" {
-			sent = append(sent, c[len(c)-1])
+		if strings.Contains(strings.Join(c, " "), "/model") {
+			t.Fatalf("unexpected tmux /model call: %v", c)
 		}
 	}
-	if len(did) != 1 || strings.Join(sent, "|") != "/model claude-haiku-5-5" {
-		t.Fatalf("downgrade did=%v sent=%v", did, sent)
-	}
-	if again := e.svc.PolicyTick(context.Background()); len(again) != 0 {
-		t.Fatalf("switched twice: %v", again)
-	}
-	usage(40)
-	did = e.svc.PolicyTick(context.Background())
-	sent = nil
-	for _, c := range e.runner.callsTo("tmux") {
-		if c[0] == "send-keys" && c[len(c)-1] != "Enter" {
-			sent = append(sent, c[len(c)-1])
-		}
-	}
-	if len(did) != 1 || sent[len(sent)-1] != "/model claude-opus-5-5" {
-		t.Fatalf("restore did=%v sent=%v", did, sent)
-	}
-	prev, err := setCodexModel(cfg, "gpt-6-luna")
 	b, _ := os.ReadFile(cfg)
-	if err != nil || prev != "gpt-6.1-sol" || !strings.HasPrefix(string(b), "model = \"gpt-6-luna\"\n") || !strings.Contains(string(b), "model = \"keep-me\"") {
-		t.Fatalf("codex config prev=%q err=%v\n%s", prev, err, b)
-	}
-	if _, err := e.svc.SetPolicy(true, 80, "haiku; rm -rf /", "gpt-6-luna"); err == nil {
-		t.Fatal("bad model accepted")
+	if !strings.HasPrefix(string(b), "model = \"gpt-6.1-sol\"\n") || !strings.Contains(string(b), "model = \"keep-me\"") {
+		t.Fatalf("codex config modified:\n%s", b)
 	}
 }
 
