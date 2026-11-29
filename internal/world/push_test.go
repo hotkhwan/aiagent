@@ -60,7 +60,7 @@ func (r *fakeRelay) take() []map[string]string {
 
 func TestPushItemsAreWhatWaitsForAPerson(t *testing.T) {
 	snap := Snapshot{Sessions: []Session{
-		{SessionID: "aaaa1111", DisplayName: "my-project", Prompt: &Prompt{Question: "Deploy?", Options: []PromptOption{{N: 1, Label: "Yes"}}}},
+		{SessionID: "aaaa1111", DisplayName: "exampleapp", Prompt: &Prompt{Question: "Deploy?", Options: []PromptOption{{N: 1, Label: "Yes"}}}},
 		{SessionID: "bbbb2222", DisplayName: "pm", AgentState: "blocked"},
 		{SessionID: "cccc3333", DisplayName: "busy", AgentState: "working"},
 		{SessionID: "dddd4444", DisplayName: "admin", AgentState: "blocked", Protected: true, MessageBlocked: "admin only"},
@@ -74,7 +74,7 @@ func TestPushItemsAreWhatWaitsForAPerson(t *testing.T) {
 	for _, it := range got {
 		kinds = append(kinds, it.Kind+":"+it.Ref+":"+it.Name)
 	}
-	want := "answer:aaaa1111:my-project|waiting:bbbb2222:pm|review:r1-open:Title screen"
+	want := "answer:aaaa1111:exampleapp|waiting:bbbb2222:pm|review:r1-open:Title screen"
 	if strings.Join(kinds, "|") != want {
 		t.Fatalf("items = %v", kinds)
 	}

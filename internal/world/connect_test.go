@@ -13,7 +13,7 @@ func TestTheConnectCodeRouteIsGone(t *testing.T) {
 	e := newEnv(t)
 	admin, _ := e.store.Enable("test")
 	_, user, _ := e.store.AddUser("nok", "")
-	body := `{"origin":"https://aiagent.joinanny.com"}`
+	body := `{"origin":"https://aiagent.example.com"}`
 	for _, tok := range []string{admin, user} {
 		code, _, raw := pairCall(t, e, "/aiagent/api/connect/qr", tok, body, "")
 		if code == 200 || strings.Contains(raw, "kaw_") || strings.Contains(raw, "PNG") {
@@ -21,7 +21,7 @@ func TestTheConnectCodeRouteIsGone(t *testing.T) {
 		}
 	}
 	// the admin can no longer draw another token into a QR either
-	code, _, raw := pairCall(t, e, "/aiagent/api/connect/qr", admin, `{"origin":"https://aiagent.joinanny.com","token":"`+user+`"}`, "")
+	code, _, raw := pairCall(t, e, "/aiagent/api/connect/qr", admin, `{"origin":"https://aiagent.example.com","token":"`+user+`"}`, "")
 	if code == 200 || strings.Contains(raw, user) {
 		t.Fatalf("connect/qr drew a user token: %d", code)
 	}

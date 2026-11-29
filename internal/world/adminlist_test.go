@@ -159,7 +159,7 @@ func TestAdminListWithoutDuties(t *testing.T) {
 // TestAdminListFollowsAJob: a pinned background job whose conversation moved
 // to a new session id (registry: same jobId, new sessionId) is an admin under
 // the new id too, the one the guard sees, and stays so after the job stops.
-// Seen on host-a: pinned 3ef9360e-…, the job ran on as 13c52b46-….
+// Seen on example-host: pinned 3ef9360e-…, the job ran on as 13c52b46-….
 func TestAdminListFollowsAJob(t *testing.T) {
 	e, _, _ := osUserEnv(t)
 	e.svc.Duties = &RoomDuties{Path: filepath.Join(t.TempDir(), "room-duties.conf")}
@@ -175,7 +175,7 @@ func TestAdminListFollowsAJob(t *testing.T) {
 		{SessionID: now, jobID: "3ef9360e", home: e.home},
 		{SessionID: "other-1", jobID: "aaaa0000", home: e.home},
 		// a room's registry (another home) naming the pinned job's short id
-		{SessionID: "room-1", jobID: "3ef9360e", home: "/home/tiew"},
+		{SessionID: "room-1", jobID: "3ef9360e", home: "/home/example"},
 	})
 	l := readList(t, e.store.dir)
 	if !slices.Equal(l.Sessions, []string{old, now}) || l.Aliases[old] != now {
@@ -191,7 +191,7 @@ func TestAdminListFollowsAJob(t *testing.T) {
 	}
 	// a room set to admin never names the admin's jobs: only the main
 	// service's own registry feeds jobs
-	if got := svc.ownRegistry([]Session{{SessionID: "x", jobID: "", home: e.home}, {SessionID: "y", jobID: "1234abcd", home: "/home/tiew"}}).jobs; len(got) != 0 {
+	if got := svc.ownRegistry([]Session{{SessionID: "x", jobID: "", home: e.home}, {SessionID: "y", jobID: "1234abcd", home: "/home/example"}}).jobs; len(got) != 0 {
 		t.Fatalf("jobs = %v", got)
 	}
 }

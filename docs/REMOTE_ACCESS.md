@@ -8,8 +8,8 @@ The same tunnel already serves the web UI. It gains a second hostname:
 
 | Hostname | Goes to | Who is let in |
 |---|---|---|
-| `aiagent.joinanny.com` | `http://127.0.0.1:8890` | the aiagent token, checked by the service itself |
-| `ssh.joinanny.com` | `ssh://localhost:22` | **Cloudflare Access**, checked before the connection reaches this machine |
+| `aiagent.example.com` | `http://127.0.0.1:8890` | the aiagent token, checked by the service itself |
+| `ssh.example.com` | `ssh://localhost:22` | **Cloudflare Access**, checked before the connection reaches this machine |
 
 Two different gates on purpose. The web UI is a PWA that has to work from a
 home-screen icon with no interactive login, so it carries a token. A shell is
@@ -17,13 +17,13 @@ not that, and gets a real identity check.
 
 ---
 
-## State right now
+## Example deployment state
 
 Everything on the Mac mini is done. What is left is on the MacBook.
 
 | | |
 |---|---|
-| DNS `ssh.joinanny.com` | **created**, CNAME to the tunnel |
+| DNS `ssh.example.com` | **created**, CNAME to the tunnel |
 | Tunnel ingress for it | **live** in `~/.cloudflared/config.yml` |
 | Cloudflare Access application | **created** (`Mac mini SSH`) |
 | Remote Login on the Mac mini | on |
@@ -31,13 +31,13 @@ Everything on the Mac mini is done. What is left is on the MacBook.
 | `~/.ssh/authorized_keys` on the Mac mini | **does not exist** — §4 |
 | SSH password authentication | **on** (macOS default) — §4 |
 
-Verified end to end on 2026-11-07:
+Example checks (run these against your own host):
 
 ```
-curl -D- https://ssh.joinanny.com/        → 302 to cloudflareaccess.com, auth_status NONE
+curl -D- https://ssh.example.com/        → 302 to cloudflareaccess.com, auth_status NONE
 ssh over the ProxyCommand, no Access session
                                           → cloudflared asks for a browser login, then times out
-curl https://aiagent.joinanny.com/        → 200, the web UI is unaffected
+curl https://aiagent.example.com/        → 200, the web UI is unaffected
 ```
 
 An unauthenticated request is stopped at Cloudflare's edge and never reaches
@@ -53,7 +53,7 @@ socket and only starts `sshd` when a connection arrives. `launchctl print
 system/com.openssh.sshd` agreed, reporting `state = not running`, for the same
 reason.
 
-Remote Login was on. For a few minutes `ssh.joinanny.com` was a public SSH
+Remote Login was on. For a few minutes `ssh.example.com` was a public SSH
 prompt that accepted password attempts. The ingress was removed and the tunnel
 restarted as soon as a real client test showed it.
 
@@ -61,17 +61,17 @@ restarted as soon as a real client test showed it.
 process listing:**
 
 ```sh
-ssh -o BatchMode=yes -o ConnectTimeout=6 hotkhwan@127.0.0.1 true
+ssh -o BatchMode=yes -o ConnectTimeout=6 example@127.0.0.1 true
 # "Permission denied (publickey,password,…)" means sshd is running.
 # "Connection refused" means it is not.
 ```
 
 ---
 
-## 1. Create the Access application — done
+## 1. Create the Access application
 
 Kept here because it is what holds the whole thing up: if this application is
-ever deleted, or its policy emptied, comment the `ssh.joinanny.com` rule out
+ever deleted, or its policy emptied, comment the `ssh.example.com` rule out
 of `~/.cloudflared/config.yml` in the same breath.
 
 **one.dash.cloudflare.com → Access → Applications → Add an application →
@@ -81,7 +81,7 @@ Self-hosted**
 |---|---|
 | Application name | `Mac mini SSH` |
 | Session duration | whatever suits — 24 h is reasonable |
-| Public hostname | subdomain `ssh`, domain `joinanny.com`, path empty |
+| Public hostname | subdomain `ssh`, domain `example.com`, path empty |
 
 Then **Add a policy**:
 
@@ -89,7 +89,7 @@ Then **Add a policy**:
 |---|---|
 | Policy name | `owner` |
 | Action | `Allow` |
-| Include | `Emails` → `hotkhwan@hotmail.com` |
+| Include | `Emails` → `owner@example.com` |
 
 Add the second address too if you want to sign in with either. Save.
 
@@ -97,10 +97,10 @@ Browser-rendered SSH — a terminal inside the Cloudflare dashboard — is a
 separate feature and is not what this sets up. This is a real SSH session from
 a real terminal.
 
-## 2. The tunnel route — done
+## 2. The tunnel route
 
 ```yaml
-  - hostname: ssh.joinanny.com
+  - hostname: ssh.example.com
     service: ssh://localhost:22
 ```
 
@@ -123,8 +123,8 @@ Add to `~/.ssh/config`:
 
 ```
 Host macmini
-    HostName ssh.joinanny.com
-    User hotkhwan
+    HostName ssh.example.com
+    User example
     ProxyCommand /opt/homebrew/bin/cloudflared access ssh --hostname %h
 ```
 
@@ -179,7 +179,7 @@ second overlay network with its own identity to keep logged in.
 ## What this does not change
 
 - The web UI still authenticates with its own token. No Access application is
-  in front of `aiagent.joinanny.com`, so the PWA on the iPad keeps working
+  in front of `aiagent.example.com`, so the PWA on the iPad keeps working
   from its home-screen icon.
 - The aiagent service still listens on loopback only and still answers 404 for
   everything that is not its own path.

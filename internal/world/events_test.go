@@ -337,7 +337,7 @@ func TestEventsLimitStreamsAndFreeSlots(t *testing.T) {
 	// stream open until a write to it fails (the next ping, 20 s or more;
 	// behind cloudflared longer). Refusing the newest stream then locked the
 	// one page the owner was looking at out of live updates (owner,
-	// 2026-11-29: "doesn't work on aiagent.joinanny.com"). The newest stream
+	// 2026-11-29: "doesn't work on aiagent.example.com"). The newest stream
 	// takes the slot of the oldest instead.
 	fifth, code := openEvents(t, base, admin, nil)
 	if code != 200 {

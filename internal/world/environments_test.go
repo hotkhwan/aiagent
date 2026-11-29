@@ -32,7 +32,7 @@ func (e *env) next() { e.svc.lastWrite = e.svc.lastWrite.Add(-writeSpacing) }
 
 func TestEnvironmentValuesAreWriteOnly(t *testing.T) {
 	e, admin := envAdmin(t)
-	code, m, body := e.do(t, "POST", apiPrefix+"/environments", admin, `{"name":"my-app-dev","tier":"dev","note":"MyApp on the dev cluster"}`)
+	code, m, body := e.do(t, "POST", apiPrefix+"/environments", admin, `{"name":"my-app-dev","tier":"dev","note":"My-app on the dev cluster"}`)
 	if code != 200 {
 		t.Fatalf("create = %d %s", code, body)
 	}
@@ -182,7 +182,7 @@ func TestEnvironmentValueNeverForwardedToARoom(t *testing.T) {
 func TestEnvironmentFieldsAreChecked(t *testing.T) {
 	e, _ := envAdmin(t)
 	for _, c := range [][3]string{
-		{"MyApp-Dev", "dev", "upper case"},
+		{"My-app-Dev", "dev", "upper case"},
 		{"../etc", "dev", "a path"},
 		{"my-app dev", "dev", "a space"},
 		{"my-app-dev", "staging", "an unknown tier"},
