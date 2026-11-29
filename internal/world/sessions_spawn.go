@@ -498,7 +498,7 @@ func (c *Collector) mergeManaged(ctx context.Context, sessions []Session, tm tmu
 		switch {
 		case m.Provider == "agy" && strings.Contains(screen, "not signed in"):
 			s.Title = "ยังไม่ได้ login"
-		case p != nil || (m.Provider != "agy" && onDialog(screen)):
+		case paneOnDialog(screen, m.Provider == "agy"):
 			s.Prompt = p
 			s.Status, s.Title = StatusNeedsInput, "รอคำตอบในหน้าต่าง tmux"
 		case m.Provider == "agy" && agyBusy(screen):
@@ -551,9 +551,10 @@ func (c *Collector) sendManaged(ctx context.Context, tmuxSession, message string
 	}
 	pane := tmuxPane(tmuxSession)
 	tmux := func(args ...string) (string, error) { return c.tmux(ctx, args...) }
-	isClaude := paneAgent(nil, cmd, 0) == "claude"
+	agent := paneAgent(nil, cmd, 0)
 	err := Typer{
-		Claude: isClaude,
+		Claude: agent == "claude",
+		Agy:    agent == "gemini",
 		Tmux:   tmux,
 		Sleep:  c.sleep,
 		Pane:   pane,
