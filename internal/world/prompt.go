@@ -69,7 +69,7 @@ func readPrompt(screen string) *Prompt {
 // agent that takes no messages.
 func (c *Collector) panePrompt(ctx context.Context, ss *Session, key string) {
 	screen, _ := c.tmux(ctx, "capture-pane", "-e", "-p", "-t", tmuxPane(key))
-	if !onDialog(sgrRE.ReplaceAllString(screen, "")) {
+	if !paneOnDialog(screen, ss.RuntimeType == "agyCli") {
 		return
 	}
 	ss.Prompt = readPrompt(screen)
