@@ -326,7 +326,7 @@ func (s *Service) asset(name, typ string) fiber.Handler {
 			return hidden(c)
 		}
 		s.pageHeaders(c)
-		c.Set("Cache-Control", "no-cache, no-store, must-revalidate")
+		c.Set("Cache-Control", "no-cache, no-store, must-revalidate, no-transform")
 		c.Status(fiber.StatusOK).Type(typ)
 		return c.Send(b)
 	}
@@ -1008,7 +1008,7 @@ func (s *Service) handleReviewView(c fiber.Ctx) error {
 	c.Set("X-Content-Type-Options", "nosniff")
 	c.Set("Referrer-Policy", "no-referrer")
 	c.Set("X-Frame-Options", "SAMEORIGIN")
-	c.Set("Cache-Control", "no-store")
+	c.Set("Cache-Control", "no-store, no-transform")
 	c.Status(fiber.StatusOK).Type("html")
 	return c.Send(withReviewFrame(page))
 }
@@ -1115,13 +1115,19 @@ func (s *Service) handleCLIUpdate(c fiber.Ctx) error {
 }
 
 func (s *Service) handlePolicy(c fiber.Ctx) error {
+	// trustedRoots is read-only here: the roots in effect (env or policy),
+	// changed only with `aiagent trust-roots` on the machine itself.
+	return c.JSON(okEnv(s.policyPayload()))
+}
+
+// policyPayload is what GET /policy returns (the live events fingerprint the
+// same value, events.go).
+func (s *Service) policyPayload() fiber.Map {
 	roots := []string{}
 	if s.Collector != nil && s.Collector.TrustedRoots != nil {
 		roots = append(roots, s.Collector.TrustedRoots()...)
 	}
-	// trustedRoots is read-only here: the roots in effect (env or policy),
-	// changed only with `aiagent trust-roots` on the machine itself.
-	return c.JSON(okEnv(fiber.Map{"policy": s.LoadPolicy(), "trustedRoots": roots}))
+	return fiber.Map{"policy": s.LoadPolicy(), "trustedRoots": roots}
 }
 
 func (s *Service) handleSetPolicy(c fiber.Ctx) error {

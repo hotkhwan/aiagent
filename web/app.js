@@ -168,6 +168,7 @@ function authHeaders () { return st.as ? { 'X-Aiagent-Token': st.token, 'X-Aiage
 function viewAs (name) {
   st.as = name
   st.snap = null; st.accSig = ''; st.models = null; st.sel = null
+  st.tasks = undefined; st.pm = undefined; st.policy = undefined; st.revAt = 0; st.taskDetailFor = ''
   $('asBar').hidden = !name
   $('asName').textContent = name
   showPreview()
@@ -251,6 +252,7 @@ async function poll () {
       st.as = ''; $('asBar').hidden = true
       st.me = await api('/me')
       st.meFor = st.token
+      st.tasks = undefined; st.pm = undefined; st.policy = undefined; st.revAt = 0; st.taskDetailFor = ''
       showMenu(st.me.role)
       showPreview()
       safeSet(roleKey, st.me.role, safeLocal(tokenKey))
@@ -277,21 +279,19 @@ async function poll () {
   }
   renderConn()
   // a hidden tab polls slowly (less work for the box and the browser); while
-  // the live stream is up it says what changed, and this is only a safety net.
-  // The PM thread and the task board are not on the stream: their views keep
-  // the normal pace.
-  const board = st.view === 'pm' || st.view === 'tasks' || st.view === 'review'
-  st.timer = setTimeout(poll, document.hidden ? 30000 : streamUp() && !board ? safetyMs : pollMs)
+  // the live stream is up it says what changed for every view, and this is
+  // only a safety net.
+  st.timer = setTimeout(poll, document.hidden ? 30000 : streamUp() ? safetyMs : pollMs)
 }
 // a hidden tab gives its stream back (a token has only a few) and polls slowly
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopEvents(); else if (st.token) poll() })
 
 // ---------- live events ----------
 // GET /api/events tells what changed (snapshot, one session's messages,
-// reviews) and never what it says; the page then refetches only that. It is
-// read with fetch() and a ReadableStream, not EventSource, because
-// EventSource cannot send the X-Aiagent-Token header. While the stream is
-// down the poll above runs at its normal pace.
+// reviews, tasks, pm, policy) and never what it says; the page then refetches
+// only that. It is read with fetch() and a ReadableStream, not EventSource,
+// because EventSource cannot send the X-Aiagent-Token header. While the stream
+// is down the poll above runs at its normal pace.
 const safetyMs = 60000
 // a stream that has said nothing for this long (pings come every 20 s) is dead
 const streamQuietMs = 45000
@@ -306,6 +306,7 @@ function ensureEvents () {
 }
 function stopEvents () {
   clearTimeout(st.evRetry)
+  for (const k in soonTimers) { clearTimeout(soonTimers[k]); delete soonTimers[k] }
   if (st.ev && st.ev.ctl) st.ev.ctl.abort()
   st.ev = null
 }
@@ -359,21 +360,68 @@ function onEvent (ev, name, data) {
   if (name === 'hello') {
     ev.up = true
     ev.fails = 0
-    // whatever happened while the stream was down
-    soon(poll)
+    // whatever happened while the stream was down; also slows poll to safetyMs
+    soon('poll', poll)
   } else if (name === 'snapshot') {
-    soon(poll)
+    soon('snapshot', refreshSnapshot)
   } else if (name === 'reviews') {
-    st.revAt = 0
-    soon(poll)
+    soon('reviews', reloadReviews)
+  } else if (name === 'tasks') {
+    soon('tasks', refreshTasks)
+  } else if (name === 'pm') {
+    soon('pm', refreshPM)
+  } else if (name === 'policy') {
+    soon('policy', refreshPolicy)
   } else if (name === 'session') {
     if (st.sel && st.sel.kind === 'session' && st.sel.id === d.id) updateChat()
   }
 }
-// soon runs fn once for a burst of events
-function soon (fn) {
-  clearTimeout(st.soonTimer)
-  st.soonTimer = setTimeout(fn, 150)
+// soon coalesces a burst of events per topic without dropping another topic
+const soonTimers = {}
+function soon (key, fn) {
+  clearTimeout(soonTimers[key])
+  soonTimers[key] = setTimeout(() => { delete soonTimers[key]; fn() }, 150)
+}
+async function refreshSnapshot () {
+  if (!st.token) return
+  try {
+    st.snap = await api('/snapshot')
+    st.lastOk = Date.now()
+    render()
+  } catch (e) {
+    if (e.message === 'auth') return
+  }
+  renderConn()
+}
+async function reloadReviews () {
+  if (!st.token) return
+  try {
+    st.revAt = Date.now()
+    st.reviews = (await api('/reviews')).reviews || []
+    if (st.snap) render()
+  } catch (e) { /* keep last known */ }
+}
+async function refreshTasks () {
+  if (!st.token || isUser()) return
+  try {
+    await fetchTasks()
+    st.taskDetailFor = ''
+    if (st.snap) render()
+  } catch (e) { /* keep last known */ }
+}
+async function refreshPM () {
+  if (!st.token || isUser()) return
+  try {
+    await fetchPM()
+    if (st.snap) render()
+  } catch (e) { /* keep last known */ }
+}
+async function refreshPolicy () {
+  if (!st.token || isUser()) return
+  try {
+    await fetchPolicy()
+    if (st.snap && !st.sel && !st.filter) renderInspector()
+  } catch (e) { /* keep last known */ }
 }
 
 function renderConn () {
@@ -2856,7 +2904,14 @@ function policySlot () {
 async function policyBox () {
   const boxEl = h('div', { class: 'advice policy' }, h('b', null, tr('⚙️ ลด model อัตโนมัติเมื่อ quota เกิน')))
   let p, ms, roots
-  try { const r = await api('/policy'); p = r.policy; roots = r.trustedRoots || []; ms = await loadModels() } catch (e) { return boxEl }
+  try {
+    if (st.policy === undefined) await fetchPolicy()
+    const r = st.policy
+    if (!r) return boxEl
+    p = r.policy
+    roots = r.trustedRoots || []
+    ms = await loadModels()
+  } catch (e) { return boxEl }
   const on = h('input', { type: 'checkbox' })
   on.checked = !!p.enabled
   const th = h('input', { type: 'number', min: 30, max: 99, step: 1, value: p.thresholdPct })
@@ -2867,7 +2922,8 @@ async function policyBox () {
   xm.value = p.codexModel
   const save = async () => {
     try {
-      await api('/policy', { method: 'POST', body: { enabled: on.checked, thresholdPct: Number(th.value), claudeModel: cm.value, codexModel: xm.value } })
+      const res = await api('/policy', { method: 'POST', body: { enabled: on.checked, thresholdPct: Number(th.value), claudeModel: cm.value, codexModel: xm.value } })
+      if (st.policy && res && res.policy) st.policy = Object.assign({}, st.policy, { policy: res.policy })
       toast(on.checked ? tr('เปิดลด model อัตโนมัติที่ ') + th.value + '%' : tr('ปิดลด model อัตโนมัติแล้ว (จะคืน model เดิมให้)'))
     } catch (e) { toast(tr('บันทึกไม่ได้: ') + e.message, true) }
   }
@@ -2888,7 +2944,8 @@ async function policyBox () {
   iw.value = p.idleTarget || ''
   const saveIdle = async () => {
     try {
-      await api('/policy/idle', { method: 'POST', body: { enabled: io.checked, minutes: Number(im.value), maxQuota: Number(iq.value), target: iw.value } })
+      const res = await api('/policy/idle', { method: 'POST', body: { enabled: io.checked, minutes: Number(im.value), maxQuota: Number(iq.value), target: iw.value } })
+      if (st.policy && res && res.policy) st.policy = Object.assign({}, st.policy, { policy: res.policy })
       toast(io.checked ? tr('เปิดงานช่วงว่าง: ว่างเกิน ') + im.value + tr(' นาที และ quota ต่ำกว่า ') + iq.value + '%' : tr('ปิดงานช่วงว่างแล้ว'))
     } catch (e) { toast(tr('บันทึกไม่ได้: ') + e.message, true) }
   }
@@ -3380,6 +3437,7 @@ function signOut () {
   st.token = ''
   st.me = null
   st.snap = null
+  st.tasks = undefined; st.pm = undefined; st.policy = undefined; st.revAt = 0; st.taskDetailFor = ''
   safeSet(tokenKey, '')
   safeSet(roleKey, '')
   showMenu('')
@@ -5119,14 +5177,31 @@ function taskPill (status) {
 async function renderTasks () {
   const seq = ++tasksSeq
   const box = $('tasks')
-  let tasks
-  try {
-    tasks = (await api('/tasks')).tasks
-    st.taskDetailData = st.taskOpen ? await api('/tasks/' + encodeURIComponent(st.taskOpen)) : null
-  } catch (e) {
-    if (e.message === 'auth' || seq !== tasksSeq) return
+  if (st.tasks === undefined) {
+    try { await fetchTasks() } catch (e) { if (e.message === 'auth' || seq !== tasksSeq) return }
+    if (seq !== tasksSeq) return
+  }
+  if (!st.tasks) {
     box.replaceChildren(h('div', { class: 'tasksEmpty' }, tr('ระบบงานยังไม่เปิดบนเครื่องนี้ — อัปเดต aiagent แล้ว restart service')))
     return
+  }
+  const tasks = st.tasks
+  const openTaskObj = st.taskOpen ? tasks.find(t => t.taskId === st.taskOpen) : null
+  const wantDetail = openTaskObj ? openTaskObj.taskId + '@' + openTaskObj.updatedAt + ':' + openTaskObj.taskRevision : ''
+  if (!openTaskObj) {
+    st.taskOpen = null
+    st.taskDetailData = null
+    st.taskDetailFor = ''
+  } else if (st.taskDetailFor !== wantDetail || !st.taskDetailData) {
+    try {
+      const detail = await api('/tasks/' + encodeURIComponent(openTaskObj.taskId))
+      if (seq !== tasksSeq) return
+      st.taskDetailData = detail
+      st.taskDetailFor = wantDetail
+    } catch (e) {
+      if (e.message === 'auth' || seq !== tasksSeq) return
+      st.taskDetailData = null
+    }
   }
   if (seq !== tasksSeq) return
   if (!st.taskForm) st.taskForm = taskForm()
@@ -5345,21 +5420,39 @@ function taskForm () {
 // off on a machine — the routes answer 404 — and that is null here. Everything
 // below reads null as "not available", never as "none": an empty board and a
 // board that could not be read are different things to tell the user.
-async function loadBoard () {
-  const get = async path => {
-    try { return await api(path) } catch (e) {
-      if (e.message === 'auth') throw e
-      return null
-    }
+async function fetchTasks () {
+  if (isUser()) { st.tasks = null; return }
+  try {
+    const t = await api('/tasks')
+    if (t) st.tasks = t.tasks || []
+  } catch (e) {
+    if (e.message === 'auth') throw e
+    if (st.tasks === undefined) st.tasks = null
   }
-  if (isUser()) { st.tasks = null; st.pm = null; return }
-  const [t, pm] = await Promise.all([get('/tasks'), get('/pm')])
-  // A read that failed keeps what was last known; the connection banner is
-  // what says the page is stale. Only a first read that fails means "off".
-  if (t) st.tasks = t.tasks || []
-  else if (st.tasks === undefined) st.tasks = null
-  if (pm) st.pm = pm
-  else if (st.pm === undefined) st.pm = null
+}
+async function fetchPM () {
+  if (isUser()) { st.pm = null; return }
+  try {
+    const pm = await api('/pm')
+    if (pm) st.pm = pm
+  } catch (e) {
+    if (e.message === 'auth') throw e
+    if (st.pm === undefined) st.pm = null
+  }
+}
+async function fetchPolicy () {
+  if (isUser()) { st.policy = null; return }
+  try {
+    const p = await api('/policy')
+    if (p) st.policy = p
+  } catch (e) {
+    if (e.message === 'auth') throw e
+    if (st.policy === undefined) st.policy = null
+  }
+}
+async function loadBoard () {
+  if (isUser()) { st.tasks = null; st.pm = null; st.policy = null; return }
+  await Promise.all([fetchTasks(), fetchPM(), fetchPolicy()])
 }
 
 // The service takes one write a second (writeSpacing in http.go) and refuses

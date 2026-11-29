@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+
+	"github.com/hotkhwan/aiagent/internal/taskstore"
 )
 
 // serveEnv puts the test app on a real loopback listener: a stream cannot be
@@ -439,5 +441,87 @@ func TestFingerprintIgnoresVolatileFields(t *testing.T) {
 	c := fingerprint([]byte(`{"sessions":[{"sessionId":"x","status":"running"}]}`))
 	if a != b || a == c {
 		t.Fatalf("a %s b %s c %s", a, b, c)
+	}
+}
+
+// Tasks, PM and policy are admin-browser routes (roles.go refuses users;
+// devicegate.go refuses paired phones). The admin browser hears each change
+// by event name and rev only; a user token and a paired phone never do.
+func TestEventsTasksPMAndPolicyAreAdminOnly(t *testing.T) {
+	e, admin := pmEnv(t, &fakePM{plan: twoStepPlan()})
+	_, user, err := e.store.AddUser("anna", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, phone, err := e.store.AddDevice(Identity{Role: RoleAdmin}, "iPhone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fastEvents(e)
+	base := serveEnv(t, e.app)
+
+	as, code := openEvents(t, base, admin, nil)
+	if code != 200 {
+		t.Fatalf("admin open = %d", code)
+	}
+	us, code := openEvents(t, base, user, nil)
+	if code != 200 {
+		t.Fatalf("user open = %d", code)
+	}
+	ps, code := openEvents(t, base, phone, nil)
+	if code != 200 {
+		t.Fatalf("phone open = %d", code)
+	}
+	var lastRev uint64
+	if h := as.wait(t, "hello", "", 5*time.Second); json.Unmarshal([]byte(h.data), &struct{ Rev *uint64 }{&lastRev}) != nil {
+		t.Fatalf("hello data %q", h.data)
+	}
+	us.wait(t, "hello", "", 5*time.Second)
+	ps.wait(t, "hello", "", 5*time.Second)
+
+	checkRev := func(ev sseGot) {
+		t.Helper()
+		var d struct{ Rev uint64 }
+		if err := json.Unmarshal([]byte(ev.data), &d); err != nil || d.Rev <= lastRev {
+			t.Fatalf("%s event bad rev: got %q after %d", ev.name, ev.data, lastRev)
+		}
+		lastRev = d.Rev
+	}
+
+	if _, err := e.svc.Tasks.Create(taskstore.NewTask{
+		ProjectID:          "api",
+		Title:              "SECRET-TASK-TITLE",
+		AcceptanceCriteria: []string{"pass"},
+	}, taskstore.ActorUser, ""); err != nil {
+		t.Fatal(err)
+	}
+	checkRev(as.wait(t, "tasks", "", 5*time.Second))
+
+	if _, err := e.svc.PMThread.Ask("SECRET-PM-NOTE"); err != nil {
+		t.Fatal(err)
+	}
+	checkRev(as.wait(t, "pm", "", 5*time.Second))
+
+	if _, err := e.svc.SetPolicy(true, 80, "claude-haiku-5-5", "gpt-6-luna"); err != nil {
+		t.Fatal(err)
+	}
+	checkRev(as.wait(t, "policy", "", 5*time.Second))
+
+	if strings.Contains(as.text(), "SECRET") {
+		t.Fatalf("admin stream leaked content: %s", as.text())
+	}
+
+	// Prove both the user stream and the admin phone stream ticked after all
+	// three admin-only changes, and still received none of them.
+	liveTranscript(t, e, "4848", "1003", "open-ev-0003")
+	us.wait(t, "snapshot", "", 5*time.Second)
+	ps.wait(t, "snapshot", "", 5*time.Second)
+
+	for label, body := range map[string]string{"user": us.text(), "phone": ps.text()} {
+		for _, forbidden := range []string{"event: tasks", "event: pm", "event: policy", "SECRET"} {
+			if strings.Contains(body, forbidden) {
+				t.Fatalf("%s stream received %q:\n%s", label, forbidden, body)
+			}
+		}
 	}
 }

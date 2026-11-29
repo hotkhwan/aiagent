@@ -30,7 +30,7 @@ func TestPageFollowsTheLiveStream(t *testing.T) {
 	}
 
 	on := jsFunc(t, app, "onEvent")
-	for _, want := range []string{"'hello'", "'snapshot'", "'reviews'", "'session'", "updateChat()"} {
+	for _, want := range []string{"'hello'", "'snapshot'", "'reviews'", "'tasks'", "'pm'", "'policy'", "'session'", "updateChat()"} {
 		if !strings.Contains(on, want) {
 			t.Errorf("onEvent must handle %s", want)
 		}
@@ -40,7 +40,7 @@ func TestPageFollowsTheLiveStream(t *testing.T) {
 	}
 
 	poll := jsFunc(t, app, "poll")
-	if !strings.Contains(poll, "ensureEvents()") || !strings.Contains(poll, "streamUp() && !board ? safetyMs : pollMs") {
+	if !strings.Contains(poll, "ensureEvents()") || !strings.Contains(poll, "streamUp() ? safetyMs : pollMs") {
 		t.Errorf("poll must open the stream and slow to the safety poll while it is up")
 	}
 	if !strings.Contains(app, "const safetyMs = 60000") {
@@ -105,6 +105,69 @@ func TestPageShowsWhenItIsOnlyPolling(t *testing.T) {
 	css := readWebFile(t, "styles.css")
 	if !strings.Contains(css, ".conn.ok.poll") {
 		t.Errorf("styles.css must style the poll mark")
+	}
+}
+
+// Tasks, PM and policy are on the live stream now too, so while the stream is
+// up no view keeps a 4-second poll timer, and each event refetches only the
+// resource that changed.
+func TestLiveStreamStopsFourSecondPollingForEveryView(t *testing.T) {
+	app := readWebFile(t, "app.js")
+	poll := jsFunc(t, app, "poll")
+	if !strings.Contains(poll, "st.timer = setTimeout(poll, document.hidden ? 30000 : streamUp() ? safetyMs : pollMs)") {
+		t.Errorf("poll must use safetyMs whenever streamUp() is true, for every view")
+	}
+	for _, viewCheck := range []string{"const board =", "!board", "st.view === 'map'", "st.view === 'review'"} {
+		if strings.Contains(poll, viewCheck) {
+			t.Errorf("poll must not keep any view on the 4-second timer while the stream is live (found %q)", viewCheck)
+		}
+	}
+	// Only poll() itself and runEvents()'s disconnect fallback may arm pollMs.
+	if n := strings.Count(app, "pollMs"); n != 3 {
+		t.Errorf("expected pollMs only in its const, poll(), and runEvents() fallback (3 uses), found %d", n)
+	}
+
+	on := jsFunc(t, app, "onEvent")
+	for _, pair := range [][2]string{
+		{"'snapshot'", "refreshSnapshot"},
+		{"'reviews'", "reloadReviews"},
+		{"'tasks'", "refreshTasks"},
+		{"'pm'", "refreshPM"},
+		{"'policy'", "refreshPolicy"},
+	} {
+		if !strings.Contains(on, pair[0]) || !strings.Contains(on, pair[1]) {
+			t.Errorf("onEvent must route %s to %s instead of a full poll", pair[0], pair[1])
+		}
+	}
+	// Each event handler refetches only its own endpoint.
+	for _, tc := range []struct {
+		fn, want string
+		forbid   []string
+	}{
+		{"refreshSnapshot", "api('/snapshot')", []string{"/reviews", "/tasks", "/pm", "/policy", "loadBoard"}},
+		{"reloadReviews", "api('/reviews')", []string{"/snapshot", "/tasks", "/pm", "/policy", "loadBoard"}},
+		{"refreshTasks", "fetchTasks()", []string{"/snapshot", "/reviews", "/pm", "/policy", "loadBoard"}},
+		{"refreshPM", "fetchPM()", []string{"/snapshot", "/reviews", "/tasks", "/policy", "loadBoard"}},
+		{"refreshPolicy", "fetchPolicy()", []string{"/snapshot", "/reviews", "/tasks", "/pm", "loadBoard"}},
+	} {
+		body := jsFunc(t, app, tc.fn)
+		if !strings.Contains(body, tc.want) {
+			t.Errorf("%s must call %s", tc.fn, tc.want)
+		}
+		for _, bad := range tc.forbid {
+			if strings.Contains(body, bad) {
+				t.Errorf("%s must not fetch %s", tc.fn, bad)
+			}
+		}
+	}
+
+	// Redrawing overview or the task board must use cached data instead of
+	// refetching /policy or /tasks on every snapshot render.
+	if strings.Contains(jsFunc(t, app, "policyBox"), "api('/policy')") {
+		t.Errorf("policyBox must read st.policy instead of fetching /policy on every render")
+	}
+	if strings.Contains(jsFunc(t, app, "renderTasks"), "api('/tasks')") {
+		t.Errorf("renderTasks must read st.tasks instead of fetching /tasks on every render")
 	}
 }
 
