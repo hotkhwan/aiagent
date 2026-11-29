@@ -412,6 +412,15 @@ func (s *Service) markRoles(sessions []Session) {
 	}
 	for i := range sessions {
 		ss := &sessions[i]
+		// Room: the OS-user room whose own instance serves this session. The
+		// main collector also reads every /home/<user>, so such a session can
+		// arrive here with RepoID = its project; the web must not guess the
+		// room from the repo name.
+		ss.Room = ""
+		if s.OSUsers != nil && ss.Owner != "" && ss.Owner != "root" && ss.Owner != s.ownRoom() &&
+			(ss.home == "" || filepath.Clean(ss.home) != filepath.Clean(s.Collector.serviceHome())) {
+			ss.Room = ss.Owner
+		}
 		// the admin can pin only the main service's own sessions
 		ss.Pinnable = home != "" && ss.home != "" && filepath.Clean(ss.home) == home
 		switch {

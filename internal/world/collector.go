@@ -55,6 +55,9 @@ type Collector struct {
 	// DefaultModel returns the admin's configured main model (policy.json
 	// "model") when no workspace/request model overrides it.
 	DefaultModel func() string
+	// CodexDefault returns the Codex model aiagent itself stores for new
+	// Codex sessions (policy.json "codexDefaultModel"); "" when none.
+	CodexDefault func() string
 	// Channels reaches terminal and VS Code sessions that run `aiagent
 	// channel` (channels.go); nil, the default, leaves them read-only.
 	Channels *ChannelHub

@@ -396,8 +396,29 @@ func (c *Collector) CodexModels() []CodexModel {
 	return out
 }
 
-// CodexDefaultModel is `model` in ~/.codex/config.toml ("" when unset).
+// CodexDefaultModel is the Codex model new sessions start with: aiagent's own
+// stored choice first, else `model` in ~/.codex/config.toml ("" when unset).
 func (c *Collector) CodexDefaultModel() string {
+	if m := c.storedCodexDefault(); m != "" {
+		return m
+	}
+	return c.codexConfigModel()
+}
+
+// storedCodexDefault is aiagent's own choice, re-validated each time because
+// policy.json is a file that can be edited or damaged.
+func (c *Collector) storedCodexDefault() string {
+	if c.CodexDefault == nil {
+		return ""
+	}
+	if m := strings.TrimSpace(c.CodexDefault()); codexDefaultRE.MatchString(m) {
+		return m
+	}
+	return ""
+}
+
+// codexConfigModel is `model` in ~/.codex/config.toml, read only.
+func (c *Collector) codexConfigModel() string {
 	b, err := os.ReadFile(filepath.Join(c.serviceHome(), ".codex", "config.toml"))
 	if err != nil {
 		return ""

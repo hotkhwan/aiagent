@@ -33,16 +33,19 @@ import (
 type Policy struct {
 	// Model is the admin's chosen model for the main/PM agent and default new
 	// workspace sessions; empty leaves each CLI on its own default.
-	Model        string            `json:"model,omitempty"`
-	Enabled      bool              `json:"enabled"`
-	ThresholdPct float64           `json:"thresholdPct"`
-	ClaudeModel  string            `json:"claudeModel"`
-	CodexModel   string            `json:"codexModel"`
-	Switched     map[string]string `json:"switched,omitempty"` // sessionId → model it had
-	CodexPrev    *string           `json:"codexPrev,omitempty"`
-	LastAction   string            `json:"lastAction,omitempty"`
-	LastActionAt *time.Time        `json:"lastActionAt,omitempty"`
-	ChangedAt    *time.Time        `json:"changedAt,omitempty"`
+	Model        string  `json:"model,omitempty"`
+	Enabled      bool    `json:"enabled"`
+	ThresholdPct float64 `json:"thresholdPct"`
+	ClaudeModel  string  `json:"claudeModel"`
+	CodexModel   string  `json:"codexModel"`
+	// CodexDefaultModel is the model aiagent passes (-m) to NEW Codex sessions
+	// it starts. aiagent's own setting: the service cannot write ~/.codex.
+	CodexDefaultModel string            `json:"codexDefaultModel,omitempty"`
+	Switched          map[string]string `json:"switched,omitempty"` // sessionId → model it had
+	CodexPrev         *string           `json:"codexPrev,omitempty"`
+	LastAction        string            `json:"lastAction,omitempty"`
+	LastActionAt      *time.Time        `json:"lastActionAt,omitempty"`
+	ChangedAt         *time.Time        `json:"changedAt,omitempty"`
 
 	// Idle ideas: when the target agent has been idle long enough and both
 	// plans have room, ask it (once per cooldown) to PROPOSE improvements to
@@ -75,8 +78,11 @@ var (
 	claudeModelRE = regexp.MustCompile(`^(opus|sonnet|haiku|fable|claude-(opus|sonnet|haiku|fable)-[0-9]{1,2}(-[0-9]{1,2})?)$`)
 	codexModelRE  = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,40}$`)
 	mainModelRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`)
-	codexModelKey = regexp.MustCompile(`(?m)^model\s*=\s*"[^"\n]*"\s*$`)
-	policyMu      sync.Mutex
+	// codexDefaultRE is the id of a Codex model that may become an argv entry:
+	// no leading '-', no space, no shell character.
+	codexDefaultRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	codexModelKey  = regexp.MustCompile(`(?m)^model\s*=\s*"[^"\n]*"\s*$`)
+	policyMu       sync.Mutex
 )
 
 // validModelName accepts an optional CLI model identifier across providers
@@ -149,6 +155,23 @@ func (s *Service) SetMainModel(model string) (Policy, error) {
 	now := time.Now().UTC()
 	p.Model, p.ChangedAt = model, &now
 	return p, s.savePolicy(p)
+}
+
+// SetCodexDefault stores the Codex model new sessions started by aiagent use.
+// It never touches ~/.codex (the service's unit keeps that read-only); it
+// returns the policy as it was before, so the caller can report the previous
+// choice.
+func (s *Service) SetCodexDefault(model string) (Policy, error) {
+	if !codexDefaultRE.MatchString(model) {
+		return Policy{}, &APIError{400, "AIAGENT_BAD_MODEL", "ไม่รู้จักโมเดล Codex นี้"}
+	}
+	policyMu.Lock()
+	defer policyMu.Unlock()
+	p := s.LoadPolicy()
+	prev := p
+	now := time.Now().UTC()
+	p.CodexDefaultModel, p.ChangedAt = model, &now
+	return prev, s.savePolicy(p)
 }
 
 func worstUsed(qs []Quota, provider string) (float64, bool) {
