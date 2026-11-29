@@ -398,6 +398,78 @@ func onDialog(screen string) bool {
 // on an agent CLI that can mean approving a command.
 func OnDialog(screen string) bool { return onDialog(screen) }
 
+var (
+	agySurveyRE = regexp.MustCompile(`(?i)^\s*[✦●•?>❯›]?\s*\[1\]\s*good\b.*\[2\]\s*fine\b.*\[3\]\s*bad\b`)
+	agySetupRE  = regexp.MustCompile(`(?i)(choose your color scheme:|how would you like to authenticate|select authentication)`)
+	// agyPickerFooters are dialog/menu key hints other than bare "esc to cancel",
+	// which Antigravity can also print under its idle input box.
+	agyPickerFooters = []string{
+		"Esc to clear", "Type to filter", "Type to search",
+		"Enter to confirm", "enter Confirm",
+		"Enter to continue", "enter continue",
+		"Enter to select", "enter Select",
+		"↑/↓ Navigate", "↑/↓ to navigate",
+	}
+)
+
+// paneOnDialog reports whether a pane's screen shows an active question,
+// survey, or menu where typed text would become an answer. Claude Code and
+// Codex use onDialog; Antigravity (agy) can show "esc to cancel" under its idle
+// input box, so an agy pane is on a dialog only when it shows a real menu
+// (parsePrompt), a survey bar, a setup screen, picker navigation hints, or a
+// permission question in the active bottom block.
+func paneOnDialog(screen string, agy bool) bool {
+	plain := sgrRE.ReplaceAllString(screen, "")
+	if !agy {
+		return onDialog(plain)
+	}
+	return agyOnDialog(plain)
+}
+
+func agyOnDialog(plain string) bool {
+	if parsePrompt(plain) != nil {
+		return true
+	}
+	lines := strings.Split(plain, "\n")
+	var tail []string
+	for i := len(lines) - 1; i >= 0 && len(tail) < 6; i-- {
+		if strings.TrimSpace(lines[i]) != "" {
+			tail = append(tail, lines[i])
+		}
+	}
+	idleShortcuts := false
+	for i := 0; i < len(tail) && i < 3; i++ {
+		l := strings.TrimSpace(tail[i])
+		if strings.Contains(l, "? for shortcuts") {
+			idleShortcuts = true
+		}
+		for _, f := range agyPickerFooters {
+			if strings.Contains(l, f) {
+				return true
+			}
+		}
+	}
+	for _, l := range tail {
+		if idleShortcuts && promptRuleRE.MatchString(l) {
+			break
+		}
+		if agySurveyRE.MatchString(l) || agySetupRE.MatchString(l) {
+			return true
+		}
+	}
+	if onDialog(plain) && !idleShortcuts {
+		for _, l := range tail {
+			if promptRuleRE.MatchString(l) {
+				break
+			}
+			if promptPermRE.MatchString(l) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // dialogReasonPrefix starts every dialogReason, so the sender can tell it
 // from a refused attach.
 const dialogReasonPrefix = "Claude Code กำลังแสดงคำถามหรือเมนู"
