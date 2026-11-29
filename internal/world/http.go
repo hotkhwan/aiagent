@@ -169,10 +169,19 @@ func NewService(store *Store, col *Collector, auditor *audit.Logger) *Service {
 		col.OnTrust = s.auditTrust
 	}
 	if col != nil && col.DefaultModel == nil && store != nil {
-		col.DefaultModel = func() string { return s.LoadPolicy().Model }
+		col.DefaultModel = func() string { return s.LoadPolicy().Defaults.ClaudeAdmin }
 	}
 	if col != nil && col.CodexDefault == nil && store != nil {
-		col.CodexDefault = func() string { return s.LoadPolicy().CodexDefaultModel }
+		col.CodexDefault = func() string {
+			p := s.LoadPolicy()
+			if p.CodexDefaultModel != "" {
+				return p.CodexDefaultModel
+			}
+			return p.Defaults.Codex
+		}
+	}
+	if col != nil && col.ModelDefaults == nil && store != nil {
+		col.ModelDefaults = func() ModelDefaults { return s.LoadPolicy().Defaults }
 	}
 	return s
 }
@@ -504,6 +513,7 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Post("/clis/update", s.handleCLIUpdate)
 	api.Get("/policy", s.handlePolicy)
 	api.Post("/policy", s.handleSetPolicy)
+	api.Post("/policy/defaults", s.handleSetModelDefaults)
 	api.Post("/policy/model", s.handleSetMainModel)
 	api.Post("/policy/idle", s.handleSetIdle)
 	api.Post("/codex/model", s.handleCodexModel)
@@ -711,7 +721,17 @@ func (s *Service) handleCreateSession(c fiber.Ctx) error {
 	if err := c.Bind().Body(&body); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(failEnv("AIAGENT_BAD_REQUEST", "ข้อมูลที่ส่งมาไม่ใช่ JSON ที่ถูกต้อง"))
 	}
-	return s.mutate(c, "aiagent.sessionCreate", []string{body.Workspace, body.Provider, body.Name, body.Prompt}, func() (any, error) {
+	who := identity(c)
+	if who.Role != RoleAdmin {
+		prov, ok := normalizeSpawnProvider(body.Provider)
+		if !ok || !s.businessForUser(who).Allows(prov) {
+			return c.Status(fiber.StatusForbidden).JSON(failEnv("AIAGENT_ADMIN_ONLY", "ต้องใช้ token ของ admin"))
+		}
+		body.Role = RoleUser
+	} else if c.Get(AsHeader) != "" || (s.Collector != nil && s.Collector.IsUserRoom) {
+		body.Role = RoleUser
+	}
+	return s.mutate(c, "aiagent.sessionCreate", []string{body.Workspace, body.Provider, body.Model, body.Name, body.Prompt}, func() (any, error) {
 		return s.Collector.CreateSession(c.Context(), body)
 	})
 }
@@ -853,6 +873,11 @@ func (s *Service) handleUploadGet(c fiber.Ctx) error {
 }
 
 func (s *Service) handleSessionModel(c fiber.Ctx) error {
+	if who := identity(c); who.Role != RoleAdmin {
+		if !s.businessForUser(who).Allows("claude") || s.protections(c.Context()).covers(c.Params("id")) {
+			return c.Status(fiber.StatusForbidden).JSON(failEnv("AIAGENT_ADMIN_ONLY", "ต้องใช้ token ของ admin"))
+		}
+	}
 	var body struct {
 		Model string `json:"model"`
 	}
@@ -1196,26 +1221,36 @@ func (s *Service) policyPayload() fiber.Map {
 }
 
 func (s *Service) handleSetPolicy(c fiber.Ctx) error {
-	var body struct {
-		Enabled      bool    `json:"enabled"`
-		ThresholdPct float64 `json:"thresholdPct"`
-		ClaudeModel  string  `json:"claudeModel"`
-		CodexModel   string  `json:"codexModel"`
+	var body map[string]any
+	if len(c.Body()) > 0 {
+		if err := c.Bind().Body(&body); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(failEnv("AIAGENT_BAD_REQUEST", "ข้อมูลที่ส่งมาไม่ใช่ JSON ที่ถูกต้อง"))
+		}
 	}
+	return c.Status(fiber.StatusBadRequest).JSON(failEnv("AIAGENT_AUTO_MODEL_REMOVED", "ยกเลิกระบบลดโมเดลอัตโนมัติแล้ว — ผู้ดูแลเปลี่ยนโมเดลเองเท่านั้น"))
+}
+
+func (s *Service) handleSetModelDefaults(c fiber.Ctx) error {
+	if identity(c).Role != RoleAdmin {
+		return c.Status(fiber.StatusForbidden).JSON(failEnv("AIAGENT_ADMIN_ONLY", "ต้องใช้ token ของ admin"))
+	}
+	var body ModelDefaults
 	if err := c.Bind().Body(&body); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(failEnv("AIAGENT_BAD_REQUEST", "ข้อมูลที่ส่งมาไม่ใช่ JSON ที่ถูกต้อง"))
 	}
-	return s.mutate(c, "aiagent.policy", []string{fmt.Sprint(body.Enabled), fmt.Sprint(body.ThresholdPct), body.ClaudeModel, body.CodexModel}, func() (any, error) {
-		p, err := s.SetPolicy(body.Enabled, body.ThresholdPct, body.ClaudeModel, body.CodexModel)
-		if err == nil {
+	return s.mutate(c, "aiagent.modelDefaults", []string{body.ClaudeAdmin, body.ClaudeNew, body.Agy, body.Codex}, func() (any, error) {
+		p, err := s.SetModelDefaults(body)
+		if err == nil && s.Collector != nil {
 			s.Collector.invalidate()
-			go s.PolicyTick(context.Background())
 		}
 		return fiber.Map{"policy": p}, err
 	})
 }
 
 func (s *Service) handleSetMainModel(c fiber.Ctx) error {
+	if identity(c).Role != RoleAdmin {
+		return c.Status(fiber.StatusForbidden).JSON(failEnv("AIAGENT_ADMIN_ONLY", "ต้องใช้ token ของ admin"))
+	}
 	var body struct {
 		Model string `json:"model"`
 	}
@@ -1232,6 +1267,11 @@ func (s *Service) handleSetMainModel(c fiber.Ctx) error {
 }
 
 func (s *Service) handleCodexModel(c fiber.Ctx) error {
+	if who := identity(c); who.Role != RoleAdmin {
+		if s.OSUsers == nil || who.OSUser == "" || !s.businessForUser(who).Allows("codex") {
+			return c.Status(fiber.StatusForbidden).JSON(failEnv("AIAGENT_ADMIN_ONLY", "ต้องใช้ token ของ admin"))
+		}
+	}
 	var body struct {
 		Model string `json:"model"`
 	}
@@ -1239,18 +1279,11 @@ func (s *Service) handleCodexModel(c fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(failEnv("AIAGENT_BAD_REQUEST", "ข้อมูลที่ส่งมาไม่ใช่ JSON ที่ถูกต้อง"))
 	}
 	return s.mutate(c, "aiagent.codexModel", []string{body.Model}, func() (any, error) {
-		known := false
-		for _, m := range s.Collector.CodexModels() {
-			known = known || m.ID == body.Model
-		}
-		if !known {
-			return nil, &APIError{400, "AIAGENT_BAD_MODEL", "ไม่รู้จักโมเดล Codex นี้"}
-		}
 		// The choice is aiagent's own (policy.json in its state dir): the
-		// service's unit keeps ~/.codex read-only on purpose. An admin acting
-		// inside a room is forwarded to that room's own instance (route),
-		// which stores it in its own state dir; this handler only ever writes
-		// the state of the instance it runs in.
+		// service's unit keeps ~/.codex read-only on purpose. An admin or
+		// Business Mode user acting inside a room is forwarded to that room's
+		// own instance (route), which stores it in its own state dir; this
+		// handler only ever writes the state of the instance it runs in.
 		before, err := s.SetCodexDefault(body.Model)
 		if err != nil {
 			return nil, err

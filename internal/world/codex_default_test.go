@@ -53,14 +53,15 @@ func TestCodexDefaultRejectsAnUnsafeID(t *testing.T) {
 	}
 }
 
-// /models: the stored choice wins, the config.toml value is the fallback.
+// /models: the seeded/stored choice wins, and config.toml is the fallback when
+// CodexDefault is unset on a bare collector.
 func TestModelsCodexDefaultPrecedence(t *testing.T) {
 	e := newEnv(t)
 	admin, _ := e.store.Enable("t")
 	writeFile(t, filepath.Join(e.home, ".codex", "models_cache.json"), lunaCache)
 	writeFile(t, filepath.Join(e.home, ".codex", "config.toml"), "model = \"gpt-5-old\"\n")
-	if _, body := asAdmin(t, e, admin, "GET", "/models", "", ""); !strings.Contains(body, `"codexDefault":"gpt-5-old"`) {
-		t.Fatalf("fallback: %s", body)
+	if _, body := asAdmin(t, e, admin, "GET", "/models", "", ""); !strings.Contains(body, `"codexDefault":"gpt-6.1-terra"`) {
+		t.Fatalf("seeded default: %s", body)
 	}
 	if _, err := e.svc.SetCodexDefault("gpt-6-luna"); err != nil {
 		t.Fatal(err)
@@ -68,19 +69,24 @@ func TestModelsCodexDefaultPrecedence(t *testing.T) {
 	if _, body := asAdmin(t, e, admin, "GET", "/models", "", ""); !strings.Contains(body, `"codexDefault":"gpt-6-luna"`) {
 		t.Fatalf("stored first: %s", body)
 	}
+	bare := &Collector{Homes: []string{e.home}, ServiceHome: e.home}
+	if got := bare.CodexDefaultModel(); got != "gpt-5-old" {
+		t.Fatalf("config.toml fallback = %q, want gpt-5-old", got)
+	}
 }
 
 func TestSpawnCodexUsesTheStoredDefault(t *testing.T) {
 	e := newEnv(t)
 	_, args := e.col.spawnArgvModel("codex", "", "hello", "opus") // opus is the Claude main model: never for Codex
-	if slices.Contains(args, "-m") || slices.Contains(args, "opus") {
-		t.Fatalf("no default stored, args = %v", args)
+	i := slices.Index(args, "-m")
+	if i < 0 || i+1 >= len(args) || args[i+1] != DefaultCodexModel || slices.Contains(args, "opus") {
+		t.Fatalf("seeded default expected, args = %v", args)
 	}
 	if _, err := e.svc.SetCodexDefault("gpt-6-luna"); err != nil {
 		t.Fatal(err)
 	}
 	_, args = e.col.spawnArgvModel("codex", "", "hello", "opus")
-	i := slices.Index(args, "-m")
+	i = slices.Index(args, "-m")
 	if i < 0 || i+1 >= len(args) || args[i+1] != "gpt-6-luna" || args[len(args)-1] != "hello" || slices.Contains(args, "opus") {
 		t.Fatalf("args = %v", args)
 	}

@@ -520,11 +520,22 @@ func TestSessionListShowsModelAndPolicyHasMainModelInput(t *testing.T) {
 	for _, want := range []string{
 		"class: 'sModel'",
 		"modelName(sess.model)",
-		"api('/policy/model'",
+		"api('/policy/defaults'",
 		"list: 'mainModelOpts'",
+		"list: 'agyModelOpts'",
+		"list: 'codexModelOpts'",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("app.js missing %q", want)
+		}
+	}
+	for _, gone := range []string{
+		"AI กำลังประหยัดพลังงาน",
+		"ลด model อัตโนมัติเมื่อ quota เกิน",
+		"api('/policy',",
+	} {
+		if strings.Contains(src, gone) {
+			t.Errorf("app.js still contains removed auto-downgrade UI %q", gone)
 		}
 	}
 }

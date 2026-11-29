@@ -389,7 +389,7 @@ func (c *Collector) CodexModels() []CodexModel {
 	_ = json.Unmarshal(b, &d)
 	out := []CodexModel{}
 	for _, m := range d.Models {
-		if codexModelRE.MatchString(m.Slug) {
+		if modelIDRE.MatchString(m.Slug) {
 			out = append(out, CodexModel{m.Slug, firstNonEmpty(m.DisplayName, m.Slug)})
 		}
 	}

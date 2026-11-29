@@ -1,54 +1,43 @@
 package world
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
 
-func TestRoomModelFollowsWeeklyUsage(t *testing.T) {
-	p := RoomPolicy{Enabled: true, WeeklyPct: 80}
-	for _, c := range []struct {
-		weekly float64
-		known  bool
-		cur    string
-		want   string
-	}{
-		{80, true, roomMainModel, roomMainModel}, // "more than", not "at"
-		{81, true, roomMainModel, roomLowModel},
-		{78, true, roomLowModel, roomLowModel}, // no flapping on the line
-		{74, true, roomLowModel, roomMainModel},
-		{99, false, roomLowModel, roomMainModel}, // never guessed
-	} {
-		if got := roomModel(p, c.weekly, c.known, c.cur); got != c.want {
-			t.Errorf("%+v = %s", c, got)
-		}
-	}
-	if roomModel(RoomPolicy{WeeklyPct: 80}, 99, true, "") != roomMainModel {
-		t.Error("a disabled rule switched")
-	}
-}
+func TestRoomModelPublishesClaudeNewWithoutRestartingRooms(t *testing.T) {
+	e, r, o := osUserEnv(t)
+	o.ModelDir = t.TempDir()
+	_, _ = e.store.Enable("t")
+	_, _, _ = e.store.AddUser("anna", "anna")
+	r.calls = nil // ignore osuser-add unit call
 
-func TestRoomRestartsOnceAndOnlyWhenNeeded(t *testing.T) {
-	at := func(m int) *time.Time { x := time.Unix(int64(m)*60, 0); return &x }
-	chg := *at(10)
-	for _, c := range []struct {
-		name string
-		s    Session
-		want bool
-	}{
-		{"started before the change", Session{Live: true, StartedAt: at(5)}, true},
-		{"restarted, last reply still the old model", Session{Live: true, StartedAt: at(11), LastEventAt: at(9), Model: "claude-opus-5-5"}, false},
-		{"answered on another model after start", Session{Live: true, StartedAt: at(11), LastEventAt: at(12), Model: "claude-opus-5-5"}, true},
-		{"right model", Session{Live: true, StartedAt: at(11), LastEventAt: at(12), Model: "claude-haiku-5-5"}, false},
-		{"ended", Session{StartedAt: at(5)}, false},
-	} {
-		if got := needsModel(c.s, roomLowModel, chg); got != c.want {
-			t.Errorf("%s = %v", c.name, got)
-		}
+	e.svc.StartRooms(context.Background())
+	got, _ := os.ReadFile(filepath.Join(o.ModelDir, "model"))
+	if strings.TrimSpace(string(got)) != DefaultClaudeNewModel {
+		t.Fatalf("seeded room model = %q, want %q", strings.TrimSpace(string(got)), DefaultClaudeNewModel)
+	}
+
+	if _, err := e.svc.SetModelDefaults(ModelDefaults{
+		ClaudeAdmin: "claude-sonnet-5-5",
+		ClaudeNew:   "sonnet",
+		Agy:         "gemini-4-carbon-medium",
+		Codex:       "gpt-6.1-terra",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = os.ReadFile(filepath.Join(o.ModelDir, "model"))
+	if strings.TrimSpace(string(got)) != "sonnet" {
+		t.Fatalf("updated room model = %q, want sonnet", strings.TrimSpace(string(got)))
+	}
+	if len(r.calls) != 0 {
+		t.Fatalf("SetModelDefaults restarted services: %v", r.calls)
 	}
 }
 

@@ -1303,7 +1303,17 @@ var EN = {
   'ใช้กับ PM กลาง, ห้องผู้ใช้ และ session ใหม่ที่ไม่ได้ระบุ model เอง · พิมพ์ชื่อ model ได้อิสระ (เว้นว่าง = ใช้ค่าเริ่มต้นของ CLI)': 'Used by the central PM, user rooms, and new sessions without an explicit model · free-text input (leave blank for the CLI default)',
   'ตั้ง model หลักเป็น ': 'Set the main model to ',
   'ล้างค่า model หลักแล้ว (ใช้ค่าเริ่มต้นของ CLI)': 'Cleared the main model (using the CLI default)',
-  'ชื่อโมเดลไม่ถูกต้อง': 'Invalid model name'
+  'ชื่อโมเดลไม่ถูกต้อง': 'Invalid model name',
+  'ห้องของคุณ': 'your room',
+  '🧠 Model เริ่มต้น (ตั้งโดย admin)': '🧠 Default models (admin only)',
+  'Claude (admin / PM) →': 'Claude (admin / PM) →',
+  'Claude (ห้องผู้ใช้ / session ใหม่) →': 'Claude (user rooms / new sessions) →',
+  'ใช้เมื่อเปิด session ใหม่ตามผู้ให้บริการและบทบาท · ระบบไม่สลับหรือลด model อัตโนมัติเมื่อ quota เต็ม': 'Used when starting new sessions by provider and role · models are never switched or downgraded automatically on quota usage',
+  'บันทึก model เริ่มต้นแล้ว': 'Saved default models',
+  'บันทึกการตั้งค่าห้องแล้ว': 'Saved room settings',
+  'ตั้งค่า model เริ่มต้นของห้องได้ที่แผงตั้งค่าของ admin · ผู้ใช้ที่ได้เปิด Business Mode เปลี่ยน model ของตัวเองได้': 'Set the room default model in the admin settings panel · users with Business Mode enabled can choose their own model',
+  'ยกเลิกระบบลดโมเดลอัตโนมัติแล้ว — ผู้ดูแลเปลี่ยนโมเดลเองเท่านั้น': 'automatic model downgrade has been removed — only the admin changes models manually',
+  'ไม่รู้จักโมเดล Antigravity นี้': 'unknown Antigravity model'
 }
 
 var LANG = 'th'

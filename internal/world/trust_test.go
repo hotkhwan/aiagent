@@ -262,7 +262,7 @@ func TestTrustedRootsConfig(t *testing.T) {
 	}
 	// a policy saved from the web keeps the roots
 	svc := &Service{Store: NewStore(state)}
-	if _, err := svc.SetPolicy(true, 85, "haiku", "gpt-6-luna"); err != nil {
+	if _, err := svc.SetModelDefaults(ModelDefaults{ClaudeAdmin: "opus", ClaudeNew: "haiku", Agy: "gemini-4-carbon-medium", Codex: "gpt-6-luna"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := LoadTrustedRoots(state); !slices.Equal(got, []string{"/a/b", "/c"}) {

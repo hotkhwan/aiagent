@@ -185,6 +185,7 @@ func serve(args []string) {
 	defer auditor.Close()
 
 	col := world.NewCollector()
+	col.IsUserRoom = *listen == "systemd"
 	if *homes != "" {
 		col.Homes = splitList(*homes)
 	} else if home, err := os.UserHomeDir(); err == nil && home != "" {
@@ -251,7 +252,7 @@ func serve(args []string) {
 			svc.PM, svc.PMThread = &planner.Cloud{
 				Exec:  planner.OSExec{},
 				Path:  col.ClaudeBin(),
-				Model: func() string { return svc.LoadPolicy().Model },
+				Model: func() string { return svc.LoadPolicy().Defaults.ClaudeAdmin },
 			}, th
 		}
 	}

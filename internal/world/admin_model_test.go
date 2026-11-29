@@ -237,9 +237,9 @@ func TestMainAgentModelAndSessionModelRoundTrip(t *testing.T) {
 		}
 	}
 
-	// Free-text model (e.g. Gemini/Antigravity) and Claude alias both round-trip
-	// in policy.json under camelCase "model".
-	for _, want := range []string{"gemini-2.5-pro", "sonnet"} {
+	// Claude full id and alias both round-trip in policy.json under "model" and
+	// "defaults.claudeAdmin".
+	for _, want := range []string{"claude-sonnet-5-5", "sonnet"} {
 		e.svc.lastWrite = time.Time{}
 		code, _, raw := e.do(t, "POST", apiPrefix+"/policy/model", adminTok, `{"model":"  `+want+`  "}`)
 		if code != 200 {
@@ -257,11 +257,6 @@ func TestMainAgentModelAndSessionModelRoundTrip(t *testing.T) {
 		if pol["model"] != want {
 			t.Fatalf("GET /policy model = %v, want %q", pol["model"], want)
 		}
-	}
-
-	// roomModelFor honors the configured Claude main model when below quota.
-	if got := roomModelFor(RoomPolicy{Enabled: true, WeeklyPct: 80}, e.svc.LoadPolicy().Model, 40, true, ""); got != "sonnet" {
-		t.Fatalf("roomModelFor = %q, want sonnet", got)
 	}
 
 	// 3) CreateSession inherits policy.model ("sonnet"), passes --model sonnet to
