@@ -18,10 +18,12 @@ only when a person (or the PM, on the admin's word) changes it.
   (timer `aiagent-quota@.timer`, every 5 minutes) reads Claude with `claude -p /usage`
   and Antigravity's Gemini **5-hour** and **weekly** pools with agy's `/usage`
   (through `agent-box.sh agy usage`); both spend no tokens.
-- **Not in the panel:** Codex (read the "5h limit: N% left" line in its own screen)
-  and Antigravity's separate **Claude and GPT** pool (read it in Antigravity's
-  Models & Usage screen). The two Antigravity pools are separate: one can be empty
-  while the other is full.
+- **Codex** shows in the panel only when the host has a Codex rate-limit reading;
+  without one the panel says so, and the "5h limit: N% left" line in Codex's own
+  screen is the number to read.
+- **Not in the panel:** Antigravity's separate **Claude and GPT** pool (read it in
+  Antigravity's Models & Usage screen). The two Antigravity pools are separate:
+  one can be empty while the other is full.
 - The CLI's own message in the pane ("quota reached ... resets in ...") and the
   worker's marker `stopped: quota`.
 - **No push notification for quota exists.** The PM and the admin look at the
