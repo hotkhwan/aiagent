@@ -311,7 +311,7 @@ func newEnv(t *testing.T) *env {
 			t.Fatal(err)
 		}
 	}
-	e.col = &Collector{Homes: []string{e.home}, ProcRoot: e.proc, RunsDir: e.runs, AgcmdPath: "agcmd", TmuxPath: "tmux", Runner: e.runner, Now: func() time.Time { return e.now }, CacheTTL: 0, HistoryMax: 50, ClaudePath: "claude", ServiceHome: e.home, Sleep: func(time.Duration) {}, Workspaces: testWorkspaces()}
+	e.col = &Collector{Homes: []string{e.home}, ProcRoot: e.proc, RunsDir: e.runs, AgcmdPath: "agcmd", TmuxPath: "tmux", Runner: e.runner, Now: func() time.Time { return e.now }, CacheTTL: 0, HistoryMax: 50, ClaudePath: "claude", ServiceHome: e.home, Sleep: func(time.Duration) {}, Workspaces: testWorkspaces(), agyAutoRunner: syncAgyAuto}
 	e.store = NewStore(filepath.Join(dir, "state"))
 	e.auditFP = filepath.Join(dir, "audit.log")
 	auditor, err := audit.Open(e.auditFP)
