@@ -198,3 +198,109 @@ func TestAgcmdExitCodesReachTheUserAsMessages(t *testing.T) {
 		}
 	}
 }
+
+func TestAgyPaneOnDialogAllowsIdleAndBlocksRealDialogs(t *testing.T) {
+	runTyper := func(agy bool, screen string) (typed []string, enters int, err error) {
+		tp := Typer{
+			Pane:  "%1",
+			Agy:   agy,
+			Sleep: func(time.Duration) {},
+			Tmux: func(args ...string) (string, error) {
+				if args[0] == "capture-pane" {
+					return screen, nil
+				}
+				if args[0] == "send-keys" && args[len(args)-1] == "Enter" {
+					enters++
+				}
+				return "", nil
+			},
+			Type: func(s string) error {
+				typed = append(typed, s)
+				return nil
+			},
+		}
+		err = tp.Submit("ทำต่อได้เลย")
+		return typed, enters, err
+	}
+
+	// (a) Idle agy screens with "esc to cancel" in the footer (with or without
+	// "? for shortcuts" and with a numbered report above) are NOT dialogs and
+	// allow typing.
+	for name, screen := range map[string]string{
+		"idle with shortcuts": "Welcome to Antigravity\n────────────────────────────────\n> \n  ? for shortcuts · esc to cancel    Gemini 4",
+		"idle bare esc":       "Done!\n  1. Avatar icons\n  2. Suggestion badges\n────────────────────────────────\n> \n  esc to cancel    Gemini 4",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if paneOnDialog(screen, true) {
+				t.Fatalf("paneOnDialog(%s, true) = true, want false", name)
+			}
+			typed, enters, err := runTyper(true, screen)
+			if err != nil {
+				t.Fatalf("Submit on idle agy screen: %v", err)
+			}
+			if len(typed) != 1 || typed[0] != "ทำต่อได้เลย" || enters != 1 {
+				t.Fatalf("typed=%q enters=%d, want 1 message and 1 Enter", typed, enters)
+			}
+		})
+	}
+
+	// Managed agy session end-to-end via sendManaged also succeeds on idle "esc to cancel".
+	e := newEnv(t)
+	e.col.Sleep = func(time.Duration) {}
+	e.runner.sessions = "aiagent-ws-agy1\t1760000000\n"
+	e.runner.panes = "aiagent-ws-agy1\tagent\t1\tagy\t4242\t" + e.dir + "\n"
+	e.runner.dialogScreen = "Summary:\n  1. Item one\n  2. Item two\n────────────────────────\n> \n  ? for shortcuts · esc to cancel"
+	if err := e.col.sendManaged(context.Background(), "aiagent-ws-agy1", "สวัสดี"); err != nil {
+		t.Fatalf("sendManaged on idle agy pane: %v", err)
+	}
+
+	// (b) Real agy permission prompt, (c) agy survey line, and agy setup picker
+	// ARE dialogs and refuse typing with ErrOnDialog before any key is sent.
+	agyDialogs := map[string]string{
+		"permission prompt": `Requesting permission for: go test ./...
+Run this command?
+> 1. Yes, run command
+  2. Yes, allow in this session
+  3. Edit command
+  4. No, cancel
+  esc to cancel`,
+		"survey line":  "Completed task.\n\n[1] Good [2] Fine [3] Bad [0] Skip",
+		"setup picker": "Welcome to Antigravity CLI!\n\nChoose your color scheme:\n  > terminal\n    light\n  ↑/↓ Navigate · enter Confirm",
+	}
+	for name, screen := range agyDialogs {
+		t.Run(name, func(t *testing.T) {
+			if !paneOnDialog(screen, true) {
+				t.Fatalf("paneOnDialog(%s, true) = false, want true", name)
+			}
+			typed, enters, err := runTyper(true, screen)
+			var od *ErrOnDialog
+			if !errors.As(err, &od) {
+				t.Fatalf("%s: err = %v, want ErrOnDialog", name, err)
+			}
+			if len(typed) != 0 || enters != 0 {
+				t.Fatalf("%s: typed=%q enters=%d, want nothing sent", name, typed, enters)
+			}
+		})
+	}
+
+	// Survey screen also marks an agy workspace session as StatusNeedsInput.
+	e.col.Workspaces = []workspaceEntry{{name: "agy", session: "agy", dir: e.dir, provider: "gemini"}}
+	e.runner.sessions = "agy\t1760000000\n"
+	e.runner.panes = "agy\tagent\t1\tagy\t4242\n"
+	e.runner.dialogScreen = agyDialogs["survey line"]
+	e.col.invalidate()
+	if snap := e.col.Snapshot(context.Background()); len(snap.Sessions) != 1 || snap.Sessions[0].Status != StatusNeedsInput {
+		t.Fatalf("agy survey snapshot = %+v, want StatusNeedsInput", snap.Sessions)
+	}
+
+	// (d) Claude Code menus (agy == false) still count as dialogs.
+	claudeMenu := "Select model\n  1. Default\n❯ 2. Opus\n  3. Sonnet\nEnter to select · Esc to cancel"
+	if !paneOnDialog(claudeMenu, false) {
+		t.Fatal("Claude Code menu was not seen as a dialog")
+	}
+	typed, enters, err := runTyper(false, claudeMenu)
+	var od *ErrOnDialog
+	if !errors.As(err, &od) || len(typed) != 0 || enters != 0 {
+		t.Fatalf("Claude menu: err=%v typed=%q enters=%d", err, typed, enters)
+	}
+}

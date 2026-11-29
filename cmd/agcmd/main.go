@@ -195,8 +195,12 @@ func agentPane(w world.WorkspaceInfo) (target, running string, err error) {
 		}
 		running = f[3]
 		pid, _ := strconv.Atoi(f[2])
-		if world.PaneAgent(context.Background(), world.ExecRunner{}, "/proc", running, pid) == "" {
+		agent := world.PaneAgent(context.Background(), world.ExecRunner{}, "/proc", running, pid)
+		if agent == "" {
 			return "", running, fmt.Errorf("workspace %q: the agent pane is running %q, not an agent CLI — refusing to type into it", w.Name, running)
+		}
+		if running == "node" {
+			running = agent
 		}
 		return f[1], running, nil
 	}
@@ -214,10 +218,17 @@ func agentPane(w world.WorkspaceInfo) (target, running string, err error) {
 // world.Typer reads the input box around it: the paste may be taken late, and
 // Enter may be dropped by a CLI that is still starting.
 func send(target, running, text string) error {
-	claude := world.PaneAgent(context.Background(), world.ExecRunner{}, "/proc", running, 0) == "claude"
-	return world.Typer{Claude: claude, Tmux: tmux, Sleep: time.Sleep, Pane: target, Type: func(s string) error {
-		return paste(target, s)
-	}}.Submit(text)
+	agent := world.PaneAgent(context.Background(), world.ExecRunner{}, "/proc", running, 0)
+	return world.Typer{
+		Claude: agent == "claude",
+		Agy:    agent == "gemini",
+		Tmux:   tmux,
+		Sleep:  time.Sleep,
+		Pane:   target,
+		Type: func(s string) error {
+			return paste(target, s)
+		},
+	}.Submit(text)
 }
 
 func paste(target, text string) error {

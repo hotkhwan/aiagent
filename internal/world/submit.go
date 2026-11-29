@@ -50,6 +50,9 @@ type Typer struct {
 	// Claude marks a pane known to run Claude Code, whose box is waited for:
 	// keys pressed before it is drawn are lost in part.
 	Claude bool
+	// Agy marks a pane running Antigravity (agy / gemini), whose idle input box
+	// can print "esc to cancel" without an active dialog (paneOnDialog).
+	Agy bool
 }
 
 const (
@@ -225,7 +228,7 @@ func (t Typer) look() (box string, known, dialog bool) {
 		return "", false, false
 	}
 	box, known = inputBox(screen)
-	return box, known, onDialog(sgrRE.ReplaceAllString(screen, ""))
+	return box, known, paneOnDialog(sgrRE.ReplaceAllString(screen, ""), t.Agy)
 }
 
 var (
