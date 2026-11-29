@@ -3,6 +3,11 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v0.46.0 (2026-11-29)
+
+- feat(web): the review page's attach button also accepts a zip (up to 50 MB, with the pictures, ten files in all), shown as a name and size chip, so an icon pack can travel with the verdict
+- fix(world): an uploaded zip is refused when it has an absolute or `..` entry name, a symlink, more than 5000 entries, more than 500 MB declared unpacked data or an extreme compression ratio; the server never extracts it
+
 ## v0.45.1 (2026-11-29)
 
 - fix(web): a Claude background job that the CLI still lists as done (`claude agents` "Completed") is shown in its own "Session ที่เสร็จแล้ว" group with the status "เสร็จแล้ว" instead of the ended list; it still stays out of the village and the online counter, and it can be messaged again
