@@ -39,6 +39,7 @@ var slugCleanRE = regexp.MustCompile(`[^a-z0-9-]+`)
 type CreateSessionRequest struct {
 	Workspace string `json:"workspace"`
 	Provider  string `json:"provider"` // claude | codex | agy (alias: gemini)
+	Model     string `json:"model,omitempty"`
 	Name      string `json:"name"`
 	Worktree  *bool  `json:"worktree"` // nil defaults to true
 	Prompt    string `json:"prompt"`
@@ -48,6 +49,7 @@ type CreateSessionRequest struct {
 type CreateSessionResult struct {
 	SessionID   string `json:"sessionId"`
 	Provider    string `json:"provider"`
+	Model       string `json:"model,omitempty"`
 	Workspace   string `json:"workspace"`
 	WorkDir     string `json:"workDir"`
 	Branch      string `json:"branch,omitempty"`
@@ -59,6 +61,7 @@ type managedSession struct {
 	ID          string    `json:"id"`
 	TmuxSession string    `json:"tmuxSession"`
 	Provider    string    `json:"provider"` // claude | codex | agy
+	Model       string    `json:"model,omitempty"`
 	Workspace   string    `json:"workspace"`
 	RepoDir     string    `json:"repoDir"`
 	WorkDir     string    `json:"workDir"`
@@ -222,6 +225,16 @@ func (c *Collector) CreateSession(ctx context.Context, req CreateSessionRequest)
 	if err != nil {
 		return CreateSessionResult{}, err
 	}
+	model := strings.TrimSpace(req.Model)
+	if !validModelName(model) {
+		return CreateSessionResult{}, &APIError{400, "AIAGENT_BAD_MODEL", "ชื่อโมเดลไม่ถูกต้อง"}
+	}
+	if model == "" {
+		model = w.model
+	}
+	if model == "" && c.DefaultModel != nil {
+		model = strings.TrimSpace(c.DefaultModel())
+	}
 	var prompt string
 	if strings.TrimSpace(req.Prompt) != "" {
 		prompt, err = cleanText(req.Prompt)
@@ -236,7 +249,7 @@ func (c *Collector) CreateSession(ctx context.Context, req CreateSessionRequest)
 			return CreateSessionResult{}, err
 		}
 	}
-	bin, args := c.spawnArgv(prov, display, prompt)
+	bin, args := c.spawnArgvModel(prov, display, prompt, model)
 	if !c.cliInstalled(bin) {
 		return CreateSessionResult{}, ErrConflict("ไม่พบ CLI ของ " + prov + " (" + bin + ") บนเครื่องนี้")
 	}
@@ -283,6 +296,7 @@ func (c *Collector) CreateSession(ctx context.Context, req CreateSessionRequest)
 		ID:          managedIDPrefix + slug,
 		TmuxSession: tmuxName,
 		Provider:    prov,
+		Model:       model,
 		Workspace:   w.name,
 		RepoDir:     w.dir,
 		WorkDir:     workDir,
@@ -296,6 +310,7 @@ func (c *Collector) CreateSession(ctx context.Context, req CreateSessionRequest)
 	return CreateSessionResult{
 		SessionID:   rec.ID,
 		Provider:    rec.Provider,
+		Model:       rec.Model,
 		Workspace:   rec.Workspace,
 		WorkDir:     rec.WorkDir,
 		Branch:      rec.Branch,
@@ -307,9 +322,16 @@ func (c *Collector) CreateSession(ctx context.Context, req CreateSessionRequest)
 // spawnArgv returns the fixed binary and argv for starting each CLI in auto
 // mode with an optional initial prompt.
 func (c *Collector) spawnArgv(provider, name, prompt string) (string, []string) {
+	return c.spawnArgvModel(provider, name, prompt, "")
+}
+
+func (c *Collector) spawnArgvModel(provider, name, prompt, model string) (string, []string) {
 	switch provider {
 	case "claude":
 		args := []string{"--permission-mode", "auto"}
+		if model != "" && validModelName(model) {
+			args = append(args, "--model", model)
+		}
 		if name != "" {
 			args = append(args, "--name", name)
 		}
@@ -417,6 +439,9 @@ func (c *Collector) mergeManaged(ctx context.Context, sessions []Session, tm tmu
 			if ss.GitBranch == "" && m.Branch != "" {
 				ss.GitBranch = m.Branch
 			}
+			if ss.Model == "" && m.Model != "" {
+				ss.Model = m.Model
+			}
 			if ss.Pid == 0 && panePid > 0 {
 				ss.Pid = panePid
 			}
@@ -437,6 +462,7 @@ func (c *Collector) mergeManaged(ctx context.Context, sessions []Session, tm tmu
 			RepoID:       repoID(m.RepoDir),
 			Workspace:    m.Workspace,
 			GitBranch:    m.Branch,
+			Model:        m.Model,
 			Status:       StatusIdle,
 			ActivityType: ActivityIdle,
 			Live:         true,
@@ -454,7 +480,9 @@ func (c *Collector) mergeManaged(ctx context.Context, sessions []Session, tm tmu
 		if m.Provider == "agy" {
 			if path, started, last, model := agyTranscript(home, m.WorkDir); path != "" {
 				s.sourcePath = path
-				s.Model = model
+				if model != "" {
+					s.Model = model
+				}
 				if !started.IsZero() {
 					t := started
 					s.StartedAt = &t

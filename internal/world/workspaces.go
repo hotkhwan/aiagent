@@ -35,6 +35,7 @@ type workspaceEntry struct {
 	session  string
 	dir      string
 	provider string // claude | codex | gemini | "" when not chosen by provider
+	model    string // optional model configured for this workspace's main session
 	// testCommand is the argv that verifies work done here, run at the
 	// agent's commit. It is the operator's, from this file — never the
 	// repository's, which the agent can edit.
@@ -53,6 +54,7 @@ type workspaceConfig struct {
 		TmuxWindow  string   `json:"tmuxWindow"` // default "agent"
 		Dir         string   `json:"dir"`
 		Provider    string   `json:"provider"`
+		Model       string   `json:"model,omitempty"`
 		TestCommand []string `json:"testCommand"`
 		Protected   bool     `json:"protected"`
 	} `json:"workspaces"`
@@ -125,6 +127,8 @@ func LoadWorkspaces(path string) ([]workspaceEntry, error) {
 			return nil, fmt.Errorf("%s: workspace %q declared twice", path, w.Name)
 		case w.Provider != "" && providerQuota[w.Provider] == "":
 			return nil, fmt.Errorf("%s: workspace %q provider %q is not claude, codex or gemini", path, w.Name, w.Provider)
+		case !validModelName(strings.TrimSpace(w.Model)):
+			return nil, fmt.Errorf("%s: workspace %q model %q is invalid", path, w.Name, w.Model)
 		case len(w.TestCommand) > 0 && (strings.TrimSpace(w.TestCommand[0]) == "" || strings.HasPrefix(w.TestCommand[0], "-")):
 			return nil, fmt.Errorf("%s: workspace %q testCommand must start with a program, as an argv list", path, w.Name)
 		}
@@ -134,6 +138,7 @@ func LoadWorkspaces(path string) ([]workspaceEntry, error) {
 			session:     tmuxKey(w.TmuxSession, w.TmuxWindow),
 			dir:         filepath.Clean(w.Dir),
 			provider:    w.Provider,
+			model:       strings.TrimSpace(w.Model),
 			testCommand: w.TestCommand,
 			protected:   w.Protected,
 		})
