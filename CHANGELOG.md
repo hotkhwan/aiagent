@@ -3,6 +3,11 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v0.45.0 (2026-11-29)
+
+- feat(world,web): the automatic model downgrade when quota runs out is removed: aiagent never switches an agent's model on its own again, a request to enable it is refused, old `policy.json` and room-policy files still load, and the quota banner only reports numbers; the admin changes models by hand
+- feat(world,web): the admin sets default models per provider (`claudeAdmin`, `claudeNew`, `agy`, `codex`; seeded Sonnet 5.5, Haiku 5.5, `gemini-4-carbon-medium`, `gpt-6.1-terra`) in the settings panel; new sessions started by aiagent use the default for their provider and role (the room default reaches room instances through `defaults.json`); ids are validated; only the admin can change a model, except a user with Business Mode enabled for that AI, who may choose their own
+
 ## v0.44.5 (2026-11-29)
 
 - fix(web,world): the admin's Codex model choice no longer writes `~/.codex/config.toml` (the service's unit keeps it read-only on purpose, so the write always failed): it is stored in aiagent's own state (`codexDefaultModel`, validated) and passed as `-m` to the NEW Codex sessions aiagent starts; running sessions keep their model; `--model` is passed to a new Antigravity session only for an id `agy models` listed; a room session shown in the admin's list now carries its room (`room`), so the choice is sent to that room's own instance; the picker names its target (main service or a room) in its label and in every message
