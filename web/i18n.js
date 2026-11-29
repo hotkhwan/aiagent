@@ -1315,7 +1315,12 @@ var EN = {
   'บันทึกการตั้งค่าห้องแล้ว': 'Saved room settings',
   'ตั้งค่า model เริ่มต้นของห้องได้ที่แผงตั้งค่าของ admin · ผู้ใช้ที่ได้เปิด Business Mode เปลี่ยน model ของตัวเองได้': 'Set the room default model in the admin settings panel · users with Business Mode enabled can choose their own model',
   'ยกเลิกระบบลดโมเดลอัตโนมัติแล้ว — ผู้ดูแลเปลี่ยนโมเดลเองเท่านั้น': 'automatic model downgrade has been removed — only the admin changes models manually',
-  'ไม่รู้จักโมเดล Antigravity นี้': 'unknown Antigravity model'
+  'ไม่รู้จักโมเดล Antigravity นี้': 'unknown Antigravity model',
+  'เปิดโหมดอนุมัติอัตโนมัติตอนเริ่ม session แล้ว': 'Auto-approve on start is on',
+  'ปิดโหมดอนุมัติอัตโนมัติตอนเริ่ม session แล้ว': 'Auto-approve on start is off',
+  '✅ อนุมัติอัตโนมัติตอนเริ่ม session': '✅ Auto-approve on session start (admin only)',
+  'เริ่ม session ใหม่ในโหมดอนุมัติอัตโนมัติของ CLI': 'Start new sessions in the CLI\'s auto-approve mode',
+  'ใช้โหมดปลอดภัยของแต่ละ CLI เท่านั้น (ไม่ปิด sandbox) · session ที่รันอยู่ไม่เปลี่ยน · ปิดแล้วจะใช้ค่าเริ่มต้นของ CLI': 'Only each CLI\'s safe mode (sandbox stays on) · running sessions are unchanged · when off the CLI\'s own default applies'
 }
 
 var LANG = 'th'
