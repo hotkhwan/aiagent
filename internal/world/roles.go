@@ -317,7 +317,8 @@ func (s *Service) userMay(c fiber.Ctx) bool {
 	}
 	if c.Method() == "POST" {
 		if m := sessionModelPathRE.FindStringSubmatch(path); m != nil {
-			return biz.Allows("claude") && !s.protections(c.Context()).covers(m[1])
+			// same room condition as the Codex path above: an --os-users room user
+			return s.OSUsers != nil && who.OSUser != "" && biz.Allows("claude") && !s.protections(c.Context()).covers(m[1])
 		}
 	}
 	allowed := false
