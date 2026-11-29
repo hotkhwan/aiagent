@@ -3,6 +3,11 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v0.48.0 (2026-11-29)
+
+- feat(world,web,packaging): any live session can be made the working PM by the admin (`POST /aiagent/api/pm/session`, admin only, audited, one PM at a time): the session gets a "PM" badge and a button to give up the role, aiagent writes a short brief (`<state dir>/pm/brief.md`, at most 4 KB, workers with provider, model and status, no tokens or key paths) and types one short message into that session through the normal delivery path; a protected session, an admin-guard session or a session that lives in a room user's account is refused; the PM is told not to spawn sub-agents but to send work to its workers
+- feat(packaging): a neutral base skill `pm-base` (the PM/worker protocol: worktree per task, no pushes to main by workers, done markers, quota handling, admin approval for anything outward-facing) is installed by `install-skills.sh`
+
 ## v0.47.0 (2026-11-29)
 
 - feat(world,web,packaging): every session aiagent starts begins in its CLI's own safe auto-approve mode, from one table: Claude Code `--permission-mode auto`, Codex `--approve-for-me`, Antigravity `--mode accept-edits`, Gemini CLI `--approval-mode auto_edit`; a test refuses any bypass flag (`--dangerously-*`, `--yolo`, `--full-auto`, `bypassPermissions`) in a start command; the admin can switch it off (`autoApproveStart`, default on) in the settings panel; running sessions keep their mode; the Antigravity start no longer passes `--mode auto`, which that CLI does not offer to every account; the room Codex launcher uses `--approve-for-me` instead of `--ask-for-approval never`
