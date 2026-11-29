@@ -45,6 +45,7 @@ type Collector struct {
 	// AgyKeychain also looks for Antigravity's sign-in in the macOS login
 	// keychain (accounts.go agySignedIn); NewCollector sets it on darwin.
 	AgyKeychain bool
+	agyModels   agyModelCache
 	Sleep       func(time.Duration)
 	// TrustedRoots returns the folders whose subfolders may be marked trusted
 	// for Claude Code before a session is started there (trust.go); nil or

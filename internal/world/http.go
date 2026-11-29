@@ -1162,7 +1162,7 @@ func (s *Service) handleModels(c fiber.Ctx) error {
 	for _, m := range s.Collector.ClaudeModelMenu() {
 		cl = append(cl, opt{m[0], m[1]})
 	}
-	return c.JSON(okEnv(fiber.Map{"claude": cl, "codex": s.Collector.CodexModels(), "codexDefault": s.Collector.CodexDefaultModel()}))
+	return c.JSON(okEnv(fiber.Map{"claude": cl, "agy": s.Collector.AgyModels(), "codex": s.Collector.CodexModels(), "codexDefault": s.Collector.CodexDefaultModel()}))
 }
 
 func (s *Service) handleCLIs(c fiber.Ctx) error {
@@ -1244,7 +1244,10 @@ func (s *Service) handleCodexModel(c fiber.Ctx) error {
 			return nil, &APIError{400, "AIAGENT_BAD_MODEL", "ไม่รู้จักโมเดล Codex นี้"}
 		}
 		prev, err := setCodexModel(filepath.Join(s.Collector.serviceHome(), ".codex", "config.toml"), body.Model)
-		return fiber.Map{"model": body.Model, "previous": prev}, err
+		// home: whose config.toml changed. An admin acting inside a room is
+		// forwarded to that room's own instance (route), which writes its own
+		// user's home; this handler only ever writes the home it runs in.
+		return fiber.Map{"model": body.Model, "previous": prev, "home": "service"}, err
 	})
 }
 
