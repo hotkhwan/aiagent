@@ -137,12 +137,19 @@ func TestCodexModelRejectsUnknownAndReportsHome(t *testing.T) {
 	}
 	e.svc.lastWrite = e.svc.lastWrite.Add(-writeSpacing)
 	code, body := asAdmin(t, e, admin, "POST", "/codex/model", "", `{"model":"gpt-6-luna"}`)
-	if code != 200 || !strings.Contains(body, `"home":"service"`) {
+	if code != 200 || !strings.Contains(body, `"home":"aiagent"`) {
 		t.Fatalf("set = %d %s", code, body)
 	}
-	b, _ := os.ReadFile(filepath.Join(e.home, ".codex", "config.toml"))
-	if !strings.Contains(string(b), `model = "gpt-6-luna"`) {
-		t.Fatalf("config = %s", b)
+	// the choice is aiagent's own: ~/.codex/config.toml is never written
+	if _, err := os.Stat(filepath.Join(e.home, ".codex", "config.toml")); err == nil {
+		t.Fatal("config.toml was written")
+	}
+	if got := e.svc.LoadPolicy().CodexDefaultModel; got != "gpt-6-luna" {
+		t.Fatalf("stored = %q", got)
+	}
+	// the auto-downgrade field is a different thing and stays as it was
+	if got := e.svc.LoadPolicy().CodexModel; got != defaultPolicy().CodexModel {
+		t.Fatalf("codexModel changed to %q", got)
 	}
 }
 

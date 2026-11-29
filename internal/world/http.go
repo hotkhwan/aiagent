@@ -171,6 +171,9 @@ func NewService(store *Store, col *Collector, auditor *audit.Logger) *Service {
 	if col != nil && col.DefaultModel == nil && store != nil {
 		col.DefaultModel = func() string { return s.LoadPolicy().Model }
 	}
+	if col != nil && col.CodexDefault == nil && store != nil {
+		col.CodexDefault = func() string { return s.LoadPolicy().CodexDefaultModel }
+	}
 	return s
 }
 
@@ -1243,11 +1246,21 @@ func (s *Service) handleCodexModel(c fiber.Ctx) error {
 		if !known {
 			return nil, &APIError{400, "AIAGENT_BAD_MODEL", "ไม่รู้จักโมเดล Codex นี้"}
 		}
-		prev, err := setCodexModel(filepath.Join(s.Collector.serviceHome(), ".codex", "config.toml"), body.Model)
-		// home: whose config.toml changed. An admin acting inside a room is
-		// forwarded to that room's own instance (route), which writes its own
-		// user's home; this handler only ever writes the home it runs in.
-		return fiber.Map{"model": body.Model, "previous": prev, "home": "service"}, err
+		// The choice is aiagent's own (policy.json in its state dir): the
+		// service's unit keeps ~/.codex read-only on purpose. An admin acting
+		// inside a room is forwarded to that room's own instance (route),
+		// which stores it in its own state dir; this handler only ever writes
+		// the state of the instance it runs in.
+		before, err := s.SetCodexDefault(body.Model)
+		if err != nil {
+			return nil, err
+		}
+		s.Collector.invalidate()
+		prev := before.CodexDefaultModel
+		if prev == "" {
+			prev = s.Collector.codexConfigModel()
+		}
+		return fiber.Map{"model": body.Model, "previous": prev, "home": "aiagent"}, nil
 	})
 }
 
