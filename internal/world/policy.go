@@ -76,14 +76,19 @@ type Policy struct {
 	PMSession string `json:"pmSession,omitempty"`
 }
 
-// SetAutoApproveStart stores the admin's autoApproveStart switch.
+// SetAutoApproveStart stores the admin's autoApproveStart switch and publishes
+// it to the room launchers (writeRoomAutoApprove).
 func (s *Service) SetAutoApproveStart(on bool) (Policy, error) {
 	policyMu.Lock()
-	defer policyMu.Unlock()
 	p := s.LoadPolicy()
 	now := time.Now().UTC()
 	p.AutoApproveStart, p.ChangedAt = on, &now
-	return p, s.savePolicy(p)
+	err := s.savePolicy(p)
+	policyMu.Unlock()
+	if err == nil {
+		s.writeRoomAutoApprove(on)
+	}
+	return p, err
 }
 
 const ideaCooldown = 6 * time.Hour

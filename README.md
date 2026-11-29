@@ -285,9 +285,12 @@ version, including what is **not** protected, is in
 - **No tests for the browser code.** The Go side has tests and the embedded
   art is checked against its spec (`go test ./...`), but `web/app.js` itself
   has none.
-- **Rooms keep their own auto-approve setting.** On a Linux server with rooms,
-  the admin's "start in auto-approve mode" switch does not yet reach the
-  rooms' own launchers; they keep the built-in setting.
+- **The auto-approve switch has limits.** On a Linux server with rooms
+  (`--os-users`) the admin's "start in auto-approve mode" switch reaches the
+  rooms' launchers at their next start; without `--os-users` it governs only
+  sessions opened from the web or the app, and a running session keeps its
+  mode. Headless runs are bounded by their own allow and deny lists instead.
+  See `docs/AUTO_APPROVE.md`.
 - **Antigravity (`agy`) is read from its terminal screen.** Its conversations
   are private, so there is no history or sub-agent view for it, and its usage is
   not shown in the quota panel.

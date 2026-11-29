@@ -7,29 +7,42 @@ set -eu
 conf=/etc/aiagent/agents.conf
 [ "${BOXED:-}" = run ] && conf=/run/aiagent/conf
 [ -r "$conf" ] || conf="$HOME/.config/aiagent/agents.conf"
-CODE="" WORK="$HOME/ai-work" HIDE=""
+CODE="" WORK="$HOME/ai-work" HIDE="" AUTOAPPROVE=""
 if [ -r "$conf" ]; then
 	while IFS='=' read -r k v; do
-		case "$k" in CODE) CODE=$v ;; WORK) WORK=$v ;; HIDE) HIDE=$v ;; esac
+		case "$k" in CODE) CODE=$v ;; WORK) WORK=$v ;; HIDE) HIDE=$v ;; AUTOAPPROVE) AUTOAPPROVE=$v ;; esac
 	done < "$conf"
 fi
 cli=${1:?}
 mode=${2:-}
+# autoapprove:begin
+# The admin's autoApproveStart switch. The service publishes it in
+# /run/aiagent-room/autoapprove ("0" = off); a missing, empty or unreadable file
+# means on, as before the switch existed. Inside the box that file is not there:
+# the root half below reads it and hands the answer in as AUTOAPPROVE through the
+# box's conf file, and a value there wins.
+aa_file=${AIAGENT_AUTOAPPROVE_FILE:-/run/aiagent-room/autoapprove}
+autoapprove_on() { [ "${AUTOAPPROVE:-$(head -c 1 "$aa_file" 2>/dev/null)}" != 0 ]; }
+# autoapprove:end
 # Commands run in agy's own sandbox, which has no network, without asking; one
 # that needs to leave it asks at the terminal, where only the admin answers.
 agyset='{"toolPermission":"proceed-in-sandbox"}'
 run() {
 	case "$cli:$mode" in
 	codex:*)
-		set -- --sandbox workspace-write --approve-for-me
+		set -- --sandbox workspace-write
+		# the reviewed auto-approve mode only while the switch is on
+		autoapprove_on && set -- "$@" --approve-for-me
 		# exec: the window must show the agent itself, not a shell
 		if [ -n "$(find "$HOME/.codex/sessions" -name '*.jsonl' -print -quit 2>/dev/null)" ]; then exec codex resume --last --no-daemon "$@"; fi
 		exec codex --no-daemon "$@" ;;
 	agy:usage) exec agy -p /usage --output-format json ;;
 	agy:login) exec agy --sandbox --settings "$agyset" ;;
 	agy:*)
-		if ls "$HOME"/.gemini/antigravity-cli/conversations/* >/dev/null 2>&1; then exec agy --sandbox --mode accept-edits --settings "$agyset" --continue; fi
-		exec agy --sandbox --mode accept-edits --settings "$agyset" ;;
+		agymode=()
+		autoapprove_on && agymode=(--mode accept-edits)
+		if ls "$HOME"/.gemini/antigravity-cli/conversations/* >/dev/null 2>&1; then exec agy --sandbox ${agymode[@]+"${agymode[@]}"} --settings "$agyset" --continue; fi
+		exec agy --sandbox ${agymode[@]+"${agymode[@]}"} --settings "$agyset" ;;
 	esac
 }
 case "$cli" in codex) own=.codex ;; agy) own=.gemini ;; *) exit 2 ;; esac
@@ -61,7 +74,7 @@ mkdir -p "$b/root/$own"; mount --bind -o X-mount.idmap="u:0:$id:1 g:0:$id:1" "/r
 mount --rbind /dev $b/dev; mount --make-rslave $b/dev
 mount -t proc -o hidepid=2 none $b/proc 2>/dev/null || mount --rbind /proc $b/proc
 chown $id:$id $b/root
-mkdir -p "$b/run/aiagent"; install -m 0755 "$0" $b/run/aiagent/box; printf "CODE=%s\nWORK=%s\n" "$CODE" "$WORK" > $b/run/aiagent/conf
+mkdir -p "$b/run/aiagent"; install -m 0755 "$0" $b/run/aiagent/box; printf "CODE=%s\nWORK=%s\nAUTOAPPROVE=%s\n" "$CODE" "$WORK" "$(autoapprove_on && echo 1 || echo 0)" > $b/run/aiagent/conf
 # pivot_root, not chroot: the CLI's own sandbox needs a user namespace
 mkdir -p $b/old; cd $b; pivot_root . old; umount -l /old; rmdir /old;
 exec env -i HOME=/root USER=root BOXED=run TERM="${TERM:-screen-256color}" LANG=C.UTF-8 PATH=/root/.local/bin:/usr/local/bin:/usr/bin:/bin \
