@@ -12,7 +12,7 @@ afterwards: a running session keeps the mode it has.
 |---|---|
 | Claude Code | `--permission-mode auto` |
 | Codex | `--approve-for-me` (reviewed approval inside the workspace-write sandbox) |
-| Antigravity (agy) | `--mode accept-edits` (auto mode is not offered to every account on the command line) |
+| Antigravity (agy) | `--mode accept-edits`; a session opened from the web or the app is then moved to **Auto** with one Shift+Tab (`internal/world/agy_auto.go`, only while the switch is on). The command line does not offer `--mode auto` to every account, which is why Auto is reached with the key. |
 | Gemini CLI | `--approval-mode auto_edit` |
 
 Never used, and refused by a test in every start path: `--dangerously-skip-permissions`,
@@ -23,9 +23,9 @@ Never used, and refused by a test in every start path: `--dangerously-skip-permi
 
 | Start path | Covered | How, and what to know |
 |---|---|---|
-| A session opened from the web or the app (`spawnArgvForRole`: Claude, Codex, agy) | yes | Takes effect at once for the next session. |
+| A session opened from the web or the app (`spawnArgvForRole`: Claude, Codex, agy, plus the agy move to Auto) | yes | Takes effect at once for the next session. The admin's "session mode" button (one Shift+Tab sent to a running session) is a manual action and is not governed by the switch. |
 | A room's Claude (`packaging/agent-loop.sh`) | yes, on `--os-users` installs | The service publishes the switch in `/run/aiagent-room/autoapprove` (`1` or `0`, written when the switch changes and at service start). The launcher reads it **on every start of the CLI** and adds `--permission-mode auto` only while it is `1`; it presses Shift+Tab toward auto mode only while it is `1`. With the switch off, a conversation that is *continued* (`--continue`) may come back in the mode it last had; the CLI decides. |
-| Codex and Antigravity windows (`packaging/agent-box.sh`), including `codex resume --last` and `agy --continue` | yes, on `--os-users` installs | The root half of the script reads the same file and hands the answer into the box through its conf file (`AUTOAPPROVE=`); the flag is added only while it is on. The agy sandbox policy `toolPermission: proceed-in-sandbox` (commands inside agy's own sandbox run without asking) is a sandbox setting, not part of this switch. |
+| Codex and Antigravity windows (`packaging/agent-box.sh`), including `codex resume --last` and `agy --continue` | yes, on `--os-users` installs | The root half of the script reads the same file and hands the answer into the box through its conf file (`AUTOAPPROVE=`); the flag is added only while it is on. An agy window started here begins in `accept-edits` and is **not** moved to Auto (that step belongs to sessions opened from the web or the app). The agy sandbox policy `toolPermission: proceed-in-sandbox` (commands inside agy's own sandbox run without asking) is a sandbox setting, not part of this switch. |
 | Gemini CLI | not started by aiagent | The table has the entry for when it is. `auto_edit` is lowered to the normal mode by the CLI in a folder it does not trust, so the folder must be trusted first. |
 | Headless runs of the orchestrator (`internal/worker/claude.go`, `claude -p`) | **no, on purpose** | Not interactive. Every call is bounded by an explicit allow list and deny list (no push, merge, rebase, reset, checkout, remote, worktree or config) and the OS sandbox. Checked on 2026-11-29 with Claude Code 2.1.325: a `Bash` command that is not on the allow list and is not one of the CLI's built-in read-only commands (for example `touch`) is refused in `-p` mode. Read-only built-ins such as `echo` run. |
 | The planner (`internal/planner/cloud.go`) | no | It runs with `--tools ""` and `--permission-prompts none`: no tools at all. |
