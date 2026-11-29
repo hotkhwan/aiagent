@@ -55,14 +55,16 @@ import (
 )
 
 const (
-	eventTick       = 1500 * time.Millisecond
-	eventPing       = 20 * time.Second
-	eventMaxAge     = 30 * time.Minute
-	eventPerWho     = 4
-	eventWriteWait  = 30 * time.Second
-	eventScopeWait  = 5 * time.Second
-	eventTicketTTL  = 30 * time.Second
-	eventMaxTickets = 64
+	eventTick      = 1500 * time.Millisecond
+	eventPing      = 20 * time.Second
+	eventMaxAge    = 30 * time.Minute
+	eventPerWho    = 4
+	eventWriteWait = 30 * time.Second
+	eventScopeWait = 5 * time.Second
+	eventTicketTTL = 30 * time.Second
+	// eventTicketsPerToken caps the live tickets of one token; a token only
+	// ever evicts its own oldest one.
+	eventTicketsPerToken = 4
 )
 
 // eventScope is whose view a stream follows.
@@ -204,14 +206,22 @@ func (s *Service) issueEventTicket(tokenSum [32]byte, as string) (string, error)
 			delete(h.tickets, k)
 		}
 	}
-	for len(h.tickets) >= eventMaxTickets {
-		var oldest [32]byte
+	// Only this token's own tickets count toward its cap, so no other token
+	// (the admin included) loses a ticket to this one's requests.
+	for {
+		mine, oldest := 0, [32]byte{}
 		var best eventTicket
-		first := true
 		for k, v := range h.tickets {
-			if first || v.expires.Before(best.expires) || (v.expires.Equal(best.expires) && v.seq < best.seq) {
-				oldest, best, first = k, v, false
+			if v.tokenSum != tokenSum {
+				continue
 			}
+			if mine == 0 || v.seq < best.seq {
+				oldest, best = k, v
+			}
+			mine++
+		}
+		if mine < eventTicketsPerToken {
+			break
 		}
 		delete(h.tickets, oldest)
 	}
