@@ -77,7 +77,7 @@ func TestVaultNeverReachesARoom(t *testing.T) {
 
 func TestVaultEditKeepsOrReplacesTheValue(t *testing.T) {
 	e := newEnv(t)
-	a, err := e.svc.AddVault("GitLab MyApp โปรเจกต์", "gitlab", "push code", "EXAMPLE_0123456789abcdef")
+	a, err := e.svc.AddVault("GitLab My-app โปรเจกต์", "gitlab", "push code", "EXAMPLE_0123456789abcdef")
 	if err != nil {
 		t.Fatal(err)
 	}

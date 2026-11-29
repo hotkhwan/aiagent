@@ -190,7 +190,7 @@ func TestAPhoneCannotPairAnotherPhone(t *testing.T) {
 	e := newEnv(t)
 	admin, _ := e.store.Enable("test")
 	phone := pairDevice(t, e, admin)
-	code, _, body := pairCall(t, e, "/aiagent/api/connect/pair", phone, `{"origin":"https://aiagent.joinanny.com"}`, "")
+	code, _, body := pairCall(t, e, "/aiagent/api/connect/pair", phone, `{"origin":"https://aiagent.example.com"}`, "")
 	if code == 200 {
 		t.Fatalf("a phone drew a pairing code: %s", body)
 	}

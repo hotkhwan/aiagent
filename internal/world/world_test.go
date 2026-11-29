@@ -1521,13 +1521,13 @@ func TestRenameSession(t *testing.T) {
 		t.Fatalf("before renaming: %q / %q", got, orig)
 	}
 
-	code, m, _ := e.do(t, "POST", "/aiagent/api/sessions/s-named/name", tok, `{"name":"  ตรวจ repo   MyProject  "}`)
+	code, m, _ := e.do(t, "POST", "/aiagent/api/sessions/s-named/name", tok, `{"name":"  ตรวจ repo   ExampleApp  "}`)
 	if code != 200 {
 		t.Fatalf("rename: %d %v", code, m)
 	}
 	// Whitespace is collapsed: the name lands in a heading.
 	got, orig := nameOf()
-	if got != "ตรวจ repo MyProject" {
+	if got != "ตรวจ repo ExampleApp" {
 		t.Errorf("renamed to %q", got)
 	}
 	if orig != "first prompt text" {

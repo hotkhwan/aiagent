@@ -17,7 +17,7 @@ func doneJobEnv(t *testing.T) *env {
 	t.Helper()
 	e := newEnv(t)
 	e.now = time.Now()
-	e.runner.agentsJSON = `[{"id":"bbbb2222","sessionId":"` + doneJob + `","name":"littleDays PM","kind":"background","state":"done"}]`
+	e.runner.agentsJSON = `[{"id":"bbbb2222","sessionId":"` + doneJob + `","name":"exampleApp PM","kind":"background","state":"done"}]`
 	writeFile(t, filepath.Join(e.home, ".claude", "projects", "-root", doneJob+".jsonl"),
 		`{"type":"user","timestamp":"2026-11-04T03:00:00Z","message":{"content":"go"}}`+"\n")
 	e.runner.trustOnAttach = true

@@ -12,7 +12,7 @@ Measurements come from the pixels (`tools/assetaudit`), not from filenames.
 ## What is in the folder
 
 87 images. **49 are the 2026-11-06 batch**; the other 38 predate it and are
-MyProject or unrelated art that happens to share the folder. They are marked
+ExampleApp or unrelated art that happens to share the folder. They are marked
 `notThisProject` and were not considered further.
 
 | Status | Files | Meaning |

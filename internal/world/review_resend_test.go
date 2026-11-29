@@ -19,7 +19,7 @@ func roomWithJob(t *testing.T) (e, inst *env, admin, user string) {
 	_, user, _ = e.store.AddUser("room-a", "room-a")
 	inst = roomInstance(t, o, "room-a")
 	inst.now = time.Now()
-	inst.runner.agentsJSON = `[{"id":"cccc3333","sessionId":"` + workingJob + `","name":"another-app","kind":"background","state":"working","cwd":"/root"}]`
+	inst.runner.agentsJSON = `[{"id":"cccc3333","sessionId":"` + workingJob + `","name":"example","kind":"background","state":"working","cwd":"/root"}]`
 	writeFile(t, filepath.Join(inst.home, ".claude", "projects", "-root", workingJob+".jsonl"),
 		`{"type":"user","timestamp":"2026-11-04T03:00:00Z","message":{"content":"go"}}`+"\n")
 	return e, inst, admin, user

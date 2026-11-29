@@ -15,7 +15,7 @@ func workingJobEnv(t *testing.T) *env {
 	t.Helper()
 	e := newEnv(t)
 	e.now = time.Now()
-	e.runner.agentsJSON = `[{"id":"cccc3333","sessionId":"` + workingJob + `","name":"another-app","kind":"background","state":"working","cwd":"/root"}]`
+	e.runner.agentsJSON = `[{"id":"cccc3333","sessionId":"` + workingJob + `","name":"example","kind":"background","state":"working","cwd":"/root"}]`
 	writeFile(t, filepath.Join(e.home, ".claude", "projects", "-root", workingJob+".jsonl"),
 		`{"type":"user","timestamp":"2026-11-04T03:00:00Z","message":{"content":"go"}}`+"\n")
 	return e
@@ -54,7 +54,7 @@ func TestTrustErrorNamesTheFolder(t *testing.T) {
 
 func reviewFor(t *testing.T, e *env, sid, runtime string) *Review {
 	t.Helper()
-	r, err := FileReview(e.home, "WOBBLOO build 7", "", sid, runtime, "/root/repo", nil, []byte("<h2>ข้อ 1</h2>"), e.now)
+	r, err := FileReview(e.home, "EXAMPLE build 7", "", sid, runtime, "/root/repo", nil, []byte("<h2>ข้อ 1</h2>"), e.now)
 	if err != nil {
 		t.Fatal(err)
 	}
