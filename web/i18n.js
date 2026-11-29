@@ -119,6 +119,9 @@ var EN = {
 
   // connection
   'สด · ': 'Live · ',
+  'ไม่สด · อัปเดตทุก 4 วิ': 'Not live · updates every 4 s',
+  'การอัปเดตสดเชื่อมต่อไม่ได้ หน้านี้ดึงข้อมูลเองเป็นระยะแทน · ล่าสุด ':
+    'Live updates cannot connect, so this page fetches on its own every few seconds · last ',
   'ขาดการเชื่อมต่อ · ข้อมูลล่าสุด ': 'Disconnected · last data ',
   'ยังเชื่อมต่อไม่ได้': 'Still cannot connect',
   'ขาดการเชื่อมต่อกับบริการ — ภาพด้านล่างเป็นข้อมูลเก่า ไม่ใช่สถานะปัจจุบัน':
