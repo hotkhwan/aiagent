@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v0.47.0 (2026-11-29)
+
+- feat(world,web,packaging): every session aiagent starts begins in its CLI's own safe auto-approve mode, from one table: Claude Code `--permission-mode auto`, Codex `--approve-for-me`, Antigravity `--mode accept-edits`, Gemini CLI `--approval-mode auto_edit`; a test refuses any bypass flag (`--dangerously-*`, `--yolo`, `--full-auto`, `bypassPermissions`) in a start command; the admin can switch it off (`autoApproveStart`, default on) in the settings panel; running sessions keep their mode; the Antigravity start no longer passes `--mode auto`, which that CLI does not offer to every account; the room Codex launcher uses `--approve-for-me` instead of `--ask-for-approval never`
+
 ## v0.46.0 (2026-11-29)
 
 - feat(web): the review page's attach button also accepts a zip (up to 50 MB, with the pictures, ten files in all), shown as a name and size chip, so an icon pack can travel with the verdict
