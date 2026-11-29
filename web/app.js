@@ -283,7 +283,8 @@ async function poll () {
   const board = st.view === 'pm' || st.view === 'tasks' || st.view === 'review'
   st.timer = setTimeout(poll, document.hidden ? 30000 : streamUp() && !board ? safetyMs : pollMs)
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && st.token) poll() })
+// a hidden tab gives its stream back (a token has only a few) and polls slowly
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopEvents(); else if (st.token) poll() })
 
 // ---------- live events ----------
 // GET /api/events tells what changed (snapshot, one session's messages,
@@ -296,7 +297,7 @@ const safetyMs = 60000
 const streamQuietMs = 45000
 function streamUp () { return !!st.ev && st.ev.up && Date.now() - st.ev.seen < streamQuietMs }
 function ensureEvents () {
-  if (!st.token || typeof ReadableStream === 'undefined' || typeof TextDecoder === 'undefined') return
+  if (!st.token || document.hidden || typeof ReadableStream === 'undefined' || typeof TextDecoder === 'undefined') return
   if (st.ev && st.ev.token === st.token && st.ev.as === st.as) return
   stopEvents()
   const ev = { token: st.token, as: st.as, up: false, seen: 0, fails: 0, ctl: null }
@@ -381,7 +382,14 @@ function renderConn () {
   if (st.ev && st.ev.up && !streamUp() && st.ev.ctl) st.ev.ctl.abort()
   const fresh = streamUp() || (st.lastOk && Date.now() - st.lastOk < staleMs)
   $('stage').classList.toggle('stale', !fresh)
-  if (fresh) {
+  // only polling: no stream (none tried, or one has failed). A first attempt
+  // still connecting counts as live, so a page load does not flash the mark.
+  const polling = fresh && !streamUp() && (!st.ev || st.ev.fails > 0)
+  if (fresh && polling) {
+    c.className = 'conn ok poll'
+    c.textContent = tr('ไม่สด · อัปเดตทุก 4 วิ')
+    c.title = tr('การอัปเดตสดเชื่อมต่อไม่ได้ หน้านี้ดึงข้อมูลเองเป็นระยะแทน · ล่าสุด ') + fmtTime(st.snap && st.snap.generatedAt)
+  } else if (fresh) {
     // Connected is the uninteresting case, and the clock next to it repeated
     // the one on the phase chip just below. A green dot is the whole message;
     // the exact time stays in the title for anyone who wants it.
