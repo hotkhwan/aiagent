@@ -100,7 +100,10 @@ const activityLabel = {
   unknown: tr('กำลังทำงาน')
 }
 const statusLabel = { running: tr('ทำงานอยู่'), idle: tr('ว่าง รอคำสั่ง'), ended: tr('จบ session แล้ว'), needsInput: tr('รอคุณตอบ'), completed: tr('เสร็จแล้ว') }
+// A background job the CLI still lists as done is shown as completed, not ended
+function cliDone (sess) { return !sess.live && sess.kind === 'bg' && sess.agentState === 'done' }
 function stateText (sess) {
+  if (cliDone(sess)) return statusLabel.completed
   if (!sess.live) return statusLabel.ended
   if (sess.status === 'running') return activityLabel[sess.activityType] || statusLabel.running
   return statusLabel[sess.status] || sess.status
@@ -2037,8 +2040,9 @@ function roleBadge (role) {
 function sessionCard (sess) {
   const waiting = sess.status === 'needsInput'
   const resting = sess.status === 'idle' || sess.status === 'completed'
-  const tone = !sess.live ? 'off' : waiting ? 'ask' : resting ? 'idle' : 'work'
-  const state = !sess.live ? statusLabel.ended
+  const tone = cliDone(sess) ? 'idle' : !sess.live ? 'off' : waiting ? 'ask' : resting ? 'idle' : 'work'
+  const state = cliDone(sess) ? statusLabel.completed
+    : !sess.live ? statusLabel.ended
     : waiting ? tr('รอคุณตอบ')
       : sess.status === 'completed' ? tr('เสร็จแล้ว')
         : sess.status === 'idle' ? tr('ว่าง')
@@ -2049,7 +2053,7 @@ function sessionCard (sess) {
   ava.style.background = 'color-mix(in srgb, ' + agentColor(sess) + ' 18%, transparent)'
   return h('button', {
     type: 'button',
-    class: 'sCard' + (sess.live ? '' : ' off'),
+    class: 'sCard' + (sess.live || cliDone(sess) ? '' : ' off'),
     'data-sid': sess.sessionId,
     onclick: () => select('session', sess.sessionId)
   },
@@ -2079,10 +2083,13 @@ function renderList () {
     h('td', null, run.task.slice(0, 120)))
   const head = (...cols) => h('thead', null, h('tr', null, cols.map(c => h('th', null, c))))
   const live = st.snap.sessions.filter(x => x.live)
-  const ended = st.snap.sessions.filter(x => !x.live)
+  const done = st.snap.sessions.filter(cliDone)
+  const ended = st.snap.sessions.filter(x => !x.live && !cliDone(x))
   patch(box,
     h('h3', null, tr('Agent ที่ออนไลน์ (') + live.length + ')'),
     live.length ? h('div', { class: 'sCards' }, live.map(sessionCard)) : h('p', { class: 'note' }, tr('ยังไม่มี agent ที่ออนไลน์')),
+    done.length ? h('h3', null, tr('Session ที่เสร็จแล้ว (') + done.length + ')') : '',
+    done.length ? h('div', { class: 'sCards' }, done.map(sessionCard)) : '',
     isUser() ? '' : h('h3', null, tr('งาน agcmd (') + st.snap.runs.length + ')'),
     isUser() ? '' : h('table', { class: 'runs' }, head('Run', 'Workspace', tr('สถานะ'), tr('งาน')), h('tbody', null, st.snap.runs.map(rowR))),
     h('h3', null, tr('Session ที่จบแล้ววันนี้ (') + ended.length + ')'),

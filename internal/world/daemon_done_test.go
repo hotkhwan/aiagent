@@ -68,3 +68,23 @@ func TestDoneBackgroundSessionWithAnOpenTurnIsRunning(t *testing.T) {
 		})
 	}
 }
+
+// A done job with no process behind it is not live (it leaves the village and
+// the online counter), but it is still a completed bg job the CLI lists.
+func TestDoneBackgroundJobWithoutProcessIsNotLiveButCompleted(t *testing.T) {
+	const id = "cdcd3434-0000-0000-0000-000000000000"
+	e := newEnv(t)
+	e.runner.agentsJSON = `[{"id":"cdcd3434","sessionId":"` + id + `","name":"my-app job","kind":"background","state":"done"}]`
+	var got Session
+	for _, s := range e.col.Snapshot(context.Background()).Sessions {
+		if s.SessionID == id {
+			got = s
+		}
+	}
+	if got.Live {
+		t.Errorf("Live = true, want false")
+	}
+	if got.Status != StatusCompleted || got.AgentState != "done" || got.Kind != "bg" {
+		t.Errorf("status=%q agentState=%q kind=%q", got.Status, got.AgentState, got.Kind)
+	}
+}

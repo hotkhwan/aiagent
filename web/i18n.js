@@ -783,6 +783,7 @@ var EN = {
   'ล่าสุด': 'Latest',
   'งาน agcmd (': 'agcmd jobs (',
   'Session ที่จบแล้ววันนี้ (': 'Sessions finished today (',
+  'Session ที่เสร็จแล้ว (': 'Completed sessions (',
 
   // the detail panel
   'agent นี้': 'this agent',
