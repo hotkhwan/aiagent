@@ -74,9 +74,14 @@ func claudeFooter(screen string) (string, string) {
 	return "unknown", ""
 }
 
+// codexFooter reads Codex's status line: "plan mode" in it means plan; the
+// status line without it (after the second Shift+Tab) means the default mode.
 func codexFooter(screen string) (string, string) {
 	if line := findLine(screen, func(l string) bool { return hasFold(l, "plan mode") }); line != "" {
 		return "plan", sanitizeFooter(line)
+	}
+	if line := findLine(screen, func(l string) bool { return hasFold(l, "? for shortcuts") }); line != "" {
+		return "default", sanitizeFooter(line)
 	}
 	return "unknown", ""
 }

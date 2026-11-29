@@ -187,8 +187,9 @@ func TestFooterModeReadsEachProvider(t *testing.T) {
 		{"claude auto", "claudeCode", "⏵⏵ auto mode on (shift+tab to cycle)\n", "auto", "⏵⏵ auto mode on (shift+tab to cycle)"},
 		{"claude default", "claudeCode", "? for shortcuts\n", "", "? for shortcuts"},
 		{"claude unreadable", "claudeCode", "some chat\n", "unknown", ""},
-		{"codex plan", "codexCli", "gpt chat\nPlan mode\n", "plan", "Plan mode"},
-		{"codex no plan line", "codexCli", "gpt chat\n", "unknown", ""},
+		{"codex plan", "codexCli", "← for agents · ? for shortcuts Plan mode (⇧tab to cycle) · ⚠ 1 warning · f2 to view\n", "plan", "← for agents · ? for shortcuts Plan mode (⇧tab to cycle) · ⚠ 1 warning · f2 to v"},
+		{"codex default", "codexCli", "gpt chat\n← for agents · ? for shortcuts ⚠ 1 warning · f2 to view\n", "default", "← for agents · ? for shortcuts ⚠ 1 warning · f2 to view"},
+		{"codex no status line", "codexCli", "gpt chat\n", "unknown", ""},
 		{"unknown runtime", "other", "accept-edits · x\n", "unknown", ""},
 	}
 	for _, tc := range cases {
