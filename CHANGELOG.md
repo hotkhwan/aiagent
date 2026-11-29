@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v0.50.0 (2026-11-29)
+
+- feat(world,web): a "สลับโหมด (Shift+Tab)" button in the session detail sends exactly one Shift+Tab (the key `BTab`, never text or any other key) to a running session through `POST /aiagent/api/sessions/{id}/mode`, then reads the footer and reports the mode: Antigravity cycles `accept-edits`, `auto`, `plan`; Claude Code cycles its permission modes (the footer is read, for example `auto mode on`); in Codex the key toggles plan mode, which is not an approval mode (the note says so). Admin only, audited, refused for a protected session and while the session shows a question or permission prompt, allowed for the admin's paired phone; the footer text returned is one sanitized line of at most 80 characters
+
 ## v0.49.0 (2026-11-29)
 
 - feat(world): a new Antigravity (agy) session that aiagent starts is put in Auto mode ("edits & safe commands auto-approved"): once the agy screen shows its footer, aiagent sends one Shift+Tab and accepts the result only when the footer reads `auto` (if it lands on `plan` it is corrected back to `accept-edits`); only when the auto-approve start switch is on, only for agy (Codex uses Shift+Tab for its plan mode), nothing for running sessions, and the wait runs in the background without holding the managed-sessions lock
