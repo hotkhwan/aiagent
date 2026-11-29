@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v0.44.4 (2026-11-29)
+
+- fix(web,world): the model picker no longer offers an Antigravity session the Claude model list (it shows the model read-only and `GET /models` now lists the models `agy models` reports, cached and never blocking); the admin's Codex model choice for a room is sent to that room's own instance so it changes the room user's Codex config instead of the service's, and the message says which Codex it applies to and that running sessions keep their model until restarted
+
 ## v0.44.3 (2026-11-29)
 
 - chore: examples, comments, docs and tests use neutral names only; the default release key path is `~/.aiagent-keys/aiagent-release-ed25519.pem` (`AIAGENT_RELEASE_KEY` still overrides it); the orchestrator sandbox hides `~/.aiagent-keys` by default and any extra folders listed in `AIAGENT_SANDBOX_HIDE` (colon-separated absolute or `~/` paths)
