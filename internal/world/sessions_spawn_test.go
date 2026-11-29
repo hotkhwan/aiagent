@@ -140,7 +140,7 @@ func TestCreateSessionWorktreeAutoModeAndMessaging(t *testing.T) {
 		}
 	}
 	joined := strings.Join(newSessArgs, " ")
-	for _, want := range []string{"-s " + tmuxName, "-n agent", "-c " + workDir, "--sandbox workspace-write", "--ask-for-approval never", "แก้โค้ดให้ที"} {
+	for _, want := range []string{"-s " + tmuxName, "-n agent", "-c " + workDir, "--sandbox workspace-write", "--approve-for-me", "แก้โค้ดให้ที"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("tmux new-session argv missing %q: %v", want, newSessArgs)
 		}
@@ -192,7 +192,7 @@ func TestCreateSessionWorktreeAutoModeAndMessaging(t *testing.T) {
 		t.Fatalf("claude spawnArgv = %q %v", binCl, argsCl)
 	}
 	binAgy, argsAgy := e.col.spawnArgv("agy", "", "hello")
-	if binAgy == "" || strings.Join(argsAgy, " ") != "--mode auto --model gemini-4-carbon-medium -i hello" {
+	if binAgy == "" || strings.Join(argsAgy, " ") != "--mode accept-edits --model gemini-4-carbon-medium -i hello" {
 		t.Fatalf("agy spawnArgv = %q %v", binAgy, argsAgy)
 	}
 
