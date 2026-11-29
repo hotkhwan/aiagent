@@ -385,7 +385,8 @@ func (c *Collector) spawnArgvForRole(provider, name, prompt, model, role string)
 		if model != "" && validModelName(model) {
 			args = append(args, "--model", model)
 		}
-		if name != "" {
+		// a name that starts with a dash would be read as the next flag
+		if name != "" && !strings.HasPrefix(name, "-") {
 			args = append(args, "--name", name)
 		}
 		if prompt != "" {

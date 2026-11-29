@@ -793,8 +793,16 @@ func (s *Service) handleMessage(c fiber.Ctx) error {
 	if err := c.Bind().Body(&body); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(failEnv("AIAGENT_BAD_REQUEST", "ข้อมูลที่ส่งมาไม่ใช่ JSON ที่ถูกต้อง"))
 	}
-	if w, ok := s.Collector.lookupWorkspace(body.Workspace); ok && w.protected && identity(c).Role != RoleAdmin {
-		return c.Status(fiber.StatusForbidden).JSON(failEnv("AIAGENT_ADMIN_ONLY", "ต้องใช้ token ของ admin"))
+	if identity(c).Role != RoleAdmin {
+		// a workspace is not protected by its name alone: the session that
+		// runs in it may be on the guard's list (pinned or protected)
+		w, ok := s.Collector.lookupWorkspace(body.Workspace)
+		if ok && w.protected {
+			return c.Status(fiber.StatusForbidden).JSON(failEnv("AIAGENT_ADMIN_ONLY", "ต้องใช้ token ของ admin"))
+		}
+		if sid := s.Collector.workspaceSession(c.Context(), body.Workspace); sid != "" && s.protections(c.Context()).covers(sid) {
+			return c.Status(fiber.StatusForbidden).JSON(failEnv("AIAGENT_ADMIN_ONLY", "ต้องใช้ token ของ admin"))
+		}
 	}
 	return s.mutate(c, "aiagent.message", []string{body.Workspace, body.Message}, func() (any, error) {
 		sentAt := s.Collector.now()
@@ -888,7 +896,9 @@ func (s *Service) handleUploadGet(c fiber.Ctx) error {
 
 func (s *Service) handleSessionModel(c fiber.Ctx) error {
 	if who := identity(c); who.Role != RoleAdmin {
-		if !s.businessForUser(who).Allows("claude") || s.protections(c.Context()).covers(c.Params("id")) {
+		// Business Mode counts only for an --os-users room user, as in handleCodexModel
+		roomUser := s.OSUsers != nil && who.OSUser != ""
+		if !roomUser || !s.businessForUser(who).Allows("claude") || s.protections(c.Context()).covers(c.Params("id")) {
 			return c.Status(fiber.StatusForbidden).JSON(failEnv("AIAGENT_ADMIN_ONLY", "ต้องใช้ token ของ admin"))
 		}
 	}

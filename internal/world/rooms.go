@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -142,6 +143,10 @@ func (o *OSUsers) modelPath() string    { return filepath.Join(o.ModelDir, "mode
 func (o *OSUsers) defaultsPath() string { return filepath.Join(o.ModelDir, "defaults.json") }
 func (o *OSUsers) businessPath() string { return filepath.Join(o.ModelDir, "business.json") }
 
+// roomFilesMu serializes the writes to /run/aiagent-room; each file goes
+// through writeFileAtomic, which makes its own temp file.
+var roomFilesMu sync.Mutex
+
 func (s *Service) writeRoomModel(model string, defs ModelDefaults) {
 	if s.OSUsers == nil || s.OSUsers.ModelDir == "" {
 		return
@@ -149,17 +154,15 @@ func (s *Service) writeRoomModel(model string, defs ModelDefaults) {
 	if !modelIDRE.MatchString(model) {
 		model = DefaultClaudeNewModel
 	}
-	tmp := s.OSUsers.modelPath() + ".tmp"
-	if err := os.WriteFile(tmp, []byte(model+"\n"), 0o644); err != nil {
-		log.Printf("room model: %v", err)
-	} else if err := os.Rename(tmp, s.OSUsers.modelPath()); err != nil {
+	roomFilesMu.Lock()
+	defer roomFilesMu.Unlock()
+	if err := writeFileAtomic(s.OSUsers.modelPath(), []byte(model+"\n"), 0o644); err != nil {
 		log.Printf("room model: %v", err)
 	}
-	if raw, err := json.Marshal(defs); err == nil {
-		dtmp := s.OSUsers.defaultsPath() + ".tmp"
-		if err := os.WriteFile(dtmp, append(raw, '\n'), 0o644); err == nil {
-			_ = os.Rename(dtmp, s.OSUsers.defaultsPath())
-		}
+	if raw, err := json.Marshal(defs); err != nil {
+		log.Printf("room defaults: %v", err)
+	} else if err := writeFileAtomic(s.OSUsers.defaultsPath(), append(raw, '\n'), 0o644); err != nil {
+		log.Printf("room defaults: %v", err)
 	}
 }
 
@@ -171,12 +174,9 @@ func (s *Service) writeBusinessFile(b BusinessPolicy) {
 	if err != nil {
 		return
 	}
-	tmp := s.OSUsers.businessPath() + ".tmp"
-	if err := os.WriteFile(tmp, append(raw, '\n'), 0o644); err != nil {
-		log.Printf("room business: %v", err)
-		return
-	}
-	if err := os.Rename(tmp, s.OSUsers.businessPath()); err != nil {
+	roomFilesMu.Lock()
+	defer roomFilesMu.Unlock()
+	if err := writeFileAtomic(s.OSUsers.businessPath(), append(raw, '\n'), 0o644); err != nil {
 		log.Printf("room business: %v", err)
 	}
 }
