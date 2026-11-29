@@ -7,23 +7,36 @@ import (
 
 // The page polled /snapshot and friends every few seconds and redrew
 // everything, and the place the owner was reading jumped (owner, 2026-11-29).
-// It now follows GET /api/events: read with fetch() so the token header goes
-// with it (EventSource cannot send one), refetching only what an event names,
-// falling back to the poll while the stream is down.
+// It now follows GET /api/events with a real browser EventSource: first
+// POSTing /api/events/ticket with X-Aiagent-Token for a single-use ticket,
+// opening EventSource with ?ticket=, closing on error so the browser never
+// retries a used ticket, refetching only what an event names, and falling back
+// to the poll while the stream is down.
 func TestPageFollowsTheLiveStream(t *testing.T) {
 	app := readWebFile(t, "app.js")
 	run := jsFunc(t, app, "runEvents")
-	if !strings.Contains(run, "fetch('/aiagent/api/events'") || !strings.Contains(run, "headers: authHeaders()") {
-		t.Errorf("runEvents must fetch /aiagent/api/events with authHeaders() (the X-Aiagent-Token header, and X-Aiagent-As)")
+	if !strings.Contains(run, "fetch('/aiagent/api/events/ticket'") || !strings.Contains(run, "method: 'POST'") || !strings.Contains(run, "headers: authHeaders()") {
+		t.Errorf("runEvents must POST /aiagent/api/events/ticket with authHeaders() (the X-Aiagent-Token header, and X-Aiagent-As)")
 	}
-	if !strings.Contains(run, "getReader()") || !strings.Contains(run, "TextDecoder") {
-		t.Errorf("runEvents must read the stream with a ReadableStream reader")
+	if !strings.Contains(run, "new EventSource('/aiagent/api/events?ticket=' + encodeURIComponent(ticket))") {
+		t.Errorf("runEvents must open a real browser EventSource with the one-time ticket")
 	}
-	if strings.Contains(app, "new EventSource") {
-		t.Errorf("EventSource cannot send the token header; use fetch()")
+	for _, evName := range []string{"'hello'", "'snapshot'", "'session'", "'reviews'", "'tasks'", "'pm'", "'policy'", "'error'"} {
+		if !strings.Contains(run, evName) {
+			t.Errorf("runEvents must listen for %s on the EventSource", evName)
+		}
+	}
+	if !strings.Contains(run, "es.addEventListener(") || !strings.Contains(run, "es.close()") {
+		t.Errorf("runEvents must handle events via addEventListener and close the EventSource on error so it never auto-reconnects with a used ticket")
+	}
+	if strings.Contains(app, "getReader()") || strings.Contains(app, "ReadableStream") || strings.Contains(app, "TextDecoder") {
+		t.Errorf("the old fetch/ReadableStream SSE reader should be removed now that EventSource is used")
 	}
 	if !strings.Contains(run, "Math.pow(2, ev.fails)") || !strings.Contains(run, "setTimeout(poll, pollMs)") {
 		t.Errorf("a dropped stream must reconnect with backoff and put the normal poll back")
+	}
+	if !strings.Contains(jsFunc(t, app, "stopEvents"), "st.ev.es.close()") {
+		t.Errorf("stopEvents must close the open EventSource")
 	}
 	if !strings.Contains(authHeadersFn(t, app), "'X-Aiagent-Token'") {
 		t.Errorf("authHeaders must carry X-Aiagent-Token")
@@ -52,6 +65,30 @@ func TestPageFollowsTheLiveStream(t *testing.T) {
 	}
 	if !strings.Contains(jsFunc(t, app, "showLogin"), "stopEvents()") {
 		t.Errorf("signing out must close the stream")
+	}
+}
+
+// EventSource opens with a single-use ticket from POST /events/ticket; the
+// real access token (st.token) must never be placed in any URL.
+func TestEventSourceUsesTicketAndNeverPutsTokenInURL(t *testing.T) {
+	app := readWebFile(t, "app.js")
+	run := jsFunc(t, app, "runEvents")
+	if !strings.Contains(run, "new EventSource('/aiagent/api/events?ticket=' + encodeURIComponent(ticket))") {
+		t.Errorf("app.js must open EventSource with ?ticket=")
+	}
+	for _, bad := range []string{
+		"?token=",
+		"&token=",
+		"encodeURIComponent(st.token)",
+		"+ st.token",
+		"${st.token}",
+	} {
+		if strings.Contains(app, bad) {
+			t.Errorf("app.js must never put the token in a URL (found %q)", bad)
+		}
+	}
+	if strings.Contains(run, "st.token") {
+		t.Errorf("runEvents must not reference st.token directly; send it only via authHeaders() on POST /events/ticket")
 	}
 }
 

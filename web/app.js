@@ -289,18 +289,18 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) stopE
 // ---------- live events ----------
 // GET /api/events tells what changed (snapshot, one session's messages,
 // reviews, tasks, pm, policy) and never what it says; the page then refetches
-// only that. It is read with fetch() and a ReadableStream, not EventSource,
-// because EventSource cannot send the X-Aiagent-Token header. While the stream
-// is down the poll above runs at its normal pace.
+// only that. EventSource cannot send X-Aiagent-Token, so each connection first
+// POSTs /api/events/ticket for a single-use 30 s ticket and opens EventSource
+// with ?ticket=. On error the EventSource is closed immediately so the browser
+// never retries a spent ticket, and the poll above runs at its normal pace
+// until a fresh ticket reconnects.
 const safetyMs = 60000
-// a stream that has said nothing for this long (pings come every 20 s) is dead
-const streamQuietMs = 45000
-function streamUp () { return !!st.ev && st.ev.up && Date.now() - st.ev.seen < streamQuietMs }
+function streamUp () { return !!st.ev && st.ev.up && !!st.ev.es && st.ev.es.readyState === EventSource.OPEN }
 function ensureEvents () {
-  if (!st.token || document.hidden || typeof ReadableStream === 'undefined' || typeof TextDecoder === 'undefined') return
+  if (!st.token || document.hidden || typeof EventSource === 'undefined') return
   if (st.ev && st.ev.token === st.token && st.ev.as === st.as) return
   stopEvents()
-  const ev = { token: st.token, as: st.as, up: false, seen: 0, fails: 0, ctl: null }
+  const ev = { token: st.token, as: st.as, up: false, fails: 0, ctl: null, es: null }
   st.ev = ev
   runEvents(ev)
 }
@@ -308,51 +308,53 @@ function stopEvents () {
   clearTimeout(st.evRetry)
   for (const k in soonTimers) { clearTimeout(soonTimers[k]); delete soonTimers[k] }
   if (st.ev && st.ev.ctl) st.ev.ctl.abort()
+  if (st.ev && st.ev.es) st.ev.es.close()
   st.ev = null
 }
 async function runEvents (ev) {
+  const down = () => {
+    if (st.ev !== ev) return
+    // down: poll at the normal pace again, and reconnect with backoff and a fresh ticket
+    const wasUp = ev.up
+    ev.up = false
+    if (wasUp) { clearTimeout(st.timer); st.timer = setTimeout(poll, pollMs) }
+    const wait = Math.min(30000, 1000 * Math.pow(2, ev.fails)) + Math.round(Math.random() * 500)
+    ev.fails = wasUp ? 0 : ev.fails + 1
+    clearTimeout(st.evRetry)
+    st.evRetry = setTimeout(() => { if (st.ev === ev) runEvents(ev) }, wait)
+  }
   ev.ctl = new AbortController()
   let res = null
   try {
-    res = await fetch('/aiagent/api/events', { headers: authHeaders(), cache: 'no-store', signal: ev.ctl.signal })
+    res = await fetch('/aiagent/api/events/ticket', { method: 'POST', headers: authHeaders(), cache: 'no-store', signal: ev.ctl.signal })
   } catch (e) { res = null }
   if (st.ev !== ev) return
   // a refused token is the poll's to report; the stream just stops
   if (res && res.status === 401) { stopEvents(); return }
-  if (res && res.ok && res.body) {
-    const reader = res.body.getReader()
-    const dec = new TextDecoder()
-    let buf = ''
+  let ticket = ''
+  if (res && res.ok) {
     try {
-      for (;;) {
-        const { value, done } = await reader.read()
-        if (done || st.ev !== ev) break
-        ev.seen = Date.now()
-        buf += dec.decode(value, { stream: true })
-        let i
-        while ((i = buf.indexOf('\n\n')) >= 0) {
-          const frame = buf.slice(0, i)
-          buf = buf.slice(i + 2)
-          let name = ''
-          let data = ''
-          for (const line of frame.split('\n')) {
-            if (line.startsWith('event:')) name = line.slice(6).trim()
-            else if (line.startsWith('data:')) data += line.slice(5).trim()
-          }
-          if (name) onEvent(ev, name, data)
-        }
-      }
-    } catch (e) { /* dropped or aborted */ }
+      const body = await res.json()
+      ticket = (body && ((body.details && body.details.ticket) || body.ticket)) || ''
+    } catch (e) { ticket = '' }
   }
+  ev.ctl = null
   if (st.ev !== ev) return
-  // down: poll at the normal pace again, and reconnect with backoff
-  const wasUp = ev.up
-  ev.up = false
-  if (wasUp) { clearTimeout(st.timer); st.timer = setTimeout(poll, pollMs) }
-  const wait = Math.min(30000, 1000 * Math.pow(2, ev.fails)) + Math.round(Math.random() * 500)
-  ev.fails = wasUp ? 0 : ev.fails + 1
-  clearTimeout(st.evRetry)
-  st.evRetry = setTimeout(() => { if (st.ev === ev) runEvents(ev) }, wait)
+  if (!ticket) { down(); return }
+  const es = new EventSource('/aiagent/api/events?ticket=' + encodeURIComponent(ticket))
+  ev.es = es
+  for (const name of ['hello', 'snapshot', 'session', 'reviews', 'tasks', 'pm', 'policy']) {
+    es.addEventListener(name, e => {
+      if (st.ev !== ev || ev.es !== es) return
+      onEvent(ev, name, e.data)
+    })
+  }
+  es.addEventListener('error', () => {
+    es.close()
+    if (st.ev !== ev || ev.es !== es) return
+    ev.es = null
+    down()
+  })
 }
 function onEvent (ev, name, data) {
   let d = {}
@@ -426,8 +428,6 @@ async function refreshPolicy () {
 
 function renderConn () {
   const c = $('conn')
-  // the stream going quiet is noticed here (renderConn runs every 2 s)
-  if (st.ev && st.ev.up && !streamUp() && st.ev.ctl) st.ev.ctl.abort()
   const fresh = streamUp() || (st.lastOk && Date.now() - st.lastOk < staleMs)
   $('stage').classList.toggle('stale', !fresh)
   // only polling: no stream (none tried, or one has failed). A first attempt

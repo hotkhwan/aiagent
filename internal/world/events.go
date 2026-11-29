@@ -1,8 +1,14 @@
 // internal/world/events.go
 //
-// GET /aiagent/api/events: server-sent events that tell a page or the phone
-// app WHAT changed, so it refetches only that instead of polling everything
-// every few seconds. An event never carries content:
+// POST /aiagent/api/events/ticket: mints a single-use, 30-second ticket for
+// opening GET /aiagent/api/events with a browser EventSource (which cannot
+// send X-Aiagent-Token). Only sha256(ticket) and the caller's token hash are
+// kept in memory.
+//
+// GET /aiagent/api/events: server-sent events (authenticated by X-Aiagent-Token
+// or ?ticket=<ticket>) that tell a page or the phone app WHAT changed, so it
+// refetches only that instead of polling everything every few seconds. An event
+// never carries content:
 //
 //	event: hello    data: {"rev":N}              right after connect
 //	event: snapshot data: {"rev":N}              the caller's /snapshot changed
@@ -33,7 +39,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -47,12 +55,14 @@ import (
 )
 
 const (
-	eventTick      = 1500 * time.Millisecond
-	eventPing      = 20 * time.Second
-	eventMaxAge    = 30 * time.Minute
-	eventPerWho    = 4
-	eventWriteWait = 30 * time.Second
-	eventScopeWait = 5 * time.Second
+	eventTick       = 1500 * time.Millisecond
+	eventPing       = 20 * time.Second
+	eventMaxAge     = 30 * time.Minute
+	eventPerWho     = 4
+	eventWriteWait  = 30 * time.Second
+	eventScopeWait  = 5 * time.Second
+	eventTicketTTL  = 30 * time.Second
+	eventMaxTickets = 64
 )
 
 // eventScope is whose view a stream follows.
@@ -133,8 +143,20 @@ func (es *eventStream) take() []sseEvent {
 	return out
 }
 
-// eventHub holds the open streams and the watcher. The zero value is ready;
-// the knobs are zero for the packaged defaults (tests shorten them).
+// eventTicket is one outstanding single-use ticket for GET /events. Only its
+// SHA-256 is stored as the map key, pointing to the caller's token hash.
+type eventTicket struct {
+	tokenSum [32]byte
+	// as is the validated X-Aiagent-As room (admin + --os-users only), since
+	// EventSource cannot send custom headers.
+	as      string
+	expires time.Time
+	seq     uint64
+}
+
+// eventHub holds the open streams, outstanding tickets and the watcher. The
+// zero value is ready; the knobs are zero for the packaged defaults (tests
+// shorten them).
 type eventHub struct {
 	mu      sync.Mutex
 	streams map[*eventStream]struct{}
@@ -145,7 +167,83 @@ type eventHub struct {
 	stop    context.CancelFunc
 	runCtx  context.Context
 
-	tick, ping, maxAge time.Duration
+	tickets   map[[32]byte]eventTicket
+	ticketSeq uint64
+
+	tick, ping, maxAge, ticketTTL time.Duration
+	now                           func() time.Time // nil is time.Now; tests move it
+}
+
+func (h *eventHub) clock() time.Time {
+	if h.now != nil {
+		return h.now()
+	}
+	return time.Now()
+}
+
+// issueEventTicket mints a 32-byte random base64url ticket bound to tokenSum
+// (and optional validated room as). Only sha256(ticket) is stored.
+func (s *Service) issueEventTicket(tokenSum [32]byte, as string) (string, error) {
+	var raw [32]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	ticket := base64.RawURLEncoding.EncodeToString(raw[:])
+	sum := sha256.Sum256([]byte(ticket))
+
+	h := &s.events
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.clock()
+	ttl := orDefault(h.ticketTTL, eventTicketTTL)
+	if h.tickets == nil {
+		h.tickets = map[[32]byte]eventTicket{}
+	}
+	for k, v := range h.tickets {
+		if !now.Before(v.expires) {
+			delete(h.tickets, k)
+		}
+	}
+	for len(h.tickets) >= eventMaxTickets {
+		var oldest [32]byte
+		var best eventTicket
+		first := true
+		for k, v := range h.tickets {
+			if first || v.expires.Before(best.expires) || (v.expires.Equal(best.expires) && v.seq < best.seq) {
+				oldest, best, first = k, v, false
+			}
+		}
+		delete(h.tickets, oldest)
+	}
+	h.ticketSeq++
+	h.tickets[sum] = eventTicket{
+		tokenSum: tokenSum,
+		as:       as,
+		expires:  now.Add(ttl),
+		seq:      h.ticketSeq,
+	}
+	return ticket, nil
+}
+
+// takeEventTicket consumes a ticket on first use and returns its record if it
+// was present and not expired.
+func (s *Service) takeEventTicket(ticket string) (eventTicket, bool) {
+	if ticket == "" || len(ticket) > 128 {
+		return eventTicket{}, false
+	}
+	sum := sha256.Sum256([]byte(ticket))
+	h := &s.events
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	t, ok := h.tickets[sum]
+	if !ok {
+		return eventTicket{}, false
+	}
+	delete(h.tickets, sum)
+	if !h.clock().Before(t.expires) {
+		return eventTicket{}, false
+	}
+	return t, true
 }
 
 func orDefault(d, def time.Duration) time.Duration {
@@ -517,12 +615,42 @@ func fingerprint(b []byte) string {
 	return hex.EncodeToString(sum[:16])
 }
 
+// handleEventTicket mints a single-use, short-lived ticket for EventSource.
+func (s *Service) handleEventTicket(c fiber.Ctx) error {
+	who := identity(c)
+	var as string
+	if who.Role == RoleAdmin && s.OSUsers != nil {
+		if v := strings.Clone(c.Get(AsHeader)); v != "" {
+			if !s.isRoom(v) {
+				return c.Status(fiber.StatusNotFound).JSON(failEnv("NOT_FOUND", "ไม่พบห้องนี้"))
+			}
+			as = v
+		}
+	}
+	tokenSum, ok := c.Locals("tokenSum").([32]byte)
+	if !ok {
+		tokenSum = sha256.Sum256([]byte(c.Get(TokenHeader)))
+	}
+	ticket, err := s.issueEventTicket(tokenSum, as)
+	if err != nil {
+		return s.fail(c, err)
+	}
+	c.Set("Cache-Control", "no-store")
+	return c.JSON(okEnv(fiber.Map{"ticket": ticket}))
+}
+
 // handleEvents serves one event stream.
 func (s *Service) handleEvents(c fiber.Ctx) error {
 	who := identity(c)
 	sc := eventScope{who: who}
 	if who.Role == RoleAdmin && s.OSUsers != nil {
-		if as := strings.Clone(c.Get(AsHeader)); as != "" {
+		var as string
+		if viaTicket, _ := c.Locals("eventTicket").(bool); viaTicket {
+			as, _ = c.Locals("eventAs").(string)
+		} else {
+			as = strings.Clone(c.Get(AsHeader))
+		}
+		if as != "" {
 			if !s.isRoom(as) {
 				return c.Status(fiber.StatusNotFound).JSON(failEnv("NOT_FOUND", "ไม่พบห้องนี้"))
 			}
@@ -531,7 +659,10 @@ func (s *Service) handleEvents(c fiber.Ctx) error {
 	}
 	es := s.openStream(sc)
 	// the stream ends when this token stops naming the same identity
-	tokenSum := sha256.Sum256([]byte(c.Get(TokenHeader)))
+	tokenSum, ok := c.Locals("tokenSum").([32]byte)
+	if !ok {
+		tokenSum = sha256.Sum256([]byte(c.Get(TokenHeader)))
+	}
 	rev := s.baseline(c.Context(), sc)
 
 	c.Set("Content-Type", "text/event-stream")
