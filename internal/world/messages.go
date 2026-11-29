@@ -114,9 +114,12 @@ func transcriptMessages(path, runtimeType string, limit int) []Message {
 	var out []Message
 	for window := start; ; window *= 4 {
 		lines := readTail(path, fi.Size(), window)
-		if runtimeType == "codexCli" {
+		switch runtimeType {
+		case "codexCli":
 			out = codexMessages(lines)
-		} else {
+		case "agyCli":
+			out = agyMessages(lines)
+		default:
 			out = claudeMessages(lines)
 		}
 		if len(out) >= limit || window >= fi.Size() || window >= 64<<20 {
@@ -260,6 +263,49 @@ func codexMessages(lines [][]byte) []Message {
 			continue
 		}
 		out = append(out, Message{Role: pl.Role, At: parseTS(ln.Timestamp), Text: text})
+	}
+	return out
+}
+
+var (
+	agyUserReqRE = regexp.MustCompile(`(?s)<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>`)
+	agyMetaTagRE = regexp.MustCompile(`(?s)<(ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>.*?</(ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>`)
+)
+
+func agyMessages(lines [][]byte) []Message {
+	var out []Message
+	for _, raw := range lines {
+		if len(raw) == 0 || (!bytes.Contains(raw, []byte(`"USER_INPUT"`)) && !bytes.Contains(raw, []byte(`"PLANNER_RESPONSE"`))) {
+			continue
+		}
+		var ln struct {
+			Source    string `json:"source"`
+			Type      string `json:"type"`
+			CreatedAt string `json:"created_at"`
+			Content   string `json:"content"`
+		}
+		if json.Unmarshal(raw, &ln) != nil || ln.Content == "" {
+			continue
+		}
+		var role, text string
+		switch {
+		case ln.Source == "USER_EXPLICIT" && ln.Type == "USER_INPUT":
+			role = "user"
+			if m := agyUserReqRE.FindStringSubmatch(ln.Content); m != nil {
+				text = m[1]
+			} else {
+				text = agyMetaTagRE.ReplaceAllString(ln.Content, "")
+			}
+		case ln.Source == "MODEL" && ln.Type == "PLANNER_RESPONSE":
+			role = "assistant"
+			text = ln.Content
+		default:
+			continue
+		}
+		if text = cleanTurn(text); text == "" {
+			continue
+		}
+		out = append(out, Message{Role: role, At: parseTS(ln.CreatedAt), Text: text})
 	}
 	return out
 }

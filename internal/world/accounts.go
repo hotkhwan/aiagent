@@ -27,14 +27,15 @@ import (
 
 // Account is one CLI's sign-in state.
 type Account struct {
-	Provider string     `json:"provider"` // claude | codex | agy
-	LoggedIn bool       `json:"loggedIn"`
-	Method   string     `json:"method,omitempty"`
-	Email    string     `json:"email,omitempty"`
-	Org      string     `json:"org,omitempty"`
-	Expires  *time.Time `json:"expiresAt,omitempty"`
-	Detail   string     `json:"detail,omitempty"`
-	Login    *LoginFlow `json:"login,omitempty"`
+	Provider        string     `json:"provider"` // claude | codex | agy
+	LoggedIn        bool       `json:"loggedIn"`
+	SharedWithAdmin bool       `json:"sharedWithAdmin,omitempty"`
+	Method          string     `json:"method,omitempty"`
+	Email           string     `json:"email,omitempty"`
+	Org             string     `json:"org,omitempty"`
+	Expires         *time.Time `json:"expiresAt,omitempty"`
+	Detail          string     `json:"detail,omitempty"`
+	Login           *LoginFlow `json:"login,omitempty"`
 }
 
 // LoginFlow is an in-progress sign-in started from the web.
@@ -78,6 +79,9 @@ func (c *Collector) loginArgv(provider, email string) (string, []string, error) 
 			}
 			args = append(args, "--email", email)
 		}
+		if roomBusinessClaude() {
+			return "env", append([]string{"-u", "CLAUDE_CODE_OAUTH_TOKEN", c.ClaudeBin()}, args...), nil
+		}
 		return c.ClaudeBin(), args, nil
 	case "codex":
 		return c.codexBin(), []string{"login", "--device-auth"}, nil
@@ -110,9 +114,28 @@ func (c *Collector) run(ctx context.Context, bin string, args ...string) (string
 	return string(b), err
 }
 
+// roomBusinessClaude reports that this non-root room instance should ignore
+// the inherited admin CLAUDE_CODE_OAUTH_TOKEN because Business Mode is on for
+// Claude (/run/aiagent-room/business.json).
+func roomBusinessClaude() bool {
+	if os.Geteuid() == 0 || os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") == "" {
+		return false
+	}
+	b, err := os.ReadFile("/run/aiagent-room/business.json")
+	if err != nil {
+		return false
+	}
+	var p BusinessPolicy
+	return json.Unmarshal(b, &p) == nil && p.Allows("claude")
+}
+
 func (c *Collector) claudeAccount(ctx context.Context) Account {
 	a := Account{Provider: "claude"}
-	out, err := c.run(ctx, c.ClaudeBin(), "auth", "status")
+	bin, args := c.ClaudeBin(), []string{"auth", "status"}
+	if roomBusinessClaude() {
+		bin, args = "env", []string{"-u", "CLAUDE_CODE_OAUTH_TOKEN", bin, "auth", "status"}
+	}
+	out, err := c.run(ctx, bin, args...)
 	var st struct {
 		LoggedIn       bool   `json:"loggedIn"`
 		AuthMethod     string `json:"authMethod"`

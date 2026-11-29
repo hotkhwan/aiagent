@@ -158,8 +158,12 @@ function nameOf (sess) {
   return sess.protected && !isUser() ? 'admin · ' + sess.displayName.replace(/\s*\(admin\)$/, '') : sess.displayName
 }
 function showMenu (role) {
-  for (const id of ['viewPM', 'viewTasks', 'accountsBtn', 'releaseBtn']) $(id).hidden = role !== 'admin'
-  if (role === 'admin') checkRelease()
+  for (const id of ['viewPM', 'viewTasks', 'releaseBtn', 'newSessBtn']) $(id).hidden = role !== 'admin'
+  // Users need the account button too so they can sign out (and sign into their
+  // own AI accounts when Business Mode is enabled).
+  $('accountsBtn').hidden = !role
+  if (role !== 'admin') { st.relChecked = false; clearTimeout(st.relTimer); return }
+  if (!st.relChecked) { st.relChecked = true; checkRelease(true) }
 }
 // a vibe user: own agents only, no PM, no task board (the server refuses both)
 function isUser () { return !!st.me && st.me.role === 'user' }
@@ -625,7 +629,7 @@ function renderComposerTargets () {
     const g = h('optgroup', { label: tr('agent ที่กำลังทำงาน') })
     for (const x of live) {
       g.append(h('option', { value: 'session:' + x.sessionId },
-        x.displayName + ' · ' + (x.messageVia === 'relay' ? 'relay' : 'agcmd ' + x.dispatchVia)))
+        x.displayName + ' · ' + (x.messageVia === 'relay' ? 'relay' : x.messageVia === 'managed' ? 'worktree' : 'agcmd ' + x.dispatchVia)))
     }
     sel.append(g)
   }
@@ -677,7 +681,7 @@ function updateComposerHint () {
   $('askMode').hidden = isUser() || !!sess
   chip.hidden = !sess
   if (sess) {
-    chip.replaceChildren(h('span', null, tr('ส่งถึง: ') + sess.displayName), h('small', null, sess.messageVia === 'relay' ? 'relay' : 'agcmd ' + sess.dispatchVia), h('button', { type: 'button', class: 'ghost', title: tr('เปลี่ยนเป็นส่งตาม workspace'), onclick: () => { back() } }, '×'))
+    chip.replaceChildren(h('span', null, tr('ส่งถึง: ') + sess.displayName), h('small', null, sess.messageVia === 'relay' ? 'relay' : sess.messageVia === 'managed' ? 'worktree' : 'agcmd ' + sess.dispatchVia), h('button', { type: 'button', class: 'ghost', title: tr('เปลี่ยนเป็นส่งตาม workspace'), onclick: () => { back() } }, '×'))
     $('askText').placeholder = tr('พิมพ์ถึง ') + sess.displayName +
       hint(tr('… (Enter ส่ง · Shift+Enter ขึ้นบรรทัด · วาง/ลากรูปได้)'), '…')
     $('askGo').disabled = sendingIn.has($('askText'))
@@ -3449,7 +3453,18 @@ $('accJump').addEventListener('click', e => {
   if (id && $(id)) $(id).scrollIntoView({ behavior: 'smooth', block: 'start' })
 })
 async function openAccounts () {
+  const user = isUser()
+  const adminBodies = ['updateBody', 'cliBody', 'tokenBody', 'vaultBody', 'envBody', 'roomBody']
+  for (const id of adminBodies) $(id).hidden = user
+  for (const b of $('accJump').querySelectorAll('[data-jump]')) {
+    b.hidden = user && b.dataset.jump !== 'accountsBody'
+  }
   $('accountsDlg').showModal()
+  if (user) {
+    st.accSig = ''
+    await drawUserAccounts()
+    return
+  }
   drawUpdate()
   await drawAccounts()
   await drawCLIs()
@@ -3457,6 +3472,42 @@ async function openAccounts () {
   await drawVault()
   await drawEnvironments()
   await drawRooms()
+}
+
+async function drawUserAccounts () {
+  clearTimeout(st.accTimer)
+  if (!$('accountsDlg').open) return
+  const me = st.me || {}
+  const biz = me.business || {}
+  const profile = h('div', { class: 'accCard' },
+    h('div', { class: 'accTop' },
+      h('b', null, (me.name || tr('บัญชีผู้ใช้'))),
+      h('span', { class: 'pill normal' }, h('i'), me.duty ? dutyLabel(me.duty) : tr('ผู้ใช้'))),
+    me.osUser ? h('p', { class: 'note' }, tr('ห้องทำงาน: ') + me.osUser) : null,
+    h('div', { class: 'accRow' },
+      h('button', { type: 'button', class: 'warn', onclick: () => $('accLogout').click() }, tr('ออกจากระบบ'))))
+  if (!biz.enabled) {
+    $('accountsBody').replaceChildren(profile,
+      h('div', { class: 'accCard' },
+        h('div', { class: 'accTop' }, h('b', null, tr('บัญชี AI'))),
+        h('p', { class: 'note' }, tr('ตอนนี้ใช้บัญชี AI ร่วมกับบัญชีที่ admin login ไว้ (ยังไม่ได้เปิด Business Mode)'))))
+    return
+  }
+  let accs
+  try { accs = (await api('/accounts')).accounts } catch (e) {
+    $('accountsBody').replaceChildren(profile, h('p', { class: 'note' }, tr('อ่านสถานะบัญชีไม่ได้: ') + e.message))
+    return
+  }
+  const sig = accs.map(accSig).join('¦')
+  if (sig !== st.accSig) {
+    st.accSig = sig
+    $('accountsBody').replaceChildren(profile, ...accs.map(accountCard).filter(Boolean),
+      h('p', { class: 'note' }, tr('Business Mode เปิดอยู่ — บัญชี AI ที่อนุญาตจะ login แยกเฉพาะห้องของคุณ ส่วนตัวที่ปิดจะใช้บัญชีที่ admin login ไว้')))
+  }
+  for (const a of accs) if (!a.sharedWithAdmin) setAccOut(a)
+  const running = accs.some(a => a.login && a.login.running)
+  if (running || st.accRunning) st.accTimer = setTimeout(drawUserAccounts, running ? 2500 : 1500)
+  st.accRunning = running
 }
 
 // ----- vault: access tokens for GitLab, GitHub and others. A value is shown to
@@ -3589,16 +3640,46 @@ async function drawRooms () {
   const on = h('input', { type: 'checkbox', id: 'roomOn' })
   on.checked = r.policy.enabled
   const pct = h('input', { type: 'number', id: 'roomPct', min: 10, max: 99, step: 1, value: r.policy.weeklyPct })
+  const biz = r.policy.business || {}
+  const bizOn = h('input', { type: 'checkbox', id: 'bizOn' })
+  bizOn.checked = !!biz.enabled
+  const bizClaude = h('input', { type: 'checkbox', id: 'bizClaude' })
+  bizClaude.checked = !!biz.claude
+  const bizCodex = h('input', { type: 'checkbox', id: 'bizCodex' })
+  bizCodex.checked = !!biz.codex
+  const bizAgy = h('input', { type: 'checkbox', id: 'bizAgy' })
+  bizAgy.checked = !!biz.agy
+  const bizSubs = h('div', { class: 'bizSubs' },
+    h('label', { class: 'remember' }, bizClaude, ' Claude Code'),
+    h('label', { class: 'remember' }, bizCodex, ' Codex'),
+    h('label', { class: 'remember' }, bizAgy, ' Gemini / Antigravity'))
+  const syncBiz = () => {
+    const off = !bizOn.checked
+    bizClaude.disabled = bizCodex.disabled = bizAgy.disabled = off
+    bizSubs.classList.toggle('off', off)
+  }
+  bizOn.addEventListener('change', syncBiz)
+  syncBiz()
   const save = async () => {
-    try { await api('/rooms', { method: 'POST', body: { enabled: on.checked, weeklyPct: Number(pct.value) } }); toast(tr('บันทึกแล้ว มีผลภายใน 1 นาที')) } catch (e) { toast(tr('ไม่สำเร็จ: ') + e.message, true) }
+    const business = { enabled: bizOn.checked, claude: bizClaude.checked, codex: bizCodex.checked, agy: bizAgy.checked }
+    try {
+      await api('/rooms', { method: 'POST', body: { enabled: on.checked, weeklyPct: Number(pct.value), business } })
+      toast(tr('บันทึกแล้ว มีผลภายใน 1 นาที'))
+    } catch (e) { toast(tr('ไม่สำเร็จ: ') + e.message, true) }
     drawRooms()
   }
-  box.replaceChildren(h('div', { class: 'accCard' },
-    h('div', { class: 'accTop' }, h('b', null, tr('Model ของห้อง user'))),
-    h('p', null, tr('ตอนนี้: ') + modelName(r.model || 'opus') + ' · ' + tr('ใช้รายสัปดาห์: ') + (r.weekly === undefined ? tr('ไม่ทราบ') : Math.round(r.weekly) + '%')),
-    h('label', { class: 'polRow' }, on, h('span', null, tr('เปลี่ยนเป็น ') + modelName(r.lowModel) + tr(' เมื่อรายสัปดาห์เกิน')), pct, h('span', null, '%')),
-    h('p', { class: 'note' }, tr('ปกติใช้ Opus รุ่นล่าสุด user เปลี่ยน model เองไม่ได้ ระบบสลับเมื่อห้องว่างและคุยต่อจากเดิม ถ้าไม่ทราบค่าจะใช้ Opus')),
-    h('div', { class: 'accRow' }, h('button', { type: 'button', class: 'pri', onclick: save }, tr('บันทึก')))))
+  box.replaceChildren(
+    h('div', { class: 'accCard' },
+      h('div', { class: 'accTop' }, h('b', null, tr('Model ของห้อง user'))),
+      h('p', null, tr('ตอนนี้: ') + modelName(r.model || 'opus') + ' · ' + tr('ใช้รายสัปดาห์: ') + (r.weekly === undefined ? tr('ไม่ทราบ') : Math.round(r.weekly) + '%')),
+      h('label', { class: 'polRow' }, on, h('span', null, tr('เปลี่ยนเป็น ') + modelName(r.lowModel) + tr(' เมื่อรายสัปดาห์เกิน')), pct, h('span', null, '%')),
+      h('p', { class: 'note' }, tr('ปกติใช้ Opus รุ่นล่าสุด user เปลี่ยน model เองไม่ได้ ระบบสลับเมื่อห้องว่างและคุยต่อจากเดิม ถ้าไม่ทราบค่าจะใช้ Opus'))),
+    h('div', { class: 'accCard' },
+      h('div', { class: 'accTop' }, h('b', null, tr('Business Mode (แยกบัญชี AI ของผู้ใช้)'))),
+      h('label', { class: 'remember' }, bizOn, ' ', tr('เปิด Business Mode ให้ผู้ใช้แยก login บัญชี AI ของตัวเองได้')),
+      bizSubs,
+      h('p', { class: 'note' }, tr('เลือกเปิด/ปิดแยกตาม AI ได้ ถ้าปิด (ทั้งหมดหรือบางตัว) ห้องผู้ใช้จะกลับไปใช้บัญชี AI ที่ admin login ไว้')),
+      h('div', { class: 'accRow' }, h('button', { type: 'button', class: 'pri', onclick: save }, tr('บันทึก')))))
 }
 // ----- the phone app: a token just made is handed over as a pairing code -----
 // Never the token itself in a QR: the code holds a one-time ticket (pair.go,
@@ -3910,11 +3991,11 @@ function waitForNewVersion (from) {
 // release is newer than this one. Installing needs no Go and no checkout: the
 // service downloads the release, checks its signature and checksums, swaps the
 // binaries and restarts. The notes are the release's own text, shown as text.
-async function checkRelease () {
+async function checkRelease (fresh) {
   clearTimeout(st.relTimer)
-  st.relTimer = setTimeout(checkRelease, 60 * 60 * 1000)
+  st.relTimer = setTimeout(() => checkRelease(false), 60 * 60 * 1000)
   let u
-  try { u = await api('/update/release') } catch (e) { return }
+  try { u = await api('/update/release' + (fresh ? '?fresh=1' : '')) } catch (e) { st.relChecked = false; return }
   const r = u.release || {}
   $('releaseDot').hidden = !r.newer
   $('releaseBtn').title = r.newer ? tr('มีเวอร์ชันใหม่: ') + r.latest : tr('เวอร์ชันใหม่ของ aiagent')
@@ -3998,7 +4079,7 @@ async function drawAccounts () {
 }
 function accSig (a) {
   const f = a.login || {}
-  return [a.provider, a.loggedIn, a.email, a.method, a.org, a.expiresAt, a.detail, !!a.login, f.running, f.needsCode, f.url, f.code].join('·')
+  return [a.provider, a.loggedIn, !!a.sharedWithAdmin, a.email, a.method, a.org, a.expiresAt, a.detail, !!a.login, f.running, f.needsCode, f.url, f.code].join('·')
 }
 const accEls = {}
 function setAccOut (a) {
@@ -4015,6 +4096,11 @@ function setAccOut (a) {
 }
 function accountCard (a) {
   const p = a.provider
+  if (a.sharedWithAdmin) {
+    return h('div', { class: 'accCard' },
+      h('div', { class: 'accTop' }, h('b', null, accountName[p] || p), h('span', { class: 'pill normal' }, h('i'), tr('ใช้บัญชีของ admin'))),
+      h('p', { class: 'note' }, tr('ไม่ได้เปิดแยกบัญชีสำหรับ AI นี้ ระบบใช้บัญชีที่ admin login ไว้')))
+  }
   const f = a.login
   if (!accEls[p]) {
     accEls[p] = {
@@ -4028,7 +4114,7 @@ function accountCard (a) {
   const { email, code, box: out } = accEls[p]
   const call = async (path, body, msg) => {
     try { await api('/accounts/' + p + '/' + path, { method: 'POST', body: body || {} }); if (msg) toast(msg) } catch (e) { toast(tr('ไม่สำเร็จ: ') + e.message, true) }
-    drawAccounts()
+    if (isUser()) drawUserAccounts(); else drawAccounts()
   }
   const start = async () => {
     const warn = p === 'codex'
@@ -4086,6 +4172,55 @@ $('helpBtn').addEventListener('click', e => { e.stopPropagation(); helpMenu() })
 document.addEventListener('click', e => { const p = document.querySelector('.helpPop'); if (p && !p.contains(e.target)) p.remove() })
 $('accountsBtn').addEventListener('click', openAccounts)
 $('releaseBtn').addEventListener('click', openRelease)
+$('newSessBtn').addEventListener('click', openNewSession)
+$('nsCancel').addEventListener('click', () => $('newSessDlg').close())
+$('newSessForm').addEventListener('submit', submitNewSession)
+
+function openNewSession () {
+  const wsSel = $('nsWs')
+  const seen = new Set()
+  const opts = []
+  for (const w of ((st.snap && st.snap.workspaces) || [])) {
+    if (!w.dirExists || seen.has(w.dir)) continue
+    seen.add(w.dir)
+    opts.push(h('option', { value: w.name }, w.name + ' (' + w.dir + ')'))
+  }
+  wsSel.replaceChildren(...(opts.length ? opts : [h('option', { value: '' }, tr('ยังไม่มี workspace'))]))
+  $('nsErr').textContent = ''
+  $('nsName').value = ''
+  $('nsPrompt').value = ''
+  $('nsWt').checked = true
+  $('nsGo').disabled = !opts.length
+  $('newSessDlg').showModal()
+}
+
+async function submitNewSession (e) {
+  e.preventDefault()
+  const btn = $('nsGo')
+  const err = $('nsErr')
+  err.textContent = ''
+  btn.disabled = true
+  try {
+    const res = await api('/sessions', {
+      method: 'POST',
+      body: {
+        workspace: $('nsWs').value,
+        provider: $('nsProv').value,
+        name: $('nsName').value.trim(),
+        worktree: $('nsWt').checked,
+        prompt: $('nsPrompt').value.trim()
+      }
+    })
+    $('newSessDlg').close()
+    toast(tr('เปิด session ') + (res.displayName || res.provider || '') + (res.branch ? ' (' + res.branch + ')' : '') + tr(' แล้ว'))
+    await poll()
+    if (res && res.sessionId) select({ kind: 'session', id: res.sessionId })
+  } catch (ex) {
+    err.textContent = ex.message || tr('เปิด session ไม่สำเร็จ')
+  } finally {
+    btn.disabled = false
+  }
+}
 $('connectBtn').addEventListener('click', openConnect)
 $('previewBtn').addEventListener('click', () => openPreview(previewRoom()))
 $('asBack').addEventListener('click', () => viewAs(''))
@@ -4319,7 +4454,9 @@ async function sendFromComposer () {
   }
   const sendId = draftSendId(ta, mode + '\n' + ws + '\n' + text)
   const sent = mode === 'mission'
-    ? await act('/missions', prov ? { provider: prov, task: text, sendId } : { workspace: ws, task: text, sendId }, r => tr('สร้างงาน ') + (r.runId || '') + tr(' ใน ') + (r.workspace || ws) + tr(' แล้ว'))
+    ? await act('/missions', prov ? { provider: prov, task: text, sendId } : { workspace: ws, task: text, sendId }, r => r.sessionId
+      ? tr('เปิด session ') + (r.provider || '') + (r.branch ? ' (' + r.branch + ')' : '') + tr(' ใน ') + (r.workspace || ws) + tr(' แล้ว')
+      : tr('สร้างงาน ') + (r.runId || '') + tr(' ใน ') + (r.workspace || ws) + tr(' แล้ว'))
     : await act('/messages', { workspace: ws, message: text, sendId }, () => tr('ส่งข้อความถึง ') + ws + tr(' แล้ว'))
   if (sent) {
     forgetSendId(ta)

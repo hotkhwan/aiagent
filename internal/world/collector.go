@@ -40,6 +40,8 @@ type Collector struct {
 	ClaudePath  string
 	CodexPath   string
 	ServiceHome string
+	// StateDir holds managed-sessions.json (defaults to DefaultStateDir()).
+	StateDir string
 	// AgyKeychain also looks for Antigravity's sign-in in the macOS login
 	// keychain (accounts.go agySignedIn); NewCollector sets it on darwin.
 	AgyKeychain bool
@@ -64,6 +66,7 @@ type Collector struct {
 	relayLooked map[string]time.Time
 
 	daemonMu    sync.Mutex
+	managedMu   sync.Mutex
 	sendLocks   sync.Map // tmux target → *sync.Mutex, see lockSend
 	daemonCache []daemonEntry
 	daemonAt    time.Time
@@ -235,8 +238,9 @@ func (c *Collector) collectLocked(ctx context.Context) Snapshot {
 	snap := Snapshot{GeneratedAt: now.UTC(), Host: host, Version: Version, Sessions: []Session{}, Runs: []Run{}, Warnings: []string{}}
 
 	pt := c.readProcTable(ctx)
+	tm := c.readTmux(ctx)
 	open := openFiles(c.ProcRoot, ".jsonl")
-	procs := codexProcesses(c.ProcRoot)
+	procs := tmuxCodexProcs(tm, codexProcesses(c.ProcRoot))
 	var reading *codexReading
 	seen := map[string]bool{}
 	at := map[string]int{}
@@ -271,9 +275,9 @@ func (c *Collector) collectLocked(ctx context.Context) Snapshot {
 	snap.Sessions = codexPresence(procs, snap.Sessions)
 	c.forgetUnseen(snap.Sessions)
 
-	tm := c.readTmux(ctx)
 	snap.Workspaces = c.workspaces(tm)
 	snap.Sessions = append(snap.Sessions, c.agySessions(ctx, tm)...)
+	snap.Sessions = c.mergeManaged(ctx, snap.Sessions, tm, pt)
 	snap.Runs = c.readRuns(tm)
 	if _, err := os.Stat(c.AgcmdPath); err != nil {
 		snap.Warnings = append(snap.Warnings, "agcmd not found at "+c.AgcmdPath+" — sending work is unavailable")
@@ -427,6 +431,8 @@ func (c *Collector) decideStop(ss *Session) {
 		return
 	}
 	switch {
+	case ss.managedTmux != "":
+		ss.StopVia = "managedStop"
 	case ss.inPane != "":
 		ss.StopVia = "agcmdRestart"
 	case ss.RuntimeType == "claudeCode" && ss.Kind == "bg" && ss.home == c.serviceHome():

@@ -137,6 +137,7 @@ type Session struct {
 	parked         bool
 	parkedJob      string
 	inPane         string
+	managedTmux    string
 }
 
 // Decision is a agcmd eng question waiting for a human.

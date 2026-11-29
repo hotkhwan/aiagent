@@ -284,8 +284,9 @@ func compileAll(ps ...string) []*regexp.Regexp {
 }
 
 var (
-	sessionPathRE = regexp.MustCompile(`^/sessions/([A-Za-z0-9-]+)`)
-	reviewPathRE  = regexp.MustCompile(`^/reviews/([A-Za-z0-9._-]+)/`)
+	sessionPathRE         = regexp.MustCompile(`^/sessions/([A-Za-z0-9-]+)`)
+	reviewPathRE          = regexp.MustCompile(`^/reviews/([A-Za-z0-9._-]+)/`)
+	userAccountActionPath = regexp.MustCompile(`^/accounts/(claude|codex|agy)/(login|code|cancel|logout)$`)
 )
 
 // userMay decides a user's request before any handler runs.
@@ -293,6 +294,20 @@ func (s *Service) userMay(c fiber.Ctx) bool {
 	path, ok := strings.CutPrefix(c.Path(), apiPrefix)
 	if !ok {
 		return false
+	}
+	// Business Mode: when the admin enables separate AI accounts on an
+	// --os-users host, room users may manage only their own room's allowed
+	// provider logins (requests forward to their own OS user instance).
+	if s.OSUsers != nil && identity(c).OSUser != "" {
+		biz := s.loadRoomPolicy().Business
+		if c.Method() == "GET" && path == "/accounts" {
+			return biz.Enabled
+		}
+		if c.Method() == "POST" {
+			if m := userAccountActionPath.FindStringSubmatch(path); m != nil {
+				return biz.Allows(m[1])
+			}
+		}
 	}
 	allowed := false
 	for _, re := range userRoutes[c.Method()] {
@@ -535,10 +550,17 @@ func (s *Service) reviewsOf(ctx context.Context, who Identity, rs []Review) []Re
 }
 
 func (s *Service) handleMe(c fiber.Ctx) error {
+	var biz *BusinessPolicy
+	if s.OSUsers != nil {
+		b := s.loadRoomPolicy().Business
+		biz = &b
+	}
 	return c.JSON(okEnv(struct {
 		Identity
-		Preview bool `json:"preview,omitempty"`
-	}{identity(c), s.OSUsers != nil && s.Preview.on()}))
+		Preview  bool            `json:"preview,omitempty"`
+		OSUsers  bool            `json:"osUsers,omitempty"`
+		Business *BusinessPolicy `json:"business,omitempty"`
+	}{identity(c), s.OSUsers != nil && s.Preview.on(), s.OSUsers != nil, biz}))
 }
 
 func (s *Service) handleTokens(c fiber.Ctx) error {

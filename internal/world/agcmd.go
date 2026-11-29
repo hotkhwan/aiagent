@@ -67,6 +67,7 @@ type tmuxState struct {
 	sessions map[string]time.Time
 	agentCmd map[string]string
 	agentPid map[string]int
+	agentCwd map[string]string
 }
 
 // agentCommands are the pane commands text may be typed into. It is an
@@ -145,7 +146,7 @@ func PaneAgent(ctx context.Context, r Runner, procRoot, cmd string, panePid int)
 }
 
 func (c *Collector) readTmux(ctx context.Context) tmuxState {
-	st := tmuxState{sessions: map[string]time.Time{}, agentCmd: map[string]string{}, agentPid: map[string]int{}}
+	st := tmuxState{sessions: map[string]time.Time{}, agentCmd: map[string]string{}, agentPid: map[string]int{}, agentCwd: map[string]string{}}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	out, err := c.Runner.Run(ctx, c.TmuxPath, "list-sessions", "-F", "#{session_name}\t#{session_activity}")
@@ -163,7 +164,7 @@ func (c *Collector) readTmux(ctx context.Context) tmuxState {
 		}
 		st.sessions[parts[0]] = at
 	}
-	out, err = c.Runner.Run(ctx, c.TmuxPath, "list-panes", "-a", "-F", "#{session_name}\t#{window_name}\t#{pane_active}\t#{pane_current_command}\t#{pane_pid}")
+	out, err = c.Runner.Run(ctx, c.TmuxPath, "list-panes", "-a", "-F", "#{session_name}\t#{window_name}\t#{pane_active}\t#{pane_current_command}\t#{pane_pid}\t#{pane_current_path}")
 	if err != nil {
 		return st
 	}
@@ -181,6 +182,9 @@ func (c *Collector) readTmux(ctx context.Context) tmuxState {
 			if pid, err := strconv.Atoi(p[4]); err == nil {
 				st.agentPid[key] = pid
 			}
+		}
+		if len(p) > 5 && p[5] != "" {
+			st.agentCwd[key] = p[5]
 		}
 	}
 	// A node pane is named by what it runs, so everything that asks whether a
@@ -561,6 +565,8 @@ func (c *Collector) Stop(ctx context.Context, sessionID string) (string, error) 
 		return "", ErrNotFound("ไม่พบ session ที่เปิดอยู่ด้วยรหัสนี้")
 	}
 	switch target.StopVia {
+	case "managedStop":
+		return "tmux kill-session " + target.managedTmux, c.stopManaged(ctx, target.managedTmux)
 	case "agcmdRestart":
 		_, err := c.agcmd(ctx, "restart", target.inPane)
 		return "agcmd restart " + target.inPane, err

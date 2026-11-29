@@ -162,6 +162,9 @@ func NewService(store *Store, col *Collector, auditor *audit.Logger) *Service {
 	if col != nil && col.TrustedRoots == nil && store != nil {
 		col.TrustedRoots = func() []string { return LoadTrustedRoots(store.dir) }
 	}
+	if col != nil && col.StateDir == "" && store != nil {
+		col.StateDir = store.dir
+	}
 	if col != nil && col.OnTrust == nil {
 		col.OnTrust = s.auditTrust
 	}
@@ -460,6 +463,7 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Post("/events/ticket", s.handleEventTicket)
 	api.Get("/events", s.handleEvents)
 	api.Get("/sessions/:id", s.handleSession)
+	api.Post("/sessions", s.handleCreateSession)
 	api.Get("/runs/:id/log", s.handleRunLog)
 	api.Post("/missions", s.handleMission)
 	api.Post("/sessions/:id/stop", s.handleStop)
@@ -695,6 +699,16 @@ func (s *Service) uploadsFor(who Identity) *uploadLimiter {
 	return l
 }
 
+func (s *Service) handleCreateSession(c fiber.Ctx) error {
+	var body CreateSessionRequest
+	if err := c.Bind().Body(&body); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(failEnv("AIAGENT_BAD_REQUEST", "ข้อมูลที่ส่งมาไม่ใช่ JSON ที่ถูกต้อง"))
+	}
+	return s.mutate(c, "aiagent.sessionCreate", []string{body.Workspace, body.Provider, body.Name, body.Prompt}, func() (any, error) {
+		return s.Collector.CreateSession(c.Context(), body)
+	})
+}
+
 func (s *Service) handleMission(c fiber.Ctx) error {
 	var body struct {
 		Workspace string `json:"workspace"`
@@ -706,6 +720,26 @@ func (s *Service) handleMission(c fiber.Ctx) error {
 	}
 	return s.mutate(c, "aiagent.mission", []string{body.Workspace, body.Provider, body.Task}, func() (any, error) {
 		runID, ws, err := s.Collector.Dispatch(c.Context(), body.Workspace, body.Provider, body.Task)
+		if err != nil && body.Workspace == "" && body.Provider != "" {
+			if ae, ok := err.(*APIError); ok && ae.Status == fiber.StatusConflict {
+				if prov := s.Collector.pickSpawnProvider(c.Context(), body.Provider); prov != "" {
+					wt := true
+					if res, serr := s.Collector.CreateSession(c.Context(), CreateSessionRequest{
+						Provider: prov,
+						Worktree: &wt,
+						Prompt:   body.Task,
+					}); serr == nil {
+						return fiber.Map{
+							"workspace": res.Workspace,
+							"sessionId": res.SessionID,
+							"workDir":   res.WorkDir,
+							"branch":    res.Branch,
+							"provider":  res.Provider,
+						}, nil
+					}
+				}
+			}
+		}
 		return fiber.Map{"runId": runID, "workspace": ws}, err
 	})
 }

@@ -46,6 +46,8 @@ func (c *Collector) decideMessage(ss *Session) {
 		return
 	}
 	switch {
+	case ss.managedTmux != "":
+		ss.MessageVia = "managed"
 	case ss.DispatchVia != "":
 		ss.MessageVia = "agcmd"
 	case ss.RuntimeType == "claudeCode" && ss.Kind == "bg" && ss.home == c.serviceHome() && shortIDPattern.MatchString(ss.jobShort()):
@@ -105,6 +107,8 @@ func (c *Collector) SendToSession(ctx context.Context, id, message string) (stri
 		return "", ErrNotFound("ไม่พบ session ที่เปิดอยู่ด้วยรหัสนี้")
 	}
 	switch target.MessageVia {
+	case "managed":
+		return "managed " + target.managedTmux, c.sendManaged(ctx, target.managedTmux, message)
 	case "agcmd":
 		return "agcmd dispatch " + target.DispatchVia, c.Message(ctx, target.DispatchVia, message)
 	case "relay":
