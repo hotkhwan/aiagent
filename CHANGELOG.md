@@ -3,6 +3,11 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v0.44.0 (2026-11-29)
+
+- fix(world,web): an admin keeps its own sessions visible to the mobile app and push (the Protected flag is now set only for non-admin callers; users still see stubs)
+- feat(world,web): the admin can set the main/PM agent's model (`POST /aiagent/api/policy/model`, admin only, audited, name validated); each workspace and session carries an optional `model`, shown in the session list and cards; Claude CLI spawns receive `--model`
+
 ## v0.43.1 (2026-11-29)
 
 - feat(assets,web): add 3 chibi AI mascot character avatars (`cx-claude`, `cx-codex`, `cx-gemini`) to the character picker
