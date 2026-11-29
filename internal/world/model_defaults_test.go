@@ -109,7 +109,7 @@ func TestModelDefaultsSeededAndLegacyPolicyLoads(t *testing.T) {
 	wantSeed := map[string]string{
 		"claudeAdmin": "claude-sonnet-5-5",
 		"claudeNew":   "claude-haiku-5-5",
-		"agy":         "gemini-4-carbon-medium",
+		"agy":         "gemini-4-hydrogen-medium",
 		"codex":       "gpt-6.1-terra",
 	}
 	for k, want := range wantSeed {
@@ -142,7 +142,7 @@ func TestModelDefaultsSeededAndLegacyPolicyLoads(t *testing.T) {
 	}
 	pol = m["details"].(map[string]any)["policy"].(map[string]any)
 	defs = pol["defaults"].(map[string]any)
-	if defs["claudeAdmin"] != "opus" || defs["claudeNew"] != "claude-haiku-5-5" || defs["agy"] != "gemini-4-carbon-medium" || defs["codex"] != "gpt-6-luna" {
+	if defs["claudeAdmin"] != "opus" || defs["claudeNew"] != "claude-haiku-5-5" || defs["agy"] != "gemini-4-hydrogen-medium" || defs["codex"] != "gpt-6-luna" {
 		t.Fatalf("migrated defaults = %+v", defs)
 	}
 	if pol["idleIdeas"] != true || pol["idleTarget"] != "docs" {
@@ -180,9 +180,9 @@ func TestModelDefaultsSpawnArgvByProviderAndRole(t *testing.T) {
 	if got := strings.Join(spawnLast(admin, "", "claude"), " "); !strings.Contains(got, "--model claude-sonnet-5-5") {
 		t.Fatalf("admin claude argv = %q, want --model claude-sonnet-5-5", got)
 	}
-	// Agy session -> agy default via --model (gemini-4-carbon-medium)
-	if got := strings.Join(spawnLast(admin, "", "agy"), " "); !strings.Contains(got, "--model gemini-4-carbon-medium") {
-		t.Fatalf("agy argv = %q, want --model gemini-4-carbon-medium", got)
+	// Agy session -> agy default via --model (gemini-4-hydrogen-medium)
+	if got := strings.Join(spawnLast(admin, "", "agy"), " "); !strings.Contains(got, "--model gemini-4-hydrogen-medium") {
+		t.Fatalf("agy argv = %q, want --model gemini-4-hydrogen-medium", got)
 	}
 	// Codex session -> codex default via -m (gpt-6.1-terra)
 	if got := strings.Join(spawnLast(admin, "", "codex"), " "); !strings.Contains(got, "-m gpt-6.1-terra") {
