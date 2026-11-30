@@ -56,6 +56,9 @@ them work through a narrow, audited channel.
 
 ### What you see
 
+- **Token use per agent**: `GET /aiagent/api/usage?days=N` totals the tokens
+  each agent used (by agent, provider, model and day) from a local ledger of
+  counters, kept 90 days; agy reports no token counts.
 - **Houses** group sessions by where they came from: a tmux/dispatcher house, a
   Claude background-daemon house, and a read-only house for sessions you
   started in a terminal or VS Code.
