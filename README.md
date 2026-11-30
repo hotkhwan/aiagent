@@ -266,10 +266,11 @@ version, including what is **not** protected, is in
 
 ### Known gaps
 
-- **The UI is English first, but only English and Thai exist.** The page opens in
-  English (Thai for a Thai browser; `?lang=th` or the EN|TH switch changes it, and a
-  saved choice wins). The code, docs and the project's own text started in Thai, so
-  some server-side reason strings are still Thai only.
+- **The page is in English, Thai, Japanese and Russian.** It opens in English (a
+  Thai, Japanese or Russian browser gets its own language; `?lang=` or the language
+  picker changes it, and a saved choice wins). The Japanese and Russian text is
+  machine translated and marked beta. The code, docs and the project's own text
+  started in Thai, so some server-side reason strings fall back to English.
 - **Codex liveness needs `/proc`.** Process discovery reads `/proc` on Linux
   and `ps` where there is none (macOS), so pid-based liveness of Claude
   sessions, the pane-ancestry check behind dispatch, `claude attach` panes and
