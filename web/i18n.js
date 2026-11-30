@@ -117,7 +117,7 @@ var EN = {
   'สำรองไว้': 'Reserved',
   'ไม่ทราบ': 'Unknown',
   // the pace of a quota window and its alerts (app.js paceLine, quotaAlertText)
-  ' นาที': ' m',
+  ' นาที': ' min',
   'รีเซ็ตใน ': 'resets in ',
   ' · ตามจังหวะนี้จะใช้ทั้งรอบประมาณ ': ' · at this pace you finish the window at about ',
   ' — เหลือให้ใช้เพิ่มได้': ' — room to use more',

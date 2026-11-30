@@ -111,6 +111,21 @@ console.log(JSON.stringify(p('under', 60, 130)))`
 	if want := "รีเซ็ตใน 3 ชม. 20 นาที · ตามจังหวะนี้จะหมดประมาณ 50 นาที ก่อนรีเซ็ต"; over.Text != want {
 		t.Errorf("over text = %q, want %q", over.Text, want)
 	}
+
+	// The server drops minutesToExhaust from the JSON when it is 0 (a plan already
+	// at 100%): `over` without it still needs a line, not silence.
+	var full struct {
+		Text string `json:"text"`
+		Cls  string `json:"cls"`
+	}
+	runQuotaJS(t, strings.Replace(body, "console.log(JSON.stringify(p('under', 60, 130)))",
+		"console.log(JSON.stringify(p('over', 999, 200, undefined)))", 1), &full)
+	if full.Cls != "pace-over" {
+		t.Errorf("over without minutesToExhaust: cls = %q, want pace-over (the line must not vanish)", full.Cls)
+	}
+	if want := "รีเซ็ตใน 3 ชม. 20 นาที · ตามจังหวะนี้จะหมดประมาณ 3 ชม. 20 นาที ก่อนรีเซ็ต"; full.Text != want {
+		t.Errorf("over without minutesToExhaust text = %q, want %q", full.Text, want)
+	}
 }
 
 func TestDurationTextReadsMinutesHoursAndDays(t *testing.T) {
