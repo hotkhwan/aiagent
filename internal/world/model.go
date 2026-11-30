@@ -194,6 +194,7 @@ type Quota struct {
 	ObservedAt       *time.Time `json:"observedAt,omitempty"`
 	PlanType         string     `json:"planType,omitempty"`
 	Source           string     `json:"source"`
+	Pace             *QuotaPace `json:"pace,omitempty"`
 }
 
 // Summary is the "today" counter row.

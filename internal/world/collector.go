@@ -421,6 +421,9 @@ func (c *Collector) collectLocked(ctx context.Context) Snapshot {
 	}
 
 	snap.Quotas = append(append(codexQuotas(reading, now), c.claudeQuotas(now)...), c.googleQuotas(now)...)
+	for i := range snap.Quotas {
+		snap.Quotas[i].Pace = quotaPace(snap.Quotas[i], now)
+	}
 	return snap
 }
 
