@@ -2864,6 +2864,7 @@ function overviewPanel () {
     h('h3', null, tr('พลังงาน AI')),
     quotas,
     quotaAdvice(),
+    isUser() ? null : usagePanel(),
     isUser() ? null : policySlot(),
     h('p', { class: 'note' }, tr('ตัวเลข quota มาจากผู้ให้บริการเท่านั้น ถ้าไม่มีข้อมูลจะแสดง “ไม่ทราบ” ไม่ประมาณเอง')),
     h('h3', null, tr('วิธีใช้')),
@@ -2881,13 +2882,137 @@ function quotaAdvice () {
       h('code', null, '"statusLine": {"type": "command", "command": "aiagent statusline"}'),
       h('p', { class: 'note' }, tr('ตัวเลขอัปเดตเมื่อมี Claude session ที่เปิดหน้าจออยู่อย่างน้อยหนึ่งตัว')))
   }
-  const worst = qs.filter(q => q.confidence === 'actual').sort((a, b) => b.usedPercent - a.usedPercent)[0]
+  // every provider's actual quota counts, not only Claude's
+  const worst = st.snap.quotas.filter(q => q.confidence === 'actual' && q.usedPercent != null).sort((a, b) => b.usedPercent - a.usedPercent)[0]
   if (!worst || worst.usedPercent < 60) return null
   if (isUser()) return null
-  const heavy = st.snap.sessions.filter(x => x.live && x.runtimeType === 'claudeCode' && /opus|fable/i.test(x.model || '') && x.messageVia)
-  return h('div', { class: 'advice warn' }, h('b', null, tr('Claude ใช้ไป ') + Math.round(worst.usedPercent) + '% (' + windowName(worst.windowMinutes) + ')'),
-    h('p', null, heavy.length ? tr('แนะนำลด agent ที่ใช้ ') + modelName('opus') + tr(' เป็น Sonnet เพื่อยืดโควตา:') : tr('ไม่มี agent ที่สั่งได้ซึ่งใช้ model ใหญ่อยู่')),
-    ...heavy.map(x => h('button', { type: 'button', class: 'ghost', onclick: () => switchModel(x, 'sonnet') }, x.displayName + ' → Sonnet')))
+  const day = loadUsage(1)
+  return h('div', { class: 'advice warn' }, h('b', null, (providerName[worst.providerId] || worst.providerId) + ' ' + tr('ใช้ไป ') + Math.round(worst.usedPercent) + '% (' + windowName(worst.windowMinutes) + ')'),
+    h('p', null, tr('agent ที่ใช้ token มากสุดใน 24 ชม. — ระบบไม่เปลี่ยน model ให้เอง')),
+    adviceBody(day, adviceRows(st.snap.quotas, day.data ? day.data.byAgent : null)))
+}
+
+// adviceBody: the agent rows of the quota card, or a line while the last day loads
+function adviceBody (day, rows) {
+  if (!day.data) return h('p', { class: 'note' }, day.error ? tr('โหลดไม่สำเร็จ') : tr('กำลังโหลด…'))
+  return rows.map(r => adviceRowNode(r))
+}
+
+function adviceRowNode (r) {
+  if (r.empty) return h('p', { class: 'note' }, tr('ยังไม่มี agent ที่ใช้ token ใน 24 ชม. ที่ผ่านมา'))
+  // the one-click switch needs a live session the box can type into; otherwise it is text only
+  const sess = r.button ? st.snap.sessions.find(x => x.sessionId === r.sid) : null
+  const canSwitch = !!(sess && sess.live && sess.messageVia)
+  return h('div', { class: 'usageRow' }, h('b', null, r.name + ' · ' + modelName(r.model) + ' · ' + tokenText(r.tokens)),
+    h('small', { class: 'note' }, canSwitch ? tr('เปลี่ยนเป็น Sonnet เพื่อยืดโควตา — กดปุ่มเองเท่านั้น') : tr('ลองใช้ model เล็กลง หรือส่งงานให้ agent ที่ไม่ค่อยใช้')),
+    canSwitch ? h('button', { type: 'button', class: 'ghost', onclick: () => switchModel(sess, 'sonnet') }, sess.displayName + ' → Sonnet') : null)
+}
+
+// tokenText: a token count as the usage panel shows it: 999, 1.2k, 12.3k, 4.5M
+function tokenText (n) {
+  const v = Math.max(0, Math.round(Number(n) || 0))
+  if (v < 1000) return String(v)
+  if (v < 1e6) return (v / 1e3).toFixed(1) + 'k'
+  return (v / 1e6).toFixed(1) + 'M'
+}
+
+// tokensOf: input plus output tokens; the cache count is shown apart, not added in
+function tokensOf (r) { return (Number(r && r.in) || 0) + (Number(r && r.out) || 0) }
+
+// topUsers: the n rows with the most tokens, largest first
+function topUsers (rows, n) {
+  return (Array.isArray(rows) ? rows.slice() : []).sort((a, b) => tokensOf(b) - tokensOf(a)).slice(0, n)
+}
+
+// adviceRows: the agents the quota card names, or [] when no provider's actual
+// quota is at 60% used or more. The card never changes a model: a row only
+// names the agent, and the button (Claude opus/fable only) is pressed by a person.
+function adviceRows (quotas, byAgent) {
+  if (!(quotas || []).some(q => q && q.confidence === 'actual' && q.usedPercent >= 60)) return []
+  const top = topUsers(byAgent, 3)
+  if (!top.length) return [{ empty: true }]
+  return top.map(r => ({
+    sid: r.sid,
+    name: r.name || r.sid,
+    model: r.model || '',
+    prov: r.prov,
+    tokens: tokensOf(r),
+    button: r.prov === 'anthropic' && /opus|fable/i.test(r.model || ''),
+    empty: false
+  }))
+}
+
+// Token use per agent, from GET /usage?days=N. A fetch is kept 60 seconds per
+// period; while one is in flight the same period is not asked again. The panel
+// shows the period the grown-up picks; the advice always reads the last day.
+const usageCache = {}
+const usageTtlMs = 60000
+let usageDays = 7
+
+function usageKey (days) { return 'days=' + Number(days) }
+
+function loadUsage (days) {
+  const key = usageKey(days)
+  const old = usageCache[key]
+  if (old && (old.loading || Date.now() - old.at < usageTtlMs)) return old
+  const entry = { at: 0, data: old ? old.data : null, error: false, loading: true }
+  usageCache[key] = entry
+  api('/usage?days=' + days).then(
+    data => { entry.data = data; entry.error = false },
+    () => { entry.error = true }
+  ).then(() => { entry.loading = false; entry.at = Date.now(); render() })
+  return entry
+}
+
+// usagePanel: token use per agent for the chosen period. Estimates from the
+// agents' transcripts, never a bill; Antigravity has no token numbers at all.
+function usagePanel () {
+  const pick = [1, 7, 30].map(d => h('button', { type: 'button', class: d === usageDays ? 'pri' : 'ghost', onclick: () => { usageDays = d; render() } }, String(d)))
+  const entry = loadUsage(usageDays)
+  return [
+    h('h3', null, tr('การใช้ token')),
+    h('div', { class: 'modelRow' }, h('small', { class: 'note' }, tr('ช่วง (วัน)')), ...pick),
+    ...(entry.data ? usageContent(entry.data) : [h('p', { class: 'note' }, entry.error ? tr('โหลดไม่สำเร็จ') : tr('กำลังโหลด…'))]),
+    h('p', { class: 'note' }, tr('ตัวเลขเป็นค่าประมาณจาก transcript ของ agent ไม่ใช่ใบแจ้งหนี้')),
+    ...notCountedNote(entry.data)
+  ]
+}
+
+function usageContent (data) {
+  const t = data.totals || {}
+  const agents = topUsers(data.byAgent, 8)
+  const max = agents.length ? tokensOf(agents[0]) : 0
+  const days = Array.isArray(data.byDay) ? data.byDay : []
+  const dayMax = Math.max(1, ...days.map(tokensOf))
+  return [
+    h('div', { class: 'usageRow' }, h('b', null, tr('รวม') + ' ' + tokenText(tokensOf(t))), h('small', { class: 'note' }, tr('เข้า') + ' ' + tokenText(t.in) + ' · ' + tr('ออก') + ' ' + tokenText(t.out) + ' · ' + tr('แคช') + ' ' + tokenText(t.cache))),
+    h('p', { class: 'note' }, (data.byProvider || []).map(p => (providerName[p.prov] || p.prov) + ' ' + tokenText(tokensOf(p))).join(' · ')),
+    ...(agents.length ? agents.map(r => agentRowNode(r, max)) : [h('p', { class: 'note' }, tr('ยังไม่มีการใช้ token ในช่วงนี้'))]),
+    days.length ? h('div', null, h('small', { class: 'note' }, tr('รายวัน')), usageStrip(days, dayMax)) : null
+  ]
+}
+
+function agentRowNode (r, max) {
+  const fill = h('div', { class: 'fill' })
+  fill.style.width = (max > 0 ? Math.round(tokensOf(r) / max * 100) : 0) + '%'
+  return h('div', { class: 'quota' }, h('span', null, r.name + ' · ' + modelName(r.model)), h('b', null, tokenText(tokensOf(r))), h('div', { class: 'track' }, fill),
+    h('small', { class: 'note' }, tr('เข้า') + ' ' + tokenText(r.in) + ' · ' + tr('ออก') + ' ' + tokenText(r.out) + ' · ' + tr('ใช้ล่าสุด') + ' ' + ago(r.lastAt)))
+}
+
+function usageStrip (days, dayMax) {
+  const bars = days.map(d => {
+    const bar = h('div', { class: 'usageDay', title: d.day + ' · ' + tokenText(tokensOf(d)) })
+    bar.style.height = Math.max(4, Math.round(tokensOf(d) / dayMax * 100)) + '%'
+    return bar
+  })
+  return h('div', { class: 'usageStrip' }, bars)
+}
+
+function notCountedNote (data) {
+  const list = data && Array.isArray(data.notCounted) ? data.notCounted : []
+  if (!list.length) return []
+  const names = list.map(p => providerName[p] || p.charAt(0).toUpperCase() + p.slice(1)).join(', ')
+  return [h('p', { class: 'note' }, tr('ไม่มีตัวเลข token จาก') + ' ' + names + ' ' + tr('— มีแค่เปอร์เซ็นต์ quota'))]
 }
 
 // durationText: minutes as "35 นาที", "2 ชม. 10 นาที" or "3 วัน 4 ชม."
