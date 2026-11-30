@@ -305,12 +305,16 @@ version, including what is **not** protected, is in
 
 ## Support the project
 
-If AI Agent World helps you, consider giving the repository a star,
-sharing feedback, or sponsoring open-source development.
+The server, the web page and the code are free and open source (Apache-2.0),
+and they stay that way. If AI Agent World helps you and you would like to support
+us, you can do it in two optional ways:
 
-[Become a sponsor](https://github.com/sponsors/hotkhwan)
+- **Use the iOS app.** It is how we hope to earn something from this project: the
+  app is a convenience on top of the open-source server, and its paid add-ons are
+  planned, not on sale yet. You never need it to use everything else here.
+- **Sponsor open-source development:** [become a sponsor](https://github.com/sponsors/hotkhwan).
 
-Sponsorship is optional.
+A star, feedback, or telling us what got in your way also helps. All of it is optional.
 
 ## More documentation
 
