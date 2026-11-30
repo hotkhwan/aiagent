@@ -1341,7 +1341,10 @@ var EN = {
   'ใช้โหมดปลอดภัยของแต่ละ CLI เท่านั้น (ไม่ปิด sandbox) · session ที่รันอยู่ไม่เปลี่ยน · ปิดแล้วจะใช้ค่าเริ่มต้นของ CLI': 'Only each CLI\'s safe mode (sandbox stays on) · running sessions are unchanged · when off the CLI\'s own default applies'
 }
 
-var LANG = 'th'
+// English first; a Thai browser gets Thai. A choice saved in this browser wins
+// over both, so nobody who picked a language is moved.
+var LANG = 'en'
+if (/^th\b/i.test(navigator.language || '')) LANG = 'th'
 try {
   var saved = localStorage.getItem(LANG_KEY)
   if (saved === 'en' || saved === 'th') LANG = saved

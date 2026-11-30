@@ -29,7 +29,8 @@ One person. Many agents. One world.
 > (`go test ./...`) and are in daily use by their author on macOS and Linux
 > machines. The security model below is real and tested and has had a review of
 > its own releases, but it has **not** had an outside audit, it is maintained
-> by one person, and the UI defaults to Thai. See [Known gaps](#known-gaps).
+> by one person, and its Thai-language heritage still shows in places. See
+> [Known gaps](#known-gaps).
 
 ## Why AI Agent World
 
@@ -265,8 +266,10 @@ version, including what is **not** protected, is in
 
 ### Known gaps
 
-- **The UI is Thai first.** It ships Thai and English (`web/i18n.js`, `?lang=en`
-  or the TH|EN switch); server-side reason strings are still Thai only.
+- **The UI is English first, but only English and Thai exist.** The page opens in
+  English (Thai for a Thai browser; `?lang=th` or the EN|TH switch changes it, and a
+  saved choice wins). The code, docs and the project's own text started in Thai, so
+  some server-side reason strings are still Thai only.
 - **Codex liveness needs `/proc`.** Process discovery reads `/proc` on Linux
   and `ps` where there is none (macOS), so pid-based liveness of Claude
   sessions, the pane-ancestry check behind dispatch, `claude attach` panes and
