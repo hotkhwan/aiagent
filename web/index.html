@@ -34,10 +34,15 @@
   </nav>
   <div class="energy" id="energy" aria-live="polite"></div>
   <div class="conn" id="conn" aria-live="polite">กำลังเชื่อมต่อ…</div>
-  <!-- The label is the language you would switch TO. app.js sets it after
-       i18n.js has captured the shell, so the capture never sees it. -->
+  <!-- app.js sets the value after i18n.js has captured the shell, so the
+       capture never sees the option labels. -->
   <button type="button" class="ghost" id="helpBtn" aria-label="คู่มือ" title="คู่มือและสไลด์ (PDF)">?</button>
-  <button type="button" class="ghost lang" id="langBtn" aria-label="Language / ภาษา">EN</button>
+  <select class="ghost lang" id="langBtn" aria-label="Language / ภาษา / 言語 / Язык">
+    <option value="en">English</option>
+    <option value="th">ไทย</option>
+    <option value="ja">日本語</option>
+    <option value="ru">Русский</option>
+  </select>
   <div id="asBar" class="asBar" hidden><span>กำลังดูห้องของ</span> <b id="asName"></b> <button type="button" class="ghost" id="asBack">กลับห้อง admin</button></div>
   <button type="button" class="ghost" id="previewBtn" hidden title="หน้าที่ agent ของห้องกำลังสร้าง">🖥 พรีวิว</button>
   <button type="button" class="ghost" id="newSessBtn" hidden title="เปิด session ใหม่พร้อม git worktree">+ เปิด session</button>
@@ -241,6 +246,8 @@
 
 <!-- i18n.js first: it captures the Thai in the markup above as its own keys,
      and that has to happen before app.js starts changing the DOM. -->
+<script src="/aiagent/i18n_ja.js"></script>
+<script src="/aiagent/i18n_ru.js"></script>
 <script src="/aiagent/i18n.js"></script>
 <script src="/aiagent/app.js"></script>
 </body>
