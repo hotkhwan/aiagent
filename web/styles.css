@@ -163,6 +163,8 @@ select.ghost.lang { color: inherit; font: inherit; appearance: auto; background:
 .quota { display: grid; grid-template-columns: 1fr auto; gap: 4px; font-size: 13px }
 .track { grid-column: 1 / -1; height: 8px; border-radius: 4px; background: var(--sky); overflow: hidden }
 .fill { height: 100%; border-radius: 4px; background: var(--brand) }
+.pace { grid-column: 1 / -1; font-size: 12px }
+.pace.pace-under { color: var(--brand) } .pace.pace-on { color: var(--amber) } .pace.pace-over { color: var(--rose) }
 .answer { display: flex; gap: 8px }
 .answer input { flex: 1; min-width: 0; background: var(--sky); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px }
 
