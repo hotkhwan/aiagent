@@ -99,6 +99,10 @@ codes and other secrets out of the report; describe how to obtain them instead. 
   command line of a watched job can itself contain a credential.
 - Redaction is pattern-based. It is a strong second line of defence, not a
   guarantee: assume anything an agent prints could in principle reach the page.
+- **The token ledger** (`usage-ledger.jsonl` in the state dir, `0600`, kept 90
+  days) holds counters only: per session, the change in input, output and cached
+  tokens, with its provider, model, name and room. It never holds a message, a
+  prompt or a path, and it never leaves the machine.
 - **Phone notifications** (`internal/world/push.go`) go through a relay
   (`--push-relay`, default `https://aiagent-push.hotkhwan.workers.dev`;
   `--push-relay off` turns them off). Per item the relay receives the
