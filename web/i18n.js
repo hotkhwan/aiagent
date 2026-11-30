@@ -116,6 +116,17 @@ var EN = {
   'วิกฤต': 'Critical',
   'สำรองไว้': 'Reserved',
   'ไม่ทราบ': 'Unknown',
+  // the pace of a quota window and its alerts (app.js paceLine, quotaAlertText)
+  ' นาที': ' m',
+  'รีเซ็ตใน ': 'resets in ',
+  ' · ตามจังหวะนี้จะใช้ทั้งรอบประมาณ ': ' · at this pace you finish the window at about ',
+  ' — เหลือให้ใช้เพิ่มได้': ' — room to use more',
+  ' · ตามจังหวะนี้จะหมดประมาณ ': ' · at this pace you run out about ',
+  ' ก่อนรีเซ็ต': ' before the reset',
+  ' · รอบ ': ' · window ',
+  ' · เหลือ ': ' · left ',
+  ' · ตามจังหวะนี้จะหมดก่อนรีเซ็ต': ' · at this pace you run out before the reset',
+  ' · รีเซ็ตใน ': ' · resets in ',
   // switching a session's mode with Shift+Tab (app.js modeSwitch)
   'สลับโหมด (Shift+Tab)': 'Switch mode (Shift+Tab)',
   'ส่ง Shift+Tab เข้า session นี้ครั้งเดียว': 'Send Shift+Tab to this session once',
