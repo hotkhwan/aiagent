@@ -3,6 +3,15 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.3.0 (2026-11-30)
+
+- feat(web): the page opens in English (a Thai, Japanese or Russian browser gets its own language; a saved choice always wins). Japanese and Russian are new, machine translated and marked beta, with a language picker in the header. Dates and times follow the page language.
+- feat(quota): each quota window shows how long until the reset and where the current pace ends (a straight line from the window start, "at this pace", not a forecast), and the page warns once when a quota drops below 40% or 15% left or is on pace to run out before the reset.
+- feat(usage): a ledger of token use per agent (counters only, kept 90 days in the state dir, mode 0600) and `GET /usage?days=N` (admin); the AI energy panel shows the use per agent, provider and day. Claude counts come from live sessions' transcripts, Codex from its rollout; Antigravity has no token numbers. The numbers are estimates, not a bill.
+- feat(web): the quota advice now covers every provider at 60% used or more and names the agents using the most tokens in the last 24 hours. It only recommends: a model is never changed on its own (a person presses the button).
+- fix(install): the installer finds Homebrew's keg-only `openssl@3`, so a Mac can verify the release signature after `brew install openssl@3`.
+- docs: the README says the open-source part stays free and the iOS app is the optional way to support the project; the pricing table is gone (paid add-ons are planned, not on sale).
+
 ## v1.2.0 (2026-11-30)
 
 - feat(push): a notification on the phone now carries a short text (at most 80 characters): the agent's question for an answer, the chat's title for a waiting or finished turn. The relay and Apple's or Google's push service see it and the lock screen shows it; a phone with "hide names" on is sent none. Never a token, never a full message, never a question's options. `docs/APP_PRIVACY.md`, `docs/SECURITY.md` and the README say so.
