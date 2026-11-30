@@ -3,6 +3,11 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.2.0 (2026-11-30)
+
+- feat(push): a notification on the phone now carries a short text (at most 80 characters): the agent's question for an answer, the chat's title for a waiting or finished turn. The relay and Apple's or Google's push service see it and the lock screen shows it; a phone with "hide names" on is sent none. Never a token, never a full message, never a question's options. `docs/APP_PRIVACY.md`, `docs/SECURITY.md` and the README say so.
+- docs: the phone app runs on iPhone and iPad (README); the app's privacy policy, terms and support page no longer mention Android or Google Play.
+
 ## v1.1.0 (2026-11-30)
 
 - feat(world,packaging): the admin's "start in auto-approve mode" switch now reaches the room launchers on a Linux server with rooms: the service publishes it as `/run/aiagent-room/autoapprove` (`1` or `0`, written atomically at startup and on every change), `agent-loop.sh` (a room's Claude Code) and `agent-box.sh` (Codex and Antigravity, including resume and continue) read it at each start, and while it is off no auto-approve flag is passed and the Shift+Tab step toward auto mode is skipped; a missing or unreadable file keeps the old behaviour (on); a running session keeps its mode. New docs: `docs/AUTO_APPROVE.md` (what the switch covers and its limits) and `docs/QUOTA_RUNBOOK.md`. This closes the known limit listed in v1.0.0.
