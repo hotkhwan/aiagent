@@ -332,6 +332,7 @@ func TestOnlyTheListedRoutesAnswerWithoutAToken(t *testing.T) {
 	public := map[string]bool{
 		"GET /": true, "GET /aiagent": true, "GET /aiagent/": true,
 		"GET /aiagent/i18n.js": true, "GET /aiagent/app.js": true, "GET /aiagent/styles.css": true,
+		"GET /aiagent/i18n_ja.js": true, "GET /aiagent/i18n_ru.js": true,
 		"GET /aiagent/manifest.webmanifest": true, "GET /aiagent/assets/:name": true, "GET /aiagent/fonts/:name": true,
 		"GET /aiagent/review-view/:ticket": true,
 		"POST /aiagent/pair":               true,
