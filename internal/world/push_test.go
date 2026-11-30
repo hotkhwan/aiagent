@@ -298,3 +298,83 @@ func TestPushItemsCarryTheAgentsCharacter(t *testing.T) {
 		t.Fatalf("the default must match the web's hash")
 	}
 }
+
+func TestPushTextIsAShortPlainLine(t *testing.T) {
+	eighty := strings.Repeat("ก", 80)
+	eightyOne := strings.Repeat("ก", 81)
+	cases := []struct{ name, in, want string }{
+		{"empty stays empty", "", ""},
+		{"spaces only is empty", " \t\n ", ""},
+		{"newlines and tabs collapse", "Deploy\n\nthe\tapp?", "Deploy the app?"},
+		{"control characters go", "a\x00b\x07c", "abc"},
+		{"thai is counted in runes", "ทำอะไรต่อดี", "ทำอะไรต่อดี"},
+		{"emoji is one rune", "🍼 ok", "🍼 ok"},
+		{"exactly 80 runes is kept", eighty, eighty},
+		{"81 runes is cut to 79 and an ellipsis", eightyOne, strings.Repeat("ก", 79) + "…"},
+	}
+	for _, c := range cases {
+		if got := pushText(c.in); got != c.want {
+			t.Errorf("%s: pushText(%q) = %q, want %q", c.name, c.in, got, c.want)
+		}
+	}
+	if n := len([]rune(pushText(strings.Repeat("🍼", 200)))); n != 80 {
+		t.Errorf("a long emoji text is %d runes, want 80", n)
+	}
+}
+
+func TestPushItemsCarryAShortText(t *testing.T) {
+	snap := Snapshot{Sessions: []Session{
+		{SessionID: "aaaa1111", DisplayName: "exampleapp", Title: "Ship it", Prompt: &Prompt{Question: "Deploy\nnow?", Options: []PromptOption{{N: 1, Label: "Yes"}}}},
+		{SessionID: "bbbb2222", DisplayName: "pm", Title: "Billing review", AgentState: "blocked"},
+		{SessionID: "cccc3333", DisplayName: "same", Title: "same", AgentState: "blocked"},
+	}}
+	reviews := []Review{{ID: "r1", Title: "Title screen", Status: "open"}}
+	got := map[string]PushItem{}
+	for _, it := range pushItems(snap, reviews) {
+		got[it.Ref] = it
+	}
+	if it := got["aaaa1111"]; it.Text != "Deploy now?" {
+		t.Errorf("answer text = %q, want the question only", it.Text)
+	}
+	if it := got["bbbb2222"]; it.Text != "Billing review" {
+		t.Errorf("waiting text = %q, want the chat title", it.Text)
+	}
+	if it := got["cccc3333"]; it.Text != "" {
+		t.Errorf("a title equal to the name must be dropped, got %q", it.Text)
+	}
+	if it := got["r1"]; it.Text != "" {
+		t.Errorf("review text = %q, want empty", it.Text)
+	}
+}
+
+func TestPushSendsTheTextAndQuietSendsNone(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.store.Enable("test")
+	_, user, _ := e.store.AddUser("nok", "")
+	relay := newFakeRelay(t)
+	e.svc.PushRelay = relay.srv.URL
+	cur := []PushItem{}
+	e.svc.pushSource = func(context.Context, Identity) ([]PushItem, error) { return cur, nil }
+	e.svc.addPushDevice(handleA, admin)
+	e.svc.addPushDeviceQuiet(handleB, user, true)
+	ctx := context.Background()
+	e.svc.PushTick(ctx) // seen
+	cur = []PushItem{{Kind: "answer", Key: "a|3", Name: "job", Text: "Ship?", Ref: "s3"}}
+	e.svc.PushTick(ctx)
+	got := relay.take()
+	if len(got) != 2 {
+		t.Fatalf("sent %v", got)
+	}
+	for _, m := range got {
+		switch m["handle"] {
+		case handleA:
+			if m["text"] != "Ship?" || m["name"] != "job" {
+				t.Fatalf("an open phone gets the text: %v", m)
+			}
+		case handleB:
+			if text, ok := m["text"]; !ok || text != "" || m["name"] != "" {
+				t.Fatalf("a quiet phone gets an empty text and no name: %v", m)
+			}
+		}
+	}
+}

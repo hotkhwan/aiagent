@@ -11,8 +11,9 @@ what the app handles and where it goes.
 - The app has **no account with us** and sends **nothing to us**: no analytics,
   no tracking, no advertising, no crash reports.
 - Your conversations, pictures and voice notes go **only to your own server**.
-- Notifications pass through a small relay that sees a session's name and never
-  your token or your conversation.
+- Notifications pass through a small relay that sees a session's name and a
+  short text (at most 80 characters) of what the agent asks or the chat's title,
+  shown on your lock screen. It never sees your token or a full message.
 
 ## What the app stores on your phone
 
@@ -49,9 +50,14 @@ Google Firebase Cloud Messaging, which delivers through Apple Push Notification
 service. The relay stores, for each registration: the device's push
 token, the platform, and the server address. Your server then sends the relay,
 per notification: the registration handle, the kind (answer / instructions /
-review / finished), the session or page **name**, and its id. **No access token
-and no conversation text** is sent. Notifications can be turned off in the
-phone's settings; removing a profile withdraws its registration.
+review / finished), the session or page **name**, a short **text** (at most 80
+characters), and its id. The text is the agent's question (never its answer
+options) or the chat's title; a review sends no text. The relay and Apple's or
+Google's push services also see that short text, which is shown on your lock
+screen. **Never your access token and never a full message or a page's
+contents** is sent. In the app, the "hide names" setting sends no name and no
+text. Notifications can be turned off in the phone's settings; removing a
+profile withdraws its registration.
 
 ## Voice and pictures
 
