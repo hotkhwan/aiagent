@@ -174,7 +174,7 @@ function isUser () { return !!st.me && st.me.role === 'user' }
 function authHeaders (as) { as = st.as || as; return as ? { 'X-Aiagent-Token': st.token, 'X-Aiagent-As': as } : { 'X-Aiagent-Token': st.token } }
 function viewAs (name) {
   st.as = name
-  st.snap = null; st.accSig = ''; st.models = null; st.sel = null
+  st.snap = null; quotaBaseline = null; st.accSig = ''; st.models = null; st.sel = null
   st.tasks = undefined; st.pm = undefined; st.policy = undefined; st.revAt = 0; st.taskDetailFor = ''
   $('asBar').hidden = !name
   $('asName').textContent = name
@@ -267,6 +267,7 @@ async function poll () {
     }
     st.snap = await api('/snapshot')
     st.lastOk = Date.now()
+    noteQuotaAlerts()
     if (!st.revAt || Date.now() - st.revAt > 10000) {
       st.revAt = Date.now()
       try { st.reviews = (await api('/reviews')).reviews || [] } catch (e) { /* keep */ }
@@ -396,6 +397,7 @@ async function refreshSnapshot () {
   try {
     st.snap = await api('/snapshot')
     st.lastOk = Date.now()
+    noteQuotaAlerts()
     render()
   } catch (e) {
     if (e.message === 'auth') return
@@ -2847,9 +2849,11 @@ function overviewPanel () {
     }
     const right = q.confidence === 'actual' ? tr('ใช้ไป ') + Math.round(q.usedPercent) + '%' : (q.confidence === 'stale' ? tr('รีเซ็ตแล้ว') : tr('ไม่ทราบ'))
     const note = q.confidence === 'actual'
-      ? tr('รอบ') + windowName(q.windowMinutes) + (q.resetsAt ? tr(' · รีเซ็ต ') + new Date(q.resetsAt).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' }) : '') + tr(' · อ่านเมื่อ ') + ago(q.observedAt)
+      ? tr('รอบ') + windowName(q.windowMinutes) + (q.resetsAt ? tr(' · รีเซ็ต ') + new Date(q.resetsAt).toLocaleString(localeTag(), { dateStyle: 'short', timeStyle: 'short' }) : '') + tr(' · อ่านเมื่อ ') + ago(q.observedAt)
       : q.source
-    return h('div', { class: 'quota' }, h('span', null, (providerName[q.providerId] || q.providerId) + (q.planType ? ' · ' + q.planType : '')), h('b', null, right), h('div', { class: 'track' }, fill), h('small', { class: 'note' }, note))
+    const pace = q.confidence === 'actual' ? paceLine(q) : null
+    return h('div', { class: 'quota' }, h('span', null, (providerName[q.providerId] || q.providerId) + (q.planType ? ' · ' + q.planType : '')), h('b', null, right), h('div', { class: 'track' }, fill), h('small', { class: 'note' }, note),
+      pace ? h('small', { class: 'pace ' + pace.cls }, pace.text) : null)
   })
   return [
     ...pmOverview(),
@@ -2884,6 +2888,88 @@ function quotaAdvice () {
   return h('div', { class: 'advice warn' }, h('b', null, tr('Claude ใช้ไป ') + Math.round(worst.usedPercent) + '% (' + windowName(worst.windowMinutes) + ')'),
     h('p', null, heavy.length ? tr('แนะนำลด agent ที่ใช้ ') + modelName('opus') + tr(' เป็น Sonnet เพื่อยืดโควตา:') : tr('ไม่มี agent ที่สั่งได้ซึ่งใช้ model ใหญ่อยู่')),
     ...heavy.map(x => h('button', { type: 'button', class: 'ghost', onclick: () => switchModel(x, 'sonnet') }, x.displayName + ' → Sonnet')))
+}
+
+// durationText: minutes as "35 นาที", "2 ชม. 10 นาที" or "3 วัน 4 ชม."
+function durationText (minutes) {
+  const m = Math.max(0, Math.round(Number(minutes) || 0))
+  if (m < 60) return m + tr(' นาที')
+  if (m < 1440) return Math.floor(m / 60) + tr(' ชม.') + (m % 60 ? ' ' + (m % 60) + tr(' นาที') : '')
+  const h = Math.floor((m % 1440) / 60)
+  return Math.floor(m / 1440) + tr(' วัน') + (h ? ' ' + h + tr(' ชม.') : '')
+}
+
+// paceLine: one line under a quota saying when the window resets and whether the
+// current pace uses the window up or runs out early. Null when there is no pace.
+function paceLine (q) {
+  const p = q && q.pace
+  if (!p) return null
+  const reset = tr('รีเซ็ตใน ') + durationText(p.minutesToReset)
+  if (p.state === 'under') return { text: reset + tr(' · ตามจังหวะนี้จะใช้ทั้งรอบประมาณ ') + Math.round(p.projectedPercent) + '%' + tr(' — เหลือให้ใช้เพิ่มได้'), cls: 'pace-under' }
+  if (p.state === 'on') return { text: reset + tr(' · ตามจังหวะนี้จะใช้ทั้งรอบประมาณ ') + Math.round(p.projectedPercent) + '%', cls: 'pace-on' }
+  if (p.state === 'over' && typeof p.minutesToExhaust === 'number') {
+    const early = Math.max(1, Math.round(p.minutesToReset - p.minutesToExhaust))
+    return { text: reset + tr(' · ตามจังหวะนี้จะหมดประมาณ ') + durationText(early) + tr(' ก่อนรีเซ็ต'), cls: 'pace-over' }
+  }
+  return null
+}
+
+// localeTag: the language tag for dates and times, from the page language
+function localeTag () {
+  return { th: 'th-TH', ja: 'ja-JP', ru: 'ru-RU' }[currentLang()] || 'en-GB'
+}
+
+// quotaBandCrossings: which quota alerts a new snapshot raises. prev is the
+// baseline from the last snapshot (null on the first). Each quota keeps one flag
+// per alert: it is set when the alert fires and cleared only on recovery, so a
+// value that stays low raises one alert, not one per poll. A quota seen for the
+// first time, or a window reset (remaining jumps up), sets the baseline silently.
+function quotaBandCrossings (prev, quotas) {
+  const next = {}
+  const events = []
+  for (const q of quotas || []) {
+    if (!q || q.confidence !== 'actual' || q.remainingPercent == null) continue
+    const key = q.providerId + '|' + q.windowMinutes
+    const rem = q.remainingPercent
+    const state = q.pace ? q.pace.state : undefined
+    const old = prev && prev[key]
+    // a rise of 20 points or more is a new window; a small rise is not
+    if (!old || rem > old.remaining + 20) {
+      next[key] = { remaining: rem, fired: { low40: rem <= 40, low15: rem <= 15, over: state === 'over' } }
+      continue
+    }
+    const fired = Object.assign({}, old.fired)
+    if (rem > 45) fired.low40 = false
+    if (rem > 20) fired.low15 = false
+    if (state === 'under' || state === 'on') fired.over = false
+    const event = (kind) => ({ key, providerId: q.providerId, windowMinutes: q.windowMinutes, kind, remainingPercent: rem, pace: q.pace })
+    if (rem <= 15 && !fired.low15) { fired.low15 = true; events.push(event('low15')) }
+    if (state === 'over' && !fired.over) { fired.over = true; events.push(event('over')) }
+    if (rem <= 40 && !fired.low40) { fired.low40 = true; events.push(event('low40')) }
+    next[key] = { remaining: rem, fired }
+  }
+  return { events, next }
+}
+
+// quotaAlertText: the toast for one alert, naming the plan and the window
+function quotaAlertText (ev) {
+  const head = (providerName[ev.providerId] || ev.providerId) + tr(' · รอบ ') + windowName(ev.windowMinutes)
+  const reset = ev.pace && typeof ev.pace.minutesToReset === 'number' ? tr(' · รีเซ็ตใน ') + durationText(ev.pace.minutesToReset) : ''
+  if (ev.kind === 'over') return head + tr(' · ตามจังหวะนี้จะหมดก่อนรีเซ็ต') + reset
+  return head + tr(' · เหลือ ') + Math.round(ev.remainingPercent) + '%' + reset
+}
+
+// quotaBaseline is the last snapshot's quota readings, as quotaBandCrossings keeps them
+let quotaBaseline = null
+// noteQuotaAlerts raises the quota alerts of a new snapshot: at most two, the most
+// urgent last, because toast() shows one banner and the last call is the one on screen
+function noteQuotaAlerts () {
+  if (!st.snap) return
+  const r = quotaBandCrossings(quotaBaseline, st.snap.quotas)
+  quotaBaseline = r.next
+  const rank = { low15: 0, over: 1, low40: 2 }
+  const urgent = r.events.slice().sort((a, b) => rank[a.kind] - rank[b.kind]).slice(0, 2)
+  for (const ev of urgent.reverse()) toast(quotaAlertText(ev), true)
 }
 
 function modelName (id) {
