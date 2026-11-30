@@ -26,11 +26,12 @@ func TestJapaneseAndRussianFilesLoadBeforeI18n(t *testing.T) {
 func TestLanguageFilesDefineOnlyTheirGlobals(t *testing.T) {
 	for _, c := range []struct{ name, prefix string }{{"i18n_ja.js", "JA"}, {"i18n_ru.js", "RU"}} {
 		js := readWebFile(t, c.name)
-		if !strings.Contains(js, "var "+c.prefix+" = {}") {
-			t.Errorf("%s must define var %s = {}", c.name, c.prefix)
+		// an empty table is `= {}`; the generated, filled one opens `= {` and a newline
+		if !strings.Contains(js, "var "+c.prefix+" = {") {
+			t.Errorf("%s must define var %s = {...}", c.name, c.prefix)
 		}
-		if !strings.Contains(js, "var "+c.prefix+"_PARTS = []") {
-			t.Errorf("%s must define var %s_PARTS = []", c.name, c.prefix)
+		if !strings.Contains(js, "var "+c.prefix+"_PARTS = [") {
+			t.Errorf("%s must define var %s_PARTS = [...]", c.name, c.prefix)
 		}
 	}
 }
