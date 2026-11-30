@@ -130,7 +130,7 @@ function fmtTime (iso) {
   if (!iso) return '—'
   const d = new Date(iso)
   if (isNaN(d)) return '—'
-  return d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })
+  return d.toLocaleTimeString(localeTag(), { hour: '2-digit', minute: '2-digit' })
 }
 function ago (iso) {
   if (!iso) return '—'
@@ -476,7 +476,7 @@ function renderBanner () {
   if (worst) {
     b.hidden = false
     b.className = 'banner'
-    b.textContent = providerName[worst.providerId] + tr(' ใช้ไป ') + Math.round(worst.usedPercent) + '%' + (worst.windowMinutes ? ' (' + windowName(worst.windowMinutes) + ')' : '') + (worst.resetsAt ? tr(' · รีเซ็ต ') + new Date(worst.resetsAt).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' }) : '')
+    b.textContent = providerName[worst.providerId] + tr(' ใช้ไป ') + Math.round(worst.usedPercent) + '%' + (worst.windowMinutes ? ' (' + windowName(worst.windowMinutes) + ')' : '') + (worst.resetsAt ? tr(' · รีเซ็ต ') + new Date(worst.resetsAt).toLocaleString(localeTag(), { dateStyle: 'short', timeStyle: 'short' }) : '')
   } else if (warn) {
     b.hidden = false
     b.className = 'banner'
@@ -532,7 +532,7 @@ function renderEnergy () {
     h('div', { class: 'qRow' }, h('b', null, providerName[pid] || pid),
       ...byProv[pid].map(q => h('span', { class: 'pill ' + (q.confidence === 'actual' ? q.mode : 'guarded'), title: q.source }, h('i'),
         (q.windowMinutes ? windowName(q.windowMinutes) + ' ' : '') + (q.confidence === 'actual' ? Math.round(q.usedPercent) + '%' : q.confidence === 'stale' ? tr('รีเซ็ตแล้ว') : tr('ไม่ทราบ')),
-        q.confidence === 'actual' && q.resetsAt ? h('small', null, tr(' · รีเซ็ต ') + new Date(q.resetsAt).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })) : null))))
+        q.confidence === 'actual' && q.resetsAt ? h('small', null, tr(' · รีเซ็ต ') + new Date(q.resetsAt).toLocaleString(localeTag(), { dateStyle: 'short', timeStyle: 'short' })) : null))))
   const open = box.classList.contains('open')
   const pop = h('div', { class: 'qPop' }, ...rows, h('p', { class: 'note' }, tr('ตัวเลขคือส่วนที่ใช้ไป ป้ายแสดงค่าที่สูงสุด')))
   pop.hidden = !open
@@ -1706,7 +1706,7 @@ function applyPhase () {
   for (const x of phases) if (hr >= x.from) p = x
   document.body.dataset.phase = p.key
   const chip = $('phaseChip')
-  if (chip) chip.textContent = p.icon + ' ' + p.label + ' · ' + d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })
+  if (chip) chip.textContent = p.icon + ' ' + p.label + ' · ' + d.toLocaleTimeString(localeTag(), { hour: '2-digit', minute: '2-digit' })
 }
 setInterval(applyPhase, 30000)
 
@@ -2895,8 +2895,8 @@ function durationText (minutes) {
   const m = Math.max(0, Math.round(Number(minutes) || 0))
   if (m < 60) return m + tr(' นาที')
   if (m < 1440) return Math.floor(m / 60) + tr(' ชม.') + (m % 60 ? ' ' + (m % 60) + tr(' นาที') : '')
-  const h = Math.floor((m % 1440) / 60)
-  return Math.floor(m / 1440) + tr(' วัน') + (h ? ' ' + h + tr(' ชม.') : '')
+  const hrs = Math.floor((m % 1440) / 60)
+  return Math.floor(m / 1440) + tr(' วัน') + (hrs ? ' ' + hrs + tr(' ชม.') : '')
 }
 
 // paceLine: one line under a quota saying when the window resets and whether the
@@ -2907,8 +2907,10 @@ function paceLine (q) {
   const reset = tr('รีเซ็ตใน ') + durationText(p.minutesToReset)
   if (p.state === 'under') return { text: reset + tr(' · ตามจังหวะนี้จะใช้ทั้งรอบประมาณ ') + Math.round(p.projectedPercent) + '%' + tr(' — เหลือให้ใช้เพิ่มได้'), cls: 'pace-under' }
   if (p.state === 'on') return { text: reset + tr(' · ตามจังหวะนี้จะใช้ทั้งรอบประมาณ ') + Math.round(p.projectedPercent) + '%', cls: 'pace-on' }
-  if (p.state === 'over' && typeof p.minutesToExhaust === 'number') {
-    const early = Math.max(1, Math.round(p.minutesToReset - p.minutesToExhaust))
+  if (p.state === 'over') {
+    // the server leaves minutesToExhaust out when it is 0 (a plan already at 100%)
+    const exhaust = typeof p.minutesToExhaust === 'number' ? p.minutesToExhaust : 0
+    const early = Math.max(1, Math.round(p.minutesToReset - exhaust))
     return { text: reset + tr(' · ตามจังหวะนี้จะหมดประมาณ ') + durationText(early) + tr(' ก่อนรีเซ็ต'), cls: 'pace-over' }
   }
   return null
@@ -4441,7 +4443,7 @@ function accountCard (a) {
   }
   return h('div', { class: 'accCard' },
     h('div', { class: 'accTop' }, h('b', null, accountName[p]), h('span', { class: 'pill ' + (a.loggedIn ? 'normal' : 'reserve') }, h('i'), a.loggedIn ? tr('login อยู่') : tr('ยังไม่ได้ login'))),
-    a.loggedIn ? h('p', null, [a.email, a.method, a.org].filter(Boolean).join(' · ') + (a.expiresAt ? tr(' · หมดอายุ ') + new Date(a.expiresAt).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' }) : '')) : h('p', { class: 'note' }, a.detail ? serverText(a.detail) : tr('ยังไม่มีบัญชีบนเครื่องนี้ กด Login เพื่อเริ่ม')),
+    a.loggedIn ? h('p', null, [a.email, a.method, a.org].filter(Boolean).join(' · ') + (a.expiresAt ? tr(' · หมดอายุ ') + new Date(a.expiresAt).toLocaleString(localeTag(), { dateStyle: 'short', timeStyle: 'short' }) : '')) : h('p', { class: 'note' }, a.detail ? serverText(a.detail) : tr('ยังไม่มีบัญชีบนเครื่องนี้ กด Login เพื่อเริ่ม')),
     f && f.running
       ? h('div', { class: 'accFlow' },
         h('p', null, tr('1) เปิดลิงก์นี้แล้ว sign in ด้วยบัญชีที่ต้องการ')),
