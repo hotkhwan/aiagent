@@ -5474,15 +5474,14 @@ async function renameSession (sess) {
 }
 
 // ---------- language ----------
-// The button shows the language you would switch TO, so it reads as an action
-// rather than a label. Everything else is in i18n.js: the dictionary, the
-// stored choice, and the reload setLang does — the note there says why
-// switching reloads rather than repaints.
+// The select shows the current language. Everything else is in i18n.js: the
+// dictionaries, the stored choice, and the reload setLang does — the note
+// there says why switching reloads rather than repaints.
 function initLang () {
   const b = $('langBtn')
   if (!b) return
-  b.textContent = currentLang() === 'en' ? 'ไทย' : 'EN'
-  b.addEventListener('click', () => setLang(currentLang() === 'en' ? 'th' : 'en'))
+  b.value = currentLang()
+  b.addEventListener('change', () => setLang(b.value))
 }
 
 // ---------- tasks: the PM's board ----------

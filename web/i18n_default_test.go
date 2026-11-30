@@ -21,14 +21,37 @@ func TestPageDefaultsToEnglishUnlessTheBrowserIsThai(t *testing.T) {
 	nav := strings.Index(js, "navigator.language")
 	saved := strings.Index(js, "localStorage.getItem(LANG_KEY)")
 	if nav < 0 {
-		t.Fatalf("i18n.js must look at navigator.language for a Thai browser")
+		t.Fatalf("i18n.js must look at navigator.language for the browser's language")
 	}
 	if saved < 0 || nav > saved {
 		t.Errorf("the browser's language must be read BEFORE the saved choice, so the saved choice overrides it")
 	}
-	// a Thai browser gets Thai: the check is for the language code th
-	seg := js[nav:min(nav+200, len(js))]
-	if !strings.Contains(seg, "th") {
-		t.Errorf("a browser whose language is th must get Thai; got: %q", seg)
+	if !strings.Contains(js, "var LANGS = ['en', 'th', 'ja', 'ru']") {
+		t.Errorf("i18n.js must list the four languages: var LANGS = ['en', 'th', 'ja', 'ru']")
+	}
+}
+
+// Japanese and Russian browsers get their own language, and a saved choice
+// still overrides the browser in all four languages.
+func TestJapaneseAndRussianBrowsersGetTheirLanguageAndSavedChoiceWins(t *testing.T) {
+	js := readWebFile(t, "i18n.js")
+
+	nav := strings.Index(js, "navigator.language")
+	if nav < 0 {
+		t.Fatalf("i18n.js must read navigator.language")
+	}
+	seg := js[nav:]
+	if end := strings.Index(seg, "try {"); end > 0 {
+		seg = seg[:end]
+	}
+	if !strings.Contains(seg, "LANGS.indexOf(") {
+		t.Errorf("the browser language must be accepted only when it is in LANGS (ja and ru included); got: %q", seg)
+	}
+
+	if !strings.Contains(js, "if (LANGS.indexOf(saved) >= 0) LANG = saved") {
+		t.Errorf("a saved choice in any of LANGS must win over the browser")
+	}
+	if !strings.Contains(js, `/[?&]lang=(en|th|ja|ru)\b/`) {
+		t.Errorf("?lang= must accept en, th, ja and ru")
 	}
 }

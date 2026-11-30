@@ -1341,30 +1341,44 @@ var EN = {
   'ใช้โหมดปลอดภัยของแต่ละ CLI เท่านั้น (ไม่ปิด sandbox) · session ที่รันอยู่ไม่เปลี่ยน · ปิดแล้วจะใช้ค่าเริ่มต้นของ CLI': 'Only each CLI\'s safe mode (sandbox stays on) · running sessions are unchanged · when off the CLI\'s own default applies'
 }
 
-// English first; a Thai browser gets Thai. A choice saved in this browser wins
-// over both, so nobody who picked a language is moved.
+// English first; a Thai, Japanese or Russian browser gets its own language. A
+// choice saved in this browser wins over the browser, so nobody is moved.
+var LANGS = ['en', 'th', 'ja', 'ru']
 var LANG = 'en'
-if (/^th\b/i.test(navigator.language || '')) LANG = 'th'
+var BROWSER_LANG = (navigator.language || '').split('-')[0].toLowerCase()
+if (LANGS.indexOf(BROWSER_LANG) >= 0) LANG = BROWSER_LANG
 try {
   var saved = localStorage.getItem(LANG_KEY)
-  if (saved === 'en' || saved === 'th') LANG = saved
+  if (LANGS.indexOf(saved) >= 0) LANG = saved
 } catch (e) { /* storage unavailable: the language lives in memory only */ }
 
-// ?lang=en wins over the stored choice and replaces it, so a link can carry
+// ?lang= wins over the stored choice and replaces it, so a link can carry
 // the language to someone who has never opened the page. It is also the only
 // way to screenshot a given language without a browser you can script.
-var q = /[?&]lang=(en|th)\b/.exec(location.search)
+var q = /[?&]lang=(en|th|ja|ru)\b/.exec(location.search)
 if (q) {
   LANG = q[1]
   try { localStorage.setItem(LANG_KEY, LANG) } catch (e) { /* see above */ }
 }
 
+// The Japanese and Russian tables live in i18n_ja.js and i18n_ru.js, loaded
+// first. A missing file leaves the global undefined, so the page falls back
+// to English rather than breaking.
+function langTable (l) {
+  if (l === 'ja' && typeof JA !== 'undefined') return JA
+  if (l === 'ru' && typeof RU !== 'undefined') return RU
+  return EN
+}
+
 // tr, not t: `t` is a natural name for a loop variable and app.js already
 // binds it twice (a timeline entry, an API result). A shadowed translator
 // throws "t is not a function" on whichever branch happens to run.
+// Thai is the key, so Thai returns itself; any other language falls back to
+// English, then to the Thai key.
 function tr (s) {
-  if (LANG !== 'en') return s
-  var v = EN[s]
+  if (LANG === 'th') return s
+  var v = langTable(LANG)[s]
+  if (v === undefined) v = EN[s]
   return v === undefined ? s : v
 }
 
@@ -1418,9 +1432,17 @@ var SERVER_PARTS = [
   [' ตัวอักษร', ' characters'],
   ['รหัสย่อ ', 'short id ']
 ]
+// Japanese and Russian use their own fragments first and the English ones for
+// anything they do not cover, so a message is never left half Thai.
+function serverParts (l) {
+  if (l === 'ja' && typeof JA_PARTS !== 'undefined') return JA_PARTS.concat(SERVER_PARTS)
+  if (l === 'ru' && typeof RU_PARTS !== 'undefined') return RU_PARTS.concat(SERVER_PARTS)
+  return SERVER_PARTS
+}
 function serverText (s) {
-  if (LANG !== 'en' || !s || EN[s] !== undefined) return s && tr(s)
-  for (var i = 0; i < SERVER_PARTS.length; i++) s = s.split(SERVER_PARTS[i][0]).join(SERVER_PARTS[i][1])
+  if (LANG === 'th' || !s || langTable(LANG)[s] !== undefined || EN[s] !== undefined) return s && tr(s)
+  var parts = serverParts(LANG)
+  for (var i = 0; i < parts.length; i++) s = s.split(parts[i][0]).join(parts[i][1])
   return s
 }
 
@@ -1469,7 +1491,7 @@ function applyStaticLang () {
 // and never missing one in future; a reload is correct without that promise.
 // The token and the language both live in localStorage, so nothing is lost.
 function setLang (l) {
-  if (l !== 'en' && l !== 'th') return
+  if (LANGS.indexOf(l) < 0) return
   try { localStorage.setItem(LANG_KEY, l) } catch (e) { /* see above */ }
   LANG = l
   location.reload()
