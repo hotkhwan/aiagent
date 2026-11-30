@@ -28,9 +28,9 @@ provider's limits.
   you cancel.
 - A free trial, where offered, becomes a paid subscription at its end unless
   you cancel at least 24 hours before it ends.
-- Cancel any time in your App Store (Settings › Apple ID › Subscriptions) or
-  Google Play account; it then ends at the close of the period you paid for.
-- Payments, refunds and renewals are handled by Apple or Google under their
+- Cancel any time in your App Store account (Settings › Apple ID ›
+  Subscriptions); it then ends at the close of the period you paid for.
+- Payments, refunds and renewals are handled by Apple under its
   terms. Restore purchases from the app on a new phone.
 
 ## Your server, your data

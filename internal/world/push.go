@@ -10,11 +10,15 @@
 // item once to the relay, which turns it into a notification with fixed text.
 //
 // What leaves this machine per item: the handle, the kind, the session's or
-// review page's id, the character's look, and the session's name or the review
-// page's title. A name or title can be one an agent wrote (a session renamed
-// by its agent, a review page's <title>), and the relay sees it; a phone that
-// registered as quiet ({"quiet": true}) is sent an empty name. Never a token,
-// never an agent's messages or a page's contents.
+// review page's id, the character's look, the session's name or the review
+// page's title, and a short text (at most 80 characters): the agent's question
+// for an answer, the chat's title for a waiting or finished turn, nothing for a
+// review. A name, title or text can be one an agent wrote (a session renamed by
+// its agent, a review page's <title>, a question). The relay sees it, and
+// Apple's or Google's push service shows it on the lock screen. A phone that
+// registered as quiet ({"quiet": true}) is sent an empty name and an empty text.
+// Never a token, never a full message or a page's contents, never a question's
+// options.
 //
 // A device is bound to the SHA-256 of the token that registered it. Revoking,
 // reissuing or rotating that token stops its pushes at the next tick, and the
@@ -36,6 +40,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/gofiber/fiber/v3"
 )
@@ -65,9 +71,41 @@ type PushItem struct {
 	Kind string // answer | waiting | review
 	Key  string // stable while the same thing waits
 	Name string
+	// Text is a short line for the notification body (see pushText).
+	Text string
 	Ref  string
 	// Look is the agent's character, shown as the notification's picture.
 	Look string
+}
+
+// pushTextMax is the most runes of a PushItem's Text, the ellipsis included.
+const pushTextMax = 80
+
+// pushText makes a short single line: whitespace runs (newlines, tabs) become
+// one space, control characters go, and a text over pushTextMax runes is cut
+// with an ellipsis. Counted in runes, so Thai and emoji are not cut mid-character.
+func pushText(s string) string {
+	var b strings.Builder
+	space := false
+	for _, r := range s {
+		if unicode.IsSpace(r) {
+			space = true
+			continue
+		}
+		if unicode.IsControl(r) {
+			continue
+		}
+		if space && b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		space = false
+		b.WriteRune(r)
+	}
+	out := b.String()
+	if utf8.RuneCountInString(out) <= pushTextMax {
+		return out
+	}
+	return string([]rune(out)[:pushTextMax-1]) + "…"
 }
 
 // webChars are the characters the web gives an agent that has none chosen
@@ -151,13 +189,13 @@ func pushItems(snap Snapshot, reviews []Review) []PushItem {
 			for _, o := range ss.Prompt.Options {
 				fmt.Fprintf(&b, "\x00%d %s", o.N, o.Label)
 			}
-			out = append(out, PushItem{Kind: "answer", Key: "a|" + ss.SessionID + "|" + digestHex(b.String())[:16], Name: ss.DisplayName, Ref: ss.SessionID, Look: lookOf(ss)})
+			out = append(out, PushItem{Kind: "answer", Key: "a|" + ss.SessionID + "|" + digestHex(b.String())[:16], Name: ss.DisplayName, Text: pushText(ss.Prompt.Question), Ref: ss.SessionID, Look: lookOf(ss)})
 		case ss.AgentState == "blocked":
-			out = append(out, PushItem{Kind: "waiting", Key: "w|" + ss.SessionID, Name: ss.DisplayName, Ref: ss.SessionID, Look: lookOf(ss)})
+			out = append(out, PushItem{Kind: "waiting", Key: "w|" + ss.SessionID, Name: ss.DisplayName, Text: chatTitleText(ss), Ref: ss.SessionID, Look: lookOf(ss)})
 		case ss.Live && (ss.Status == StatusIdle || ss.Status == StatusCompleted) && ss.LastEventAt != nil:
 			// a finished turn: each one is its own item, keyed by when it ended,
 			// so the next finished turn notifies again
-			out = append(out, PushItem{Kind: "done", Key: "d|" + ss.SessionID + "|" + ss.LastEventAt.UTC().Format(time.RFC3339Nano), Name: ss.DisplayName, Ref: ss.SessionID, Look: lookOf(ss)})
+			out = append(out, PushItem{Kind: "done", Key: "d|" + ss.SessionID + "|" + ss.LastEventAt.UTC().Format(time.RFC3339Nano), Name: ss.DisplayName, Text: chatTitleText(ss), Ref: ss.SessionID, Look: lookOf(ss)})
 		}
 	}
 	for _, r := range reviews {
@@ -170,6 +208,16 @@ func pushItems(snap Snapshot, reviews []Review) []PushItem {
 		}
 	}
 	return out
+}
+
+// chatTitleText is the chat's title as a push text, or "" when the title is
+// empty or is the name the notification already shows.
+func chatTitleText(ss Session) string {
+	t := pushText(ss.Title)
+	if t == pushText(ss.DisplayName) {
+		return ""
+	}
+	return t
 }
 
 // --- devices -------------------------------------------------------------
@@ -438,6 +486,7 @@ func (s *Service) pushDevice(ctx context.Context, handle string, quiet bool, ite
 	for _, it := range fresh {
 		if quiet {
 			it.Name = "" // the key stays: the payload's shape does not change
+			it.Text = ""
 		}
 		status, err := s.sendPush(ctx, handle, it)
 		if status == http.StatusNotFound || status == http.StatusGone {
@@ -461,7 +510,7 @@ var pushClient = &http.Client{
 }
 
 func (s *Service) sendPush(ctx context.Context, handle string, it PushItem) (int, error) {
-	body := map[string]string{"handle": handle, "kind": it.Kind, "name": it.Name, "ref": it.Ref}
+	body := map[string]string{"handle": handle, "kind": it.Kind, "name": it.Name, "text": it.Text, "ref": it.Ref}
 	if it.Look != "" {
 		body["look"] = it.Look
 	}
