@@ -49,10 +49,19 @@ for f in "$name" SHA256SUMS SHA256SUMS.sig; do
 done
 
 # 1. the signature over SHA256SUMS
-if openssl version 2>/dev/null | grep -Eq '^OpenSSL ([3-9]|[1-9][0-9])\.'; then
+# macOS ships LibreSSL, and Homebrew's openssl@3 is keg-only (not on PATH), so a
+# Mac that did `brew install openssl@3` would still fail: look in its fixed places.
+is_ssl3() { "$1" version 2>/dev/null | grep -Eq '^OpenSSL ([3-9]|[1-9][0-9])\.'; }
+ssl=openssl
+if ! is_ssl3 "$ssl"; then
+	for cand in /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl; do
+		if [ -x "$cand" ] && is_ssl3 "$cand"; then ssl=$cand; break; fi
+	done
+fi
+if is_ssl3 "$ssl"; then
 	printf '%s\n' "$pubkey" > "$tmp/pub.pem"
 	base64 -d < "$tmp/SHA256SUMS.sig" > "$tmp/sig.bin" 2>/dev/null || base64 -D < "$tmp/SHA256SUMS.sig" > "$tmp/sig.bin"
-	openssl pkeyutl -verify -pubin -inkey "$tmp/pub.pem" -rawin -in "$tmp/SHA256SUMS" -sigfile "$tmp/sig.bin" >/dev/null ||
+	"$ssl" pkeyutl -verify -pubin -inkey "$tmp/pub.pem" -rawin -in "$tmp/SHA256SUMS" -sigfile "$tmp/sig.bin" >/dev/null ||
 		{ echo "SHA256SUMS is NOT signed by the aiagent release key; nothing installed" >&2; exit 1; }
 	echo "signature ok (openssl)"
 elif command -v aiagent >/dev/null 2>&1 && aiagent help 2>/dev/null | grep -q verify-release; then
