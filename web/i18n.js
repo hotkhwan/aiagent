@@ -939,6 +939,23 @@ var EN = {
   'ตัวเลขอัปเดตเมื่อมี Claude session ที่เปิดหน้าจออยู่อย่างน้อยหนึ่งตัว':
     'The figure updates while at least one Claude session has its screen open',
   'Claude ใช้ไป ': 'Claude has used ',
+  'การใช้ token': 'Token use',
+  'ช่วง (วัน)': 'Period (days)',
+  'โหลดไม่สำเร็จ': 'Could not load',
+  'รวม': 'Total',
+  'เข้า': 'in',
+  'ออก': 'out',
+  'แคช': 'cache',
+  'ใช้ล่าสุด': 'last used',
+  'รายวัน': 'Per day',
+  'ยังไม่มีการใช้ token ในช่วงนี้': 'No token use in this period',
+  'ตัวเลขเป็นค่าประมาณจาก transcript ของ agent ไม่ใช่ใบแจ้งหนี้': 'These numbers are estimates from the agents\' transcripts, not a bill',
+  'ไม่มีตัวเลข token จาก': 'No token numbers from',
+  '— มีแค่เปอร์เซ็นต์ quota': '— only the quota percentage',
+  'agent ที่ใช้ token มากสุดใน 24 ชม. — ระบบไม่เปลี่ยน model ให้เอง': 'The agents using the most tokens in the last 24 hours; the system never changes a model by itself',
+  'ยังไม่มี agent ที่ใช้ token ใน 24 ชม. ที่ผ่านมา': 'No agent has used tokens in the last 24 hours',
+  'เปลี่ยนเป็น Sonnet เพื่อยืดโควตา — กดปุ่มเองเท่านั้น': 'Switch to Sonnet to stretch the quota; press the button yourself only',
+  'ลองใช้ model เล็กลง หรือส่งงานให้ agent ที่ไม่ค่อยใช้': 'Consider a smaller model, or hand this to a quieter agent',
 
   // model switching
   'แนะนำลด agent ที่ใช้ ': 'Suggest moving agents on ',

@@ -762,6 +762,9 @@ body:not([data-phase="night"]) .focusHint { color: #2C3654 }
 .advice p { margin: 4px 0; font-size: 13px }
 .advice code { display: block; margin: 6px 0; padding: 6px 8px; border-radius: 8px; background: #0F1530; font-size: 12px; white-space: pre-wrap; word-break: break-all }
 .advice button { margin: 4px 6px 0 0 }
+.usageRow { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 6px 0; font-size: 13px }
+.usageStrip { display: flex; align-items: flex-end; gap: 3px; height: 56px; margin: 4px 0 8px }
+.usageDay { flex: 1; min-width: 6px; border-radius: 3px 3px 0 0; background: var(--brand) }
 .doing { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; padding: 6px 10px; border-radius: 10px; background: rgba(0,220,130,.1); border: 1px solid rgba(0,220,130,.3); font-size: 13px; color: #BFF5DD }
 .doing i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--brand); animation: beacon 1.2s infinite }
 .doing span { flex: 1; min-width: 0 }
