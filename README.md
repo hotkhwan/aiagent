@@ -185,11 +185,13 @@ from a checkout keeps the git update in 👤 Accounts as well.
 
 ## Phone app
 
-**AI Agent World** for iPhone (TestFlight beta; no Android release yet): see what waits for you (an agent's
+**AI Agent World** for iPhone and iPad (TestFlight beta; no Android release yet): see what waits for you (an agent's
 question, a blocked agent, a review), answer it, and command your agents by text,
 picture or voice, with a notification when one needs you or finishes. It talks to
 your own aiagent server; nothing passes through anyone else's except the push
-relay, which carries a session name and never a token or a conversation.
+relay, which carries a session name and a short text (at most 80 characters: the
+agent's question or the chat's title, shown on the lock screen), never a token or a
+full message.
 
 1. Run aiagent on your computer (below).
 2. On its web page press **📱 App**: it shows a one-time pairing QR (works once,

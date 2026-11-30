@@ -103,15 +103,18 @@ codes and other secrets out of the report; describe how to obtain them instead. 
   (`--push-relay`, default `https://aiagent-push.hotkhwan.workers.dev`;
   `--push-relay off` turns them off). Per item the relay receives the
   device's handle, the kind (`answer` / `waiting` / `review` / `done`), the
-  session's or review page's id, the character's look, and the session's name
-  or the review page's title. **That name or title can be agent-written** (an
-  agent can rename its session; a review page's title is the agent's), so it
-  is the one piece of agent text that leaves through the relay, and the relay
-  operator sees it. A phone that registers with `{"handle": …, "quiet": true}`
-  is sent an empty name (the payload keeps its shape), and the relay itself
-  drops names for a phone set to hide them. Never a token, never an agent's
-  messages, never a page's contents. The relay writes the notification text
-  from fixed phrases around that name.
+  session's or review page's id, the character's look, the session's name or
+  the review page's title, and a short `text` (at most 80 characters): the
+  agent's question for an `answer` (never its options), or the chat's title for
+  `waiting` / `done` (nothing for a `review`). **That name, title or text can be
+  agent-written** (an agent can rename its session, a review page's title is the
+  agent's, and it writes its question), so these are the agent text that leaves
+  through the relay. The relay operator sees them, and Apple's or Google's push
+  service shows the text on the lock screen. A phone that registers with
+  `{"handle": …, "quiet": true}` is sent an empty name and an empty text (the
+  payload keeps its shape), and the relay itself drops names for a phone set to
+  hide them. Never a token, never a full message, never a page's contents. The
+  relay writes the notification text from fixed phrases around that name and text.
 - A phone is registered with the token it presents (`POST /push/devices`) and
   bound to that token's SHA-256 in `push.json` (`0600`). Revoking, reissuing or
   rotating the token stops its pushes at the next tick and drops the device.
