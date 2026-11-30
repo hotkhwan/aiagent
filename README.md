@@ -186,12 +186,16 @@ from a checkout keeps the git update in 👤 Accounts as well.
 ## Phone app
 
 **AI Agent World** for iPhone and iPad (TestFlight beta; no Android release yet): see what waits for you (an agent's
-question, a blocked agent, a review), answer it, and command your agents by text,
-picture or voice, with a notification when one needs you or finishes. It talks to
-your own aiagent server; nothing passes through anyone else's except the push
-relay, which carries a session name and a short text (at most 80 characters: the
-agent's question or the chat's title, shown on the lock screen), never a token or a
-full message.
+question, a blocked agent, a review) and answer it. Commanding agents from the
+phone by text, picture or voice, and push notifications, are planned as paid
+add-ons and are not on sale yet. The app talks to your own aiagent server; nothing
+passes through anyone else's except the push relay (used for notifications), which
+carries a session name and a short text (at most 80 characters: the agent's question
+or the chat's title, shown on the lock screen), never a token or a full message.
+
+No Android release yet: Google Play asks for a closed test with 12 testers over
+14 days first. If you would like to help test an Android build, say so in
+[Discussions](https://github.com/hotkhwan/aiagent/discussions) and we will make one.
 
 1. Run aiagent on your computer (below).
 2. On its web page press **📱 App**: it shows a one-time pairing QR (works once,
@@ -222,23 +226,6 @@ and work. A room is a role for an agent, not a seat for another person.
   between people, or work around usage limits.
 - People on a provider's team or business plan use their own assigned login.
 - AI Agent World is independent of Anthropic, OpenAI and Google.
-
-## Pricing — planned launch
-
-| | Community | Pro Monthly | Pro Annual |
-|---|---|---|---|
-| Price | Free | $1.99 / ฿69 a month | $16.99 / ฿599 a year |
-| Self-hosted server, web dashboard and PWA | Yes | Yes | Yes |
-| Connect the phone app and look around | Yes | Yes | Yes |
-| Command agents from the phone (text, picture, voice) | — | Yes | Yes |
-| Push notifications | — | Yes | Yes |
-| Profiles and agent sessions | No limit | No limit | No limit |
-| Free trial | — | 7 days | 7 days |
-
-Prices and availability depend on the store region and the release. AI
-provider charges are separate: you bring your own account. Restore purchases
-in the app. The server stays open source; donations
-help its development. App terms: [docs/APP_TERMS.md](docs/APP_TERMS.md).
 
 ## Architecture and privacy
 
@@ -316,7 +303,7 @@ sharing feedback, or sponsoring open-source development.
 
 [Become a sponsor](https://github.com/sponsors/hotkhwan)
 
-Sponsorship is optional and does not unlock Mobile Pro features.
+Sponsorship is optional.
 
 ## More documentation
 
