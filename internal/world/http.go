@@ -392,6 +392,7 @@ func (s *Service) Mount(app *fiber.App) {
 		s.StartOutbox(context.Background())
 		s.StartOrchestrator(context.Background())
 		s.StartPush(context.Background())
+		s.StartUsageLedger(context.Background())
 	})
 	// The preview host serves rooms' pages on its own listener; nothing of
 	// this one is reachable by that name.
@@ -530,6 +531,7 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Post("/policy/model", s.handleSetMainModel)
 	api.Post("/policy/autoapprove", s.handleSetAutoApprove)
 	api.Post("/policy/idle", s.handleSetIdle)
+	api.Get("/usage", s.handleUsage)
 	api.Post("/codex/model", s.handleCodexModel)
 	api.Post("/reviews/:id/view", s.handleReviewTicket)
 	api.Get("/reviews/:id/code", s.handleReviewCode)
