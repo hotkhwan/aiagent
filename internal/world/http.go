@@ -19,6 +19,7 @@
 //	POST /aiagent/api/sessions/:id/answer   token — {option: n} one choice, or {ask: {tabs,
 //	                                    answers, submit, chat}} a whole AskUserQuestion (ask.go)
 //	                                   (agcmd dispatch, or relay for own bg sessions)
+//	POST /aiagent/api/sessions/:id/keys     token — {key: "Up"} one key on a menu the screen shows (keys.go)
 //	POST /aiagent/api/connect/pair     token — {origin} → one-time pairing code + QR for the phone app (pair.go)
 //	POST /aiagent/api/connect/pair/cancel token — ends the caller's pairing codes (pair.go)
 //	GET  /aiagent/api/connect/devices     token — paired phones in the caller's scope (devices.go)
@@ -137,6 +138,8 @@ type Service struct {
 	// user token's: one user's writes never slow the admin or another user.
 	lastWrite  time.Time
 	userWrites map[string]time.Time
+	// keyHits are each identity's menu keys in the last keyWindow (keys.go).
+	keyHits map[string][]time.Time
 	// uploads is the admin's limit, userUploads each user token's
 	uploads     uploadLimiter
 	userUploads map[string]*uploadLimiter
@@ -505,6 +508,7 @@ func (s *Service) Mount(app *fiber.App) {
 	s.mountPM(api)
 	api.Post("/sessions/:id/model", s.handleSessionModel)
 	api.Post("/sessions/:id/answer", s.handleSessionAnswer)
+	api.Post("/sessions/:id/keys", s.handleSessionKey)
 	api.Post("/sessions/:id/name", s.handleSessionName)
 	api.Post("/sessions/:id/look", s.handleSessionLook)
 	api.Post("/sessions/:id/mode", s.handleSessionMode)
@@ -655,7 +659,12 @@ func (s *Service) mutate(c fiber.Ctx, rpc string, params []string, fn func() (an
 	if !s.allowWrite(identity(c), time.Now()) {
 		return c.Status(fiber.StatusTooManyRequests).JSON(failEnv("AIAGENT_SLOW_DOWN", "ทำได้ 1 คำสั่งต่อวินาที รอสักครู่แล้วลองใหม่"))
 	}
+	return s.audited(c, rpc, params, fn)
+}
 
+// audited runs one write and its audit records. The caller has done the rate
+// limit: mutate for the one write a second, handleSessionKey for its own.
+func (s *Service) audited(c fiber.Ctx, rpc string, params []string, fn func() (any, error)) error {
 	sub := subject(c)
 	ph := paramsHash(params...)
 	if err := s.Auditor.Write(audit.Record{Event: "intent", RPC: rpc, AdminSub: sub, ParamsHash: ph}); err != nil {
