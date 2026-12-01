@@ -30,6 +30,9 @@ codes and other secrets out of the report; describe how to obtain them instead. 
   admin token and admin phone together) has its own, and each user token
   (with its phones) its own, so a user can never slow the admin or another
   user. Uploads likewise: 30 a minute for the admin, 30 for each user.
+  Menu keys (`POST /sessions/:id/keys`) have their own limit, 10 per 5 seconds
+  per identity, and are sent only while the pane shows a menu, never into an
+  input box.
 - **Host names (optional).** `serve --allowed-hosts a.example,b.example` (or
   `AIAGENT_ALLOWED_HOSTS`) answers only those Host names and loopback ones
   (`localhost`, `127.0.0.0/8`, `::1`); any other name gets 404 on every route,
