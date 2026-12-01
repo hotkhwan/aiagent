@@ -1807,6 +1807,11 @@ button.rtChip:hover { background: #1D2440 }
 .promptBox button { text-align: left; display: flex; flex-direction: column; gap: 2px; white-space: normal }
 .promptBox button small { color: var(--muted); font-weight: 400 }
 .promptBox button[disabled] { opacity: .5; cursor: not-allowed }
+/* a menu driven with keys: the whole screen scrolls, so a phone window keeps the chat in view */
+.promptScreen { margin: 0; padding: 10px 12px; background: var(--sky2); border: 1px solid var(--line); border-radius: 8px; color: var(--ink); font: 13px/1.45 ui-monospace, Menlo, monospace; white-space: pre; max-height: 22em; overflow: auto }
+.promptScreen:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px }
+.menuKeys { display: flex; flex-wrap: wrap; gap: 6px }
+.menuKeys button { min-width: 44px; min-height: 44px; justify-content: center; align-items: center; text-align: center }
 #vaultBody .accRow { flex-wrap: wrap }
 #vaultBody .accRow input { min-width: 180px }
 

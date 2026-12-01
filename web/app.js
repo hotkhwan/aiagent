@@ -245,6 +245,7 @@ async function api (path, opts) {
   if (!res.ok) {
     const err = new Error((body && serverText(body.message)) || ('HTTP ' + res.status))
     err.code = body && body.code
+    err.status = res.status
     throw err
   }
   return body ? body.details : null
@@ -2289,6 +2290,7 @@ function promptBox (sess) {
   const p = sess.prompt
   if (!p || sess.readOnly || (sess.protected && isUser())) return null
   if (p.ask) return askBox(sess, p)
+  const view = promptView(p)
   const pick = o => onceFor('answer:' + sess.sessionId, async () => {
     if (!await confirmBox(tr('ตอบ agent'), p.question || '', o.n + '. ' + o.label + (o.detail ? '\n' + o.detail : ''), tr('เลือกข้อนี้'))) return
     await act('/sessions/' + encodeURIComponent(sess.sessionId) + '/answer', { option: o.n, sendId: newSendId() }, () => tr('ตอบแล้ว: ') + o.n + '. ' + o.label)
@@ -2298,8 +2300,78 @@ function promptBox (sess) {
     p.question ? h('p', null, p.question) : null,
     // a menu with a search box or a slider: shown, picked in the terminal
     p.readOnly ? h('small', null, p.note || '') : null,
-    ...p.options.map(o => h('button', { type: 'button', class: 'ghost', disabled: !!o.needsText || !!p.readOnly, title: o.needsText ? tr('ข้อนี้ต้องพิมพ์ข้อความ ตอบใน terminal') : '', onclick: () => pick(o) },
+    // a menu driven with keys: the whole screen and the keys that move in it
+    view.keypad ? menuKeys(sess, view.screen) : null,
+    ...(view.showOptions ? p.options : []).map(o => h('button', { type: 'button', class: 'ghost', disabled: !!o.needsText || !!p.readOnly, title: o.needsText ? tr('ข้อนี้ต้องพิมพ์ข้อความ ตอบใน terminal') : '', onclick: () => pick(o) },
       h('b', null, o.n + '. ' + o.label), o.detail ? h('small', null, o.detail) : null)))
+}
+
+// What the card shows for a prompt: the menu's screen, whether it is a menu
+// driven with keys, and whether its numbered options are trustworthy enough to
+// show (the service sends none for a partial menu).
+function promptView (p) {
+  return { screen: p.screen || '', keypad: !!p.keypad, showOptions: !p.partial }
+}
+
+// The keys a focused menu takes from the keyboard, named as the service names
+// them. Shift+Tab is BTab; plain Tab keeps moving focus. Anything else is null.
+function menuKeyFor (e) {
+  switch (e.key) {
+    case 'ArrowUp': return 'Up'
+    case 'ArrowDown': return 'Down'
+    case 'ArrowLeft': return 'Left'
+    case 'ArrowRight': return 'Right'
+    case 'Enter': return 'Enter'
+    case 'Escape': return 'Escape'
+    case 'Tab': return e.shiftKey ? 'BTab' : null
+    case 'PageUp': return 'PageUp'
+    case 'PageDown': return 'PageDown'
+    default: return null
+  }
+}
+
+// A menu the agent shows in the terminal (Claude Code's /mcp, for one): the
+// whole screen, scrolled, and a row of the keys that move through it. The
+// screen is focusable, so the same keys work from the keyboard. One key at a
+// time; the screen is read again about 400 ms after each press.
+function menuKeys (sess, screen) {
+  const id = sess.sessionId
+  const row = h('div', { class: 'menuKeys' })
+  const press = key => onceFor('menu:' + id, async () => {
+    const btns = [...row.querySelectorAll('button')]
+    btns.forEach(b => { b.disabled = true })
+    try {
+      await api('/sessions/' + encodeURIComponent(id) + '/keys', { method: 'POST', body: { key } })
+      await new Promise(r => setTimeout(r, 400))
+      poll()
+    } catch (e) {
+      if (e.message === 'auth') return
+      if (e.status === 409) toast(tr('ไม่มีเมนูบนหน้าจอแล้ว'), false)
+      else if (e.code === 'AIAGENT_SLOW_DOWN') toast(tr('กดเร็วเกินไป รอสักครู่แล้วกดใหม่'), false)
+      else toast(tr('ส่งไม่สำเร็จ: ') + e.message, true)
+      poll()
+    } finally {
+      btns.forEach(b => { b.disabled = false })
+    }
+  })
+  const key = (label, name, title) => h('button', { type: 'button', class: 'ghost menuKey', title: tr(title), 'aria-label': tr(title), onclick: () => press(name) }, label)
+  row.append(
+    key('↑', 'Up', 'เลื่อนขึ้น'),
+    key('↓', 'Down', 'เลื่อนลง'),
+    key('←', 'Left', 'เลื่อนซ้าย'),
+    key('→', 'Right', 'เลื่อนขวา'),
+    key('⏎ Enter', 'Enter', 'เลือกรายการนี้'),
+    key('Back (Esc)', 'Escape', 'ย้อนกลับ'),
+    key('Tab', 'Tab', 'ไปแท็บถัดไป'),
+    key('PgUp', 'PageUp', 'หน้าขึ้น'),
+    key('PgDn', 'PageDown', 'หน้าลง'))
+  const pre = h('pre', { class: 'promptScreen', tabindex: 0, 'aria-label': tr('หน้าจอของเมนู ใช้ลูกศร Enter และ Esc ได้'), onkeydown: e => {
+    const name = menuKeyFor(e)
+    if (!name) return
+    e.preventDefault()
+    press(name)
+  } }, screen)
+  return h('div', { class: 'menuBox' }, pre, row)
 }
 
 // Claude Code's AskUserQuestion: every question at once (radio for one
