@@ -3,6 +3,11 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.4.0 (2026-12-01)
+
+- feat(web, app): a menu in an agent's terminal (such as Claude Code's `/mcp`) now shows the whole screen, scrollable, with Up, Down, Left, Right, Enter, Esc and Tab keys, as in the terminal. Before, only the numbered rows were shown.
+- feat(api): `POST /sessions/:id/keys` presses one key from a short allow-list. It sends the key only while the pane shows a menu (409 otherwise), is limited to 10 keys per 5 seconds per identity (429 `AIAGENT_SLOW_DOWN`), is written to the audit log, and a user token may use it like `answer`.
+
 ## v1.3.0 (2026-11-30)
 
 - feat(web): the page opens in English (a Thai, Japanese or Russian browser gets its own language; a saved choice always wins). Japanese and Russian are new, machine translated and marked beta, with a language picker in the header. Dates and times follow the page language.
