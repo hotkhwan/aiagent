@@ -32,6 +32,14 @@ type Prompt struct {
 	// slider, too many rows); Note says why. Options, if any, are only shown.
 	ReadOnly bool   `json:"readOnly,omitempty"`
 	Note     string `json:"note,omitempty"`
+	// Screen is the menu as plain text (menuScreenText), shown whole.
+	Screen string `json:"screen,omitempty"`
+	// Keypad: the web may drive this menu with keys (keys.go). Set for a menu
+	// only, never for a numbered permission question or an AskUserQuestion dialog.
+	Keypad bool `json:"keypad,omitempty"`
+	// Partial: a menu with groups. plainMenu read only the first group, so
+	// Options is nil; the keys are the control.
+	Partial bool `json:"partial,omitempty"`
 }
 
 // PromptOption is one numbered choice.
@@ -230,13 +238,19 @@ func readMenu(plain string) *Prompt {
 	}
 	// a numbered list above the box is the conversation, not the menu
 	p := parsePrompt(strings.Join(lines[max(top, 0):], "\n"))
+	if p != nil && !promptPermRE.MatchString(p.Question) {
+		// a numbered menu (/model) can be driven with keys; a permission question cannot
+		p.Keypad, p.Screen = true, menuScreen(lines, top, -1, -1)
+	}
 	if p == nil {
 		p = plainMenu(lines, top)
 	}
 	if p == nil {
-		p = &Prompt{Question: menuTitle(lines, top)}
+		p = &Prompt{Question: menuTitle(lines, top), Keypad: true, Screen: menuScreen(lines, top, -1, -1)}
 	}
 	switch {
+	case p.Partial:
+		p.Options, p.ReadOnly, p.Note = nil, false, ""
 	case menuNeedsTyping(lines, top):
 		p.ReadOnly, p.Note = true, noteTyping
 	case len(p.Options) == 0:
@@ -347,6 +361,9 @@ func plainMenu(lines []string, top int) *Prompt {
 	if len(p.Options) < 2 {
 		return nil
 	}
+	p.Keypad = true
+	p.Partial = groupsFollow(lines, end, least)
+	p.Screen = menuScreen(lines, top, start, end)
 	var q []string
 	for i := start - 1; i > top && len(q) < 8; i-- {
 		if t := strings.TrimSpace(lines[i]); t != "" && !boxLine(t) {
@@ -355,6 +372,141 @@ func plainMenu(lines []string, top int) *Prompt {
 	}
 	p.Question = truncateRunes(Redact(strings.Join(q, " ")), 900)
 	return p
+}
+
+// menuFooterRE is the line Claude Code draws under a menu ("↑/↓ to navigate ·
+// Enter to confirm · Esc to cancel", "Esc to cancel · Tab to amend").
+var menuFooterRE = regexp.MustCompile(`(?i)(↑/↓|to navigate|to confirm|to cancel|to select|type to|esc to|enter to)`)
+
+// groupsFollow reports whether a menu goes on after its last row read (end)
+// before its footer: the next text is another row, marked (❯ ✔ ✘ ○) or indented
+// like the rows. A blank line between groups is not the end of the menu.
+func groupsFollow(lines []string, end, least int) bool {
+	for i := end + 1; i < len(lines); i++ {
+		t := strings.TrimSpace(lines[i])
+		switch {
+		case t == "":
+			continue
+		case menuFooterRE.MatchString(t), promptRuleRE.MatchString(lines[i]), boxLine(t):
+			return false
+		}
+		if strings.ContainsRune("❯✔✘○", []rune(t)[0]) {
+			return true
+		}
+		return leadingMarks(lines[i]) == least
+	}
+	return false
+}
+
+// leadingMarks counts the indent of a row, cursor and tick marks included.
+func leadingMarks(l string) int {
+	n := 0
+	for _, r := range l {
+		if r != ' ' && r != '❯' && r != '✔' {
+			break
+		}
+		n++
+	}
+	return n
+}
+
+// menuScreen is the menu as plain text: from its top edge (the ▔ line, else
+// the title above its first row, else the rule above it) down to its footer,
+// or with no footer to the last text before the input box. start and end are
+// the first and last rows read (-1 for a menu with no rows).
+func menuScreen(lines []string, top, start, end int) string {
+	from := top
+	if from < 0 {
+		from = menuTop(lines, start)
+	}
+	if end < 0 {
+		// no rows: the last footer on the screen is the menu's
+		to := len(lines) - 1
+		for i := len(lines) - 1; i >= 0; i-- {
+			if menuFooterRE.MatchString(lines[i]) {
+				to = i
+				break
+			}
+		}
+		if top < 0 {
+			from = max(0, to-(menuMaxLines-1))
+		}
+		return menuScreenText(lines[from : to+1])
+	}
+	for i := end; i < len(lines) && !promptRuleRE.MatchString(lines[i]); i++ {
+		if menuFooterRE.MatchString(lines[i]) {
+			return menuScreenText(lines[from : i+1])
+		}
+	}
+	to := end
+	for i := end + 1; i < len(lines) && !promptRuleRE.MatchString(lines[i]); i++ {
+		if strings.TrimSpace(lines[i]) != "" {
+			to = i
+		}
+	}
+	return menuScreenText(lines[from : to+1])
+}
+
+// menuTop is the first line of the title above a menu's first row (start): the
+// block of text just above it, or the rule that ends the block above.
+func menuTop(lines []string, start int) int {
+	if start < 0 {
+		return 0
+	}
+	j := start - 1
+	if j >= 0 && strings.TrimSpace(lines[j]) == "" {
+		j--
+	}
+	if j < 0 || strings.TrimSpace(lines[j]) == "" {
+		return start
+	}
+	if promptRuleRE.MatchString(lines[j]) {
+		return j
+	}
+	k := j
+	for k > 0 && strings.TrimSpace(lines[k-1]) != "" && !promptRuleRE.MatchString(lines[k-1]) {
+		k--
+	}
+	return k
+}
+
+const (
+	menuMaxLines = 60
+	menuMaxBytes = 6000
+)
+
+// menuScreenText is the screen the web shows: secrets redacted, trailing
+// spaces and blank lines dropped, cut at menuMaxLines or menuMaxBytes on a line
+// boundary, and "…" when it was cut.
+func menuScreenText(lines []string) string {
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = strings.TrimRight(l, " \t")
+	}
+	out = strings.Split(Redact(strings.Join(out, "\n")), "\n")
+	for len(out) > 0 && strings.TrimSpace(out[len(out)-1]) == "" {
+		out = out[:len(out)-1]
+	}
+	var b strings.Builder
+	n, cut := 0, false
+	for _, l := range out {
+		if n == menuMaxLines || (n > 0 && b.Len()+1+len(l) > menuMaxBytes) || (n == 0 && len(l) > menuMaxBytes) {
+			cut = true
+			break
+		}
+		if n > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(l)
+		n++
+	}
+	if cut {
+		if n > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString("…")
+	}
+	return b.String()
 }
 
 // answerTarget is the pane that shows the session's question, locked against
