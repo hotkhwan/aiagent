@@ -826,6 +826,7 @@ func (s *Service) handleMessage(c fiber.Ctx) error {
 		}
 		delivery := DeliveryUnknown
 		if id := s.Collector.workspaceSession(c.Context(), body.Workspace); id != "" {
+			s.Collector.countOrigin(id, originHuman)
 			delivery = s.Collector.AwaitDelivery(c.Context(), id, body.Message, sentAt)
 		}
 		return fiber.Map{"workspace": body.Workspace, "delivery": delivery}, nil
@@ -945,7 +946,7 @@ func (s *Service) handleSessionMessage(c fiber.Ctx) error {
 		// the message — the picture it refers to is already uploaded — hold
 		// it and let the outbox deliver it when the session is free.
 		if ae, ok := err.(*APIError); ok && ae.Code == "AIAGENT_RELAY_NOT_READY" {
-			p, qerr := s.Enqueue(id, body.Message, time.Now())
+			p, qerr := s.enqueue(id, body.Message, "", originHuman, time.Now())
 			if qerr != nil {
 				return nil, qerr
 			}
@@ -954,6 +955,7 @@ func (s *Service) handleSessionMessage(c fiber.Ctx) error {
 		if err != nil {
 			return fiber.Map{"sessionId": id, "via": how}, err
 		}
+		s.Collector.countOrigin(id, originHuman)
 		// tmux exiting 0 is not delivery; the transcript is the evidence.
 		delivery := s.Collector.AwaitDelivery(c.Context(), id, body.Message, sentAt)
 		return fiber.Map{"sessionId": id, "via": how, "delivery": delivery}, nil
@@ -1209,7 +1211,7 @@ func (s *Service) deliverReview(ctx context.Context, r *Review, reply string) (R
 	sentAt := s.Collector.now()
 	sid, via, err := s.Collector.SendReview(ctx, r, reply)
 	if ae, ok := err.(*APIError); ok && ae.Code == "AIAGENT_RELAY_NOT_READY" && sid != "" {
-		if _, qerr := s.enqueue(sid, reply, r.ID, time.Now()); qerr != nil {
+		if _, qerr := s.enqueue(sid, reply, r.ID, "", time.Now()); qerr != nil {
 			return ReviewSent{}, qerr
 		}
 		return ReviewSent{Via: "queued", Queued: true}, nil

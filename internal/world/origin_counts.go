@@ -1,0 +1,235 @@
+// internal/world/origin_counts.go
+//
+// How many commands each session was sent, split by who sent them: a person
+// (human) or the PM agent (pm). Counters only, never the text of a message.
+//
+// The file is written behind the send path, like the usage ledger, so a send
+// never waits for the disk, and a corrupt file starts the count empty.
+package world
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+const (
+	originCountsFile = "origin-counts.json"
+	// originCountsDays is how long a session with no new commands is kept.
+	originCountsDays = 90
+
+	// The two origins a counted command can have. An empty origin is never
+	// counted (a message the server cannot attribute to a person or the PM).
+	originHuman = "human"
+	originPM    = "pm"
+)
+
+// originNow is the clock the retention rule reads. Tests replace it.
+var originNow = time.Now
+
+// CommandCounts is the Session field: commands sent to one session by a
+// person and by the PM. It is omitted from the JSON when both are zero.
+type CommandCounts struct {
+	Human int `json:"human"`
+	PM    int `json:"pm"`
+}
+
+// originEntry is one session's counters on disk.
+type originEntry struct {
+	Human   int       `json:"human"`
+	PM      int       `json:"pm"`
+	Updated time.Time `json:"updated"`
+}
+
+// originCounts keeps the counters in memory and writes them behind the send
+// path. Writes are coalesced: one writer goroutine at a time, always saving the
+// latest state. A nil *originCounts counts nothing and reads as zero.
+type originCounts struct {
+	path string
+
+	mu      sync.Mutex
+	cond    *sync.Cond
+	entries map[string]originEntry
+	dirty   bool
+	saving  bool
+}
+
+func newOriginCounts(stateDir string) *originCounts {
+	c := &originCounts{path: filepath.Join(stateDir, originCountsFile), entries: map[string]originEntry{}}
+	c.cond = sync.NewCond(&c.mu)
+	c.load()
+	return c
+}
+
+// load reads the file. A missing or corrupt file means an empty count.
+func (c *originCounts) load() {
+	b, err := os.ReadFile(c.path)
+	if err != nil {
+		return
+	}
+	var entries map[string]originEntry
+	if err := json.Unmarshal(b, &entries); err != nil {
+		log.Printf("origin counts: %s is corrupt, starting empty: %v", c.path, err)
+		return
+	}
+	for id, e := range entries {
+		if e.Human >= 0 && e.PM >= 0 {
+			c.entries[id] = e
+		}
+	}
+	c.pruneLocked(originNow())
+}
+
+// pruneLocked drops sessions with no command for originCountsDays. The caller
+// holds c.mu.
+func (c *originCounts) pruneLocked(now time.Time) {
+	cutoff := now.Add(-originCountsDays * 24 * time.Hour)
+	for id, e := range c.entries {
+		if e.Updated.Before(cutoff) {
+			delete(c.entries, id)
+		}
+	}
+}
+
+// Add counts one command sent to session id by origin. Unknown origins and
+// empty ids are ignored. The write happens later, in the background.
+func (c *originCounts) Add(id, origin string) {
+	if c == nil || id == "" || (origin != originHuman && origin != originPM) {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e := c.entries[id]
+	if origin == originHuman {
+		e.Human++
+	} else {
+		e.PM++
+	}
+	e.Updated = originNow().UTC()
+	c.entries[id] = e
+	c.dirty = true
+	if !c.saving {
+		c.saving = true
+		go c.saveLoop()
+	}
+}
+
+// Get returns the human and PM counts for one session.
+func (c *originCounts) Get(id string) (human, pm int) {
+	if c == nil {
+		return 0, 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e := c.entries[id]
+	return e.Human, e.PM
+}
+
+// wait blocks until no write is in progress. Tests use it before the temp
+// directory goes away.
+func (c *originCounts) wait() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for c.saving {
+		c.cond.Wait()
+	}
+}
+
+// saveLoop writes while there is something new to write. The disk I/O happens
+// outside c.mu, so Add never waits for it.
+func (c *originCounts) saveLoop() {
+	for {
+		c.mu.Lock()
+		if !c.dirty {
+			c.saving = false
+			c.cond.Broadcast()
+			c.mu.Unlock()
+			return
+		}
+		c.dirty = false
+		c.pruneLocked(originNow())
+		b, err := json.MarshalIndent(c.entries, "", "  ")
+		c.mu.Unlock()
+		if err == nil {
+			err = writeOriginCounts(c.path, b)
+		}
+		if err != nil {
+			log.Printf("origin counts: write: %v", err)
+		}
+	}
+}
+
+// writeOriginCounts replaces the file through a temp file in the same
+// directory, so a crash leaves either the old or the new counts, never half.
+func writeOriginCounts(path string, b []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("origin counts dir: %w", err)
+	}
+	var rb [6]byte
+	_, _ = rand.Read(rb[:])
+	tmp := filepath.Join(dir, "origin-counts-"+hex.EncodeToString(rb[:])+".tmp")
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("origin counts temp file: %w", err)
+	}
+	if _, err := f.Write(b); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("replace origin counts: %w", err)
+	}
+	return nil
+}
+
+// originCounter returns the collector's counter, opened on first use from the
+// state dir. It is nil when the collector has no state dir (counting is off).
+func (c *Collector) originCounter() *originCounts {
+	c.originsOnce.Do(func() {
+		if c.StateDir != "" {
+			c.origins = newOriginCounts(c.StateDir)
+		}
+	})
+	return c.origins
+}
+
+// countOrigin counts one successful command and drops the cached snapshot, so
+// the next sessions list shows the new number at once.
+func (c *Collector) countOrigin(id, origin string) {
+	if c.originCounter() == nil {
+		return
+	}
+	c.origins.Add(id, origin)
+	c.invalidate()
+}
+
+// commandCounts is the Session.Commands value for one session, nil when no
+// command was counted.
+func (c *Collector) commandCounts(id string) *CommandCounts {
+	h, p := c.originCounter().Get(id)
+	if h == 0 && p == 0 {
+		return nil
+	}
+	return &CommandCounts{Human: h, PM: p}
+}
