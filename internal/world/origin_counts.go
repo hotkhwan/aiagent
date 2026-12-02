@@ -56,40 +56,45 @@ type originCounts struct {
 	mu      sync.Mutex
 	cond    *sync.Cond
 	entries map[string]originEntry
-	// offset is how far the dispatch log has been read (dispatch_log.go). It is
-	// saved with the counts, so a restart does not count a line twice.
+	// offset is how far the dispatch log has been read (dispatch_log.go): a cheap
+	// way to avoid re-reading. lastT is the newest dispatch time counted: the
+	// guarantee that no line is counted twice, even after the log is truncated
+	// or the offset is lost. Both are saved with the counts.
 	offset int64
+	lastT  int64
 	dirty  bool
 	saving bool
 }
 
-// originFile is origin-counts.json: the counts and the dispatch log offset.
+// originFile is origin-counts.json: the counts and the dispatch log position.
 type originFile struct {
 	Sessions       map[string]originEntry `json:"sessions"`
 	DispatchOffset int64                  `json:"dispatchOffset"`
+	DispatchLastT  int64                  `json:"dispatchLastT"`
 }
 
-// DispatchOffset returns how far the dispatch log has been read.
-func (c *originCounts) DispatchOffset() int64 {
+// dispatchMark returns how far the dispatch log has been read and the newest
+// dispatch time counted.
+func (c *originCounts) dispatchMark() (offset, lastT int64) {
 	if c == nil {
-		return 0
+		return 0, 0
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.offset
+	return c.offset, c.lastT
 }
 
-// setDispatchOffset moves the dispatch log offset and saves it with the counts.
-func (c *originCounts) setDispatchOffset(n int64) {
+// setDispatchMark moves the dispatch log position and saves it with the counts.
+func (c *originCounts) setDispatchMark(offset, lastT int64) {
 	if c == nil {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.offset == n {
+	if c.offset == offset && c.lastT == lastT {
 		return
 	}
-	c.offset = n
+	c.offset, c.lastT = offset, lastT
 	c.markDirtyLocked()
 }
 
@@ -121,9 +126,7 @@ func (c *originCounts) load() {
 		log.Printf("origin counts: %s is corrupt, starting empty: %v", c.path, err)
 		return
 	}
-	if f.DispatchOffset > 0 {
-		c.offset = f.DispatchOffset
-	}
+	c.offset, c.lastT = f.DispatchOffset, f.DispatchLastT
 	for id, e := range f.Sessions {
 		if e.Human >= 0 && e.PM >= 0 {
 			c.entries[id] = e
@@ -199,7 +202,7 @@ func (c *originCounts) saveLoop() {
 		}
 		c.dirty = false
 		c.pruneLocked(originNow())
-		b, err := json.MarshalIndent(originFile{Sessions: c.entries, DispatchOffset: c.offset}, "", "  ")
+		b, err := json.MarshalIndent(originFile{Sessions: c.entries, DispatchOffset: c.offset, DispatchLastT: c.lastT}, "", "  ")
 		c.mu.Unlock()
 		if err == nil {
 			err = writeAtomicFile(c.path, b)
