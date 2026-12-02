@@ -3,6 +3,12 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.7.0 (2026-12-02)
+
+- feat(uploads): the web can attach Markdown and plain-text files (`.md`, `.markdown`, `.txt`, up to 1 MB each). A text file is accepted only if it is valid UTF-8 with no control characters other than tab and line breaks; it is stored under a fixed `.md` or `.txt` name (never the name the browser sent), mode 0600, and is never opened, run or served back. The message the agent reads gets a "text file N: path" line.
+- security(uploads): the uploads folder is now capped at 300 files and 1 GiB in total (a new file over the cap is refused with 507 `AIAGENT_UPLOAD_FULL`; newer files are never deleted to make room), old files (7 days) are removed every hour even when nobody uploads, the folder mode is forced to 0700 on every save, a symlinked folder is refused, and each file is created exclusively (`O_EXCL`, 0600) so an existing file or a planted symlink is never written through. Uploaded files are still never executed by the service, and zip archives are still stored whole and never unpacked by it.
+- Japanese and Russian texts for the new labels and messages.
+
 ## v1.6.0 (2026-12-02)
 
 - feat(sessions): a message to a finished Claude Code agent now wakes it and is delivered (`claude --bg --resume`, up to 20 seconds, `woken: true` in the reply). It runs only after the same permission checks as any message, never for protected sessions, at most 3 wakes a minute per identity (429 `AIAGENT_SLOW_DOWN`), 504 `AIAGENT_WAKE_TIMEOUT` when it does not come up, and each wake is written to the audit log (hash only, never the text). Sessions the server can wake carry `resumable: true`. Codex and Antigravity sessions that have exited still cannot be woken.
