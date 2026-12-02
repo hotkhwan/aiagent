@@ -173,7 +173,7 @@ function nameOf (sess) {
   return sess.protected && !isUser() ? 'admin · ' + sess.displayName.replace(/\s*\(admin\)$/, '') : sess.displayName
 }
 function showMenu (role) {
-  for (const id of ['viewPM', 'viewTasks', 'releaseBtn', 'newSessBtn']) $(id).hidden = role !== 'admin'
+  for (const id of ['viewPM', 'viewTasks', 'viewBrief', 'releaseBtn', 'newSessBtn']) $(id).hidden = role !== 'admin'
   // Users need the account button too so they can sign out (and sign into their
   // own AI accounts when Business Mode is enabled).
   $('accountsBtn').hidden = !role
@@ -276,7 +276,7 @@ async function poll () {
       showMenu(st.me.role)
       showPreview()
       safeSet(roleKey, st.me.role, safeLocal(tokenKey))
-      if (isUser() && (st.view === 'pm' || st.view === 'tasks')) setView('list')
+      if (isUser() && (st.view === 'pm' || st.view === 'tasks' || st.view === 'brief')) setView('list')
     }
     st.snap = await api('/snapshot')
     st.lastOk = Date.now()
@@ -523,6 +523,7 @@ function render () {
   renderNavBadges()
   if (st.view === 'map') renderMap()
   else if (st.view === 'tasks') renderTasks()
+  else if (st.view === 'brief') renderBrief()
   else if (st.view === 'pm') renderPM()
   else if (st.view === 'review') renderTaskReview()
   else renderList()
@@ -5397,6 +5398,7 @@ const views = [
   ['viewList', 'list', 'list'],
   ['viewPM', 'pm', 'pm'],
   ['viewTasks', 'tasks', 'tasks'],
+  ['viewBrief', 'brief', 'brief'],
   ['viewReview', 'review', 'review']
 ]
 function setView (view) {
@@ -5415,7 +5417,7 @@ function setView (view) {
   document.body.classList.toggle('listView', view !== 'map')
   // The PM and review pages bring their own side column, so the detail panel
   // steps aside and the page gets the whole width.
-  document.body.classList.toggle('fullView', view === 'pm' || view === 'review')
+  document.body.classList.toggle('fullView', view === 'pm' || view === 'review' || view === 'brief')
   if (view === 'pm') {
     // The composer follows the page: here it talks to the PM, not to whoever
     // was selected in the village.
@@ -5442,7 +5444,7 @@ try {
   const saved = localStorage.getItem('aiagentView')
   const role = st.token ? safeGet(roleKey) : ''
   showMenu(role)
-  const adminOnly = saved === 'pm' || saved === 'tasks'
+  const adminOnly = saved === 'pm' || saved === 'tasks' || saved === 'brief'
   setView(views.some(row => row[1] === saved) && (role === 'admin' || !adminOnly) ? saved : 'list')
 } catch (e) { setView('list') }
 for (const [id, v] of views) $(id).addEventListener('click', () => goView(v))
@@ -5918,6 +5920,140 @@ function stalledAttempt (t) {
 function quietLine (a) {
   if (!a.sessionId) return tr('ไม่รู้ว่า agent ยังทำอยู่หรือไม่ — งานนี้ไม่ได้ผูกกับ session')
   return tr('agent เงียบตั้งแต่ ') + ago(a.heartbeatAt) + tr(' — อาจหยุดไปแล้ว')
+}
+
+// ---------- Evening Brief (admin) ----------
+// One page from GET /brief: what the day changed, what is verified, what waits
+// on a decision, what the providers cost and how much of that is known. A
+// number nobody recorded reads Unknown. No progress bar, no percentage of done.
+const briefStatusLabel = {
+  assigned: tr('มอบหมายแล้ว'),
+  running: tr('กำลังทำ'),
+  reportedDone: tr('รายงานว่าเสร็จ'),
+  evidenceVerified: tr('หลักฐานผ่านแล้ว'),
+  humanAccepted: tr('คุณรับงานแล้ว'),
+  delivered: tr('ส่งมอบแล้ว'),
+  blocked: tr('ติดขัด'),
+  failed: tr('ไม่สำเร็จ'),
+  needsChanges: tr('ต้องแก้'),
+  rejected: tr('ไม่รับงาน'),
+  cancelled: tr('ยกเลิก')
+}
+const briefNextLabel = {
+  verify: tr('ตรวจหลักฐานของงานนี้'),
+  accept: tr('รับงานหรือขอให้แก้'),
+  unblock: tr('แก้สิ่งที่ติดขัด หรือยกเลิก'),
+  retry: tr('ลองใหม่หรือยกเลิก'),
+  rework: tr('รอแก้ตามที่ขอ')
+}
+const briefResultLabel = { passed: tr('ผ่าน'), failed: tr('ไม่ผ่าน'), notRun: tr('ยังไม่ได้รัน'), unknown: tr('ไม่ทราบ') }
+const briefCache = { at: 0, data: null, error: false, loading: false }
+
+function loadBrief (force) {
+  if (briefCache.loading || (!force && briefCache.at && Date.now() - briefCache.at < 30000)) return briefCache
+  briefCache.loading = true
+  api('/brief').then(
+    d => { briefCache.data = d; briefCache.error = false },
+    e => { if (!e || e.message !== 'auth') briefCache.error = true }
+  ).then(() => { briefCache.loading = false; briefCache.at = Date.now(); if (st.view === 'brief') render() })
+  return briefCache
+}
+
+function renderBrief () {
+  const entry = loadBrief(false)
+  patch($('brief'),
+    h('div', { class: 'briefHead' },
+      h('h2', null, tr('สรุปเย็น')),
+      h('button', { type: 'button', class: 'ghost', onclick: () => { loadBrief(true); render() } }, tr('รีเฟรช'))),
+    ...(entry.data ? briefBody(entry.data) : [h('p', { class: 'note' }, entry.error ? tr('โหลดไม่สำเร็จ') : tr('กำลังโหลด…'))]))
+}
+
+// briefMinutesText: recorded human minutes, or Unknown. 0 is a recorded value.
+function briefMinutesText (hm) {
+  if (!hm || hm.recorded == null) return tr('ไม่ทราบ')
+  return durationText(hm.recorded) + ' · ' + hm.tasksWithMinutes + '/' + hm.tasksTotal
+}
+
+// briefUsageRows: one row per provider. Tokens come from the usage ledger and
+// quota from the provider's own reading; a provider with neither is Unknown.
+function briefUsageRows (u) {
+  const prov = (u && u.byProvider) || []
+  const quotas = (u && u.quotas) || []
+  const ids = ['anthropic', 'openai', 'google']
+  for (const x of prov.map(p => p.prov).concat(quotas.map(q => q.providerId))) if (!ids.includes(x)) ids.push(x)
+  return ids.map(id => {
+    const p = prov.find(x => x.prov === id)
+    const qs = quotas.filter(q => q.providerId === id)
+    const actual = qs.filter(q => q.confidence === 'actual' && q.usedPercent != null)
+    return {
+      name: providerName[id] || id,
+      tokens: p ? tokenText(tokensOf(p)) : tr('ไม่ทราบ'),
+      quota: actual.length ? actual.map(q => windowName(q.windowMinutes) + ' ' + Math.round(q.usedPercent) + '%').join(', ') : tr('ไม่ทราบ'),
+      source: (actual[0] || qs[0] || {}).source || ''
+    }
+  })
+}
+
+function briefUsage (u) {
+  const rows = briefUsageRows(u)
+  const tk = u.tasks || {}
+  const names = (u.notCounted || []).map(p => providerName[p] || p.charAt(0).toUpperCase() + p.slice(1))
+  return [
+    h('table', { class: 'runs' },
+      h('thead', null, h('tr', null, [tr('ผู้ให้บริการ'), tr('token วันนี้'), 'Quota', tr('ที่มา')].map(c => h('th', null, c)))),
+      h('tbody', null, rows.map(r => h('tr', null, h('td', null, r.name), h('td', null, r.tokens), h('td', null, r.quota), h('td', { class: 'note' }, r.source))))),
+    names.length ? h('p', { class: 'note' }, tr('ไม่มีตัวเลข token จาก') + ' ' + names.join(', ')) : null,
+    h('p', { class: 'note' }, tr('token บนงานที่บันทึกไว้: ') + (tk.inputTokens == null && tk.outputTokens == null ? tr('ไม่ทราบ')
+      : tr('เข้า') + ' ' + (tk.inputTokens == null ? tr('ไม่ทราบ') : tokenText(tk.inputTokens)) + ' · ' + tr('ออก') + ' ' + (tk.outputTokens == null ? tr('ไม่ทราบ') : tokenText(tk.outputTokens)))),
+    h('p', { class: 'note' }, tr('ตัวเลข token เป็นค่าประมาณจาก transcript ไม่ใช่ใบแจ้งหนี้ · ตัวเลข quota เป็น % ของแต่ละเจ้า เทียบหรือรวมกันไม่ได้'))
+  ]
+}
+
+// briefEvidence: the proofs of one task. A ref is a link only when it is a web
+// address; a file path or a commit stays plain text.
+function briefEvidence (items) {
+  return (items || []).map(e => {
+    const web = /^https?:\/\//.test(e.ref || '')
+    const ref = web ? h('a', { href: e.ref, target: '_blank', rel: 'noopener noreferrer' }, e.ref) : h('code', null, e.ref)
+    return h('div', { class: 'briefEv' },
+      h('span', { class: 'tpill' }, e.type),
+      ref,
+      e.revision ? h('small', { class: 'note', title: e.revision }, ' · ' + e.revision.slice(0, 12)) : h('small', { class: 'note' }, ' · ' + tr('ไม่มี revision')),
+      h('span', { class: 'briefRes r-' + e.result }, briefResultLabel[e.result] || e.result))
+  })
+}
+
+function briefTaskRow (t, withEvidence) {
+  return h('div', { class: 'card briefRow' },
+    h('b', null, t.taskId), h('span', null, ' · ' + t.goal + ' '),
+    h('span', { class: 'tpill s-' + t.status }, briefStatusLabel[t.status] || t.status),
+    t.next ? h('small', { class: 'note' }, tr('ต้องตัดสินใจ: ') + (briefNextLabel[t.next] || t.next)) : null,
+    t.note ? h('small', { class: 'note' }, t.note) : null,
+    withEvidence ? (t.evidence && t.evidence.length ? briefEvidence(t.evidence) : h('small', { class: 'note' }, tr('ยังไม่มีหลักฐาน'))) : null)
+}
+
+function briefBody (d) {
+  const none = text => h('p', { class: 'note' }, text)
+  const missions = d.missions || []
+  const nothing = !missions.length && !(d.verified || []).length && !(d.needsDecision || []).length && !(d.next || []).length
+  return [
+    h('p', { class: 'note' }, d.day + ' · ' + tr('สรุปจากบันทึกงานในเครื่องนี้เท่านั้น ไม่ประมาณเอง')),
+    nothing ? none(tr('ยังไม่มีบันทึกงาน — PM เพิ่มได้ผ่าน API ของ admin')) : null,
+    h('section', { class: 'briefSec' }, h('h3', null, tr('ภารกิจวันนี้และสิ่งที่เปลี่ยน')),
+      missions.length ? missions.map(m => h('div', { class: 'card briefRow' }, h('b', null, m.missionId || '—'),
+        h('small', { class: 'note' }, Object.keys(m.counts).map(k => (briefStatusLabel[k] || k) + ' ' + m.counts[k]).join(' · '))))
+        : none(tr('ไม่มีภารกิจ')),
+      (d.changedToday || []).length ? [h('small', { class: 'note' }, tr('เปลี่ยนวันนี้')), d.changedToday.map(t => briefTaskRow(t, false))] : null),
+    h('section', { class: 'briefSec' }, h('h3', null, tr('งานที่ยืนยันหลักฐานแล้ว')),
+      (d.verified || []).length ? d.verified.map(t => briefTaskRow(t, true)) : none(tr('ยังไม่มีงานที่ยืนยันหลักฐาน'))),
+    h('section', { class: 'briefSec' }, h('h3', null, tr('รอตัดสินใจ / ติดขัด / ไม่สำเร็จ')),
+      (d.needsDecision || []).length ? d.needsDecision.map(t => briefTaskRow(t, false)) : none(tr('ไม่มีอะไรรอคุณ'))),
+    h('section', { class: 'briefSec' }, h('h3', null, tr('การใช้ผู้ให้บริการและ quota')), briefUsage(d.usage || {})),
+    h('section', { class: 'briefSec' }, h('h3', null, tr('เวลาของคน')), h('p', null, briefMinutesText(d.humanMinutes)),
+      h('p', { class: 'note' }, tr('แสดงเฉพาะเวลาที่บันทึกไว้จริง'))),
+    h('section', { class: 'briefSec' }, h('h3', null, tr('งานถัดไป')),
+      (d.next || []).length ? d.next.map(t => briefTaskRow(t, false)) : none(tr('ยังไม่มีงานที่วางแผนไว้')))
+  ]
 }
 
 function taskPill (status) {
