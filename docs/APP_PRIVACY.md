@@ -1,8 +1,8 @@
 # AI Agent World app — Privacy Policy
 
-Last updated: 30 November 2026
+Last updated: 2 December 2026
 
-AI Agent World (the iPhone app, bundle `com.joinanny.aiagent`) is a
+AI Agent World (the iPhone and iPad app, and the Android app, `com.joinanny.aiagent`) is a
 remote control for an **aiagent server that you run yourself**. This page says
 what the app handles and where it goes.
 
@@ -18,7 +18,8 @@ what the app handles and where it goes.
 ## What the app stores on your phone
 
 - **Connect codes (server address + access token).** Kept in the phone's secure
-  storage (iOS Keychain, readable only on this device, not synced to iCloud).
+  storage (iOS Keychain, readable only on this device, not synced to iCloud; on Android the
+  Android Keystore, with app backup turned off so it never leaves the device).
   Removing a profile deletes its token.
 - **Your plan** (free or multi-profile) and push registration handles, in the
   same secure storage.
@@ -47,7 +48,7 @@ to us**.
 To tell you when an agent needs you or finishes, the app registers with the
 push relay `aiagent-push.hotkhwan.workers.dev` (Cloudflare Workers) and with
 Google Firebase Cloud Messaging, which delivers through Apple Push Notification
-service. The relay stores, for each registration: the device's push
+service on iPhone and iPad, and directly on Android. The relay stores, for each registration: the device's push
 token, the platform, and the server address. Your server then sends the relay,
 per notification: the registration handle, the kind (answer / instructions /
 review / finished), the session or page **name**, a short **text** (at most 80
@@ -62,15 +63,17 @@ profile withdraws its registration.
 ## Voice and pictures
 
 - **Voice:** the microphone button uses the phone's speech recognition
-  (Apple Speech), which may process audio on the
-  provider's servers. The app keeps no recording; only the resulting text is
+  (Apple Speech on iPhone and iPad; on Android the speech recognition service of the
+  phone, usually Google's), which may process audio on the provider's servers. The app keeps no recording; only the resulting text is
   sent, and only to your server, when you press Send.
-- **Camera and photos:** used only when you choose to attach a picture.
+- **Camera and photos:** used only when you choose to attach a picture or scan a pairing QR code.
+- **Android permissions:** camera (QR code and pictures), microphone (voice button),
+  notifications and biometrics (to confirm admin actions). Nothing is read in the background.
 
 ## Purchases
 
-The multi-profile subscription is sold by Apple. We do not receive
-your payment details.
+The Pro subscription is sold by Apple on iPhone and iPad, and will be sold by Google Play on
+Android once it is available there. We do not receive your payment details.
 
 ## Children
 
