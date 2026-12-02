@@ -3,6 +3,11 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.5.0 (2026-12-02)
+
+- feat(sessions): every session now carries `commands` {human, pm}: how many text commands a person sent to that agent through the web or the app, and how many the PM relayed to it with `agcmd dispatch`. Only numbers are kept (`origin-counts.json` in the state dir, 90 days after the last command); no message text. Text typed inside the terminal itself never reaches the server and is not counted. Counting starts at this version; nothing is counted backwards.
+- feat(agcmd): `agcmd dispatch` appends one line (time and workspace name, no text) to `dispatch-log.jsonl` in the state dir after the command was typed; the service reads it to count PM-relayed commands. agcmd and the service must share the same state dir (the default, or the same `AIAGENT_STATE_DIR`).
+
 ## v1.4.0 (2026-12-01)
 
 - feat(web, app): a menu in an agent's terminal (such as Claude Code's `/mcp`) now shows the whole screen, scrollable, with Up, Down, Left, Right, Enter, Esc and Tab keys, as in the terminal. Before, only the numbered rows were shown.
