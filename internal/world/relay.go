@@ -42,6 +42,8 @@ func (ss *Session) reachable() bool {
 }
 
 func (c *Collector) decideMessage(ss *Session) {
+	// a finished session is not reachable, but a message wakes it (WakeSession)
+	ss.Resumable = c.wakeable(ss)
 	if !ss.reachable() {
 		return
 	}
@@ -167,6 +169,105 @@ func (c *Collector) RenameInCLI(ctx context.Context, id, name string) (string, e
 		}
 	}
 	return c.SendToSession(ctx, id, "/rename "+name)
+}
+
+// wakeable is a finished Claude Code session of this machine that a message
+// may start again: the conditions ResumeSession checks, minus its admin-only
+// route. Protection is not known here; the message route checks it.
+func (c *Collector) wakeable(ss *Session) bool {
+	return !ss.Live && ss.RuntimeType == "claudeCode" && ss.home == c.serviceHome() &&
+		ss.Cwd != "" && !ss.ReadOnly && sessionUUIDRE.MatchString(ss.SessionID)
+}
+
+// wakeNeeded: the message must wake the session first. A session that is
+// live, or a background job the daemon keeps as done (reached by attach), is
+// messaged as it is.
+//
+// This runs for every message, so it reads the cached snapshot: a wrong
+// "no wake" for a session that ended a moment ago only gives the old answer
+// (not found), and a wrong "wake" is settled by WakeSession, which looks again
+// with a fresh snapshot under the session's lock.
+func (c *Collector) wakeNeeded(ctx context.Context, id string) bool {
+	t := c.lookupSession(ctx, id, false)
+	return t != nil && !t.reachable() && c.wakeable(t)
+}
+
+// sessionByID reads the session from a fresh snapshot, nil when unknown.
+func (c *Collector) sessionByID(ctx context.Context, id string) *Session {
+	return c.lookupSession(ctx, id, true)
+}
+
+// lookupSession finds a session in the snapshot, asking for a fresh one first
+// when fresh is true.
+func (c *Collector) lookupSession(ctx context.Context, id string, fresh bool) *Session {
+	if fresh {
+		c.invalidate()
+	}
+	snap := c.Snapshot(ctx)
+	for i := range snap.Sessions {
+		if snap.Sessions[i].SessionID == id {
+			return &snap.Sessions[i]
+		}
+	}
+	return nil
+}
+
+// wakeRounds and wakeRoundWait bound a wake's wait for the daemon to list the
+// session: about twenty seconds, one look a second.
+const (
+	wakeRounds    = 20
+	wakeRoundWait = time.Second
+)
+
+// WakeSession starts a finished Claude Code session so a message can reach it,
+// and returns once the daemon lists it as reachable. It is what the message
+// route calls for a session wakeNeeded names; the route has already checked
+// who may message it. It returns woken true when the session is reachable
+// because of this call, or because a concurrent wake for it just finished.
+//
+// The per-session lock is the one ResumeSession takes, and it is held across
+// the check, the start and the wait: a second message for the same session
+// waits here, then finds the session reachable and starts nothing.
+func (c *Collector) WakeSession(ctx context.Context, id string) (bool, error) {
+	defer c.lockSend("relay:" + relayName(shortID(id)))()
+	target := c.sessionByID(ctx, id)
+	if target == nil {
+		return false, ErrNotFound("ไม่พบ session รหัสนี้")
+	}
+	if target.reachable() {
+		return true, nil
+	}
+	if !c.wakeable(target) {
+		return false, ErrConflict("session นี้ปลุกจากที่นี่ไม่ได้ จึงส่งข้อความไม่ได้")
+	}
+	if err := c.wakeInBackground(ctx, target, c.resumeDir(target)); err != nil {
+		return false, err
+	}
+	for i := 0; i < wakeRounds; i++ {
+		if t := c.sessionByID(ctx, id); t != nil && t.reachable() {
+			return true, nil
+		}
+		if !c.waitRound(ctx) {
+			break
+		}
+	}
+	return false, &APIError{504, "AIAGENT_WAKE_TIMEOUT", "ปลุก session ไม่ทันใน 20 วินาที ยังไม่ได้ส่งข้อความ ลองส่งอีกครั้ง"}
+}
+
+// waitRound waits one wake poll; false when the context ends first.
+func (c *Collector) waitRound(ctx context.Context) bool {
+	if c.Sleep != nil {
+		c.Sleep(wakeRoundWait)
+		return ctx.Err() == nil
+	}
+	t := time.NewTimer(wakeRoundWait)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
 }
 
 // ResumeSession starts a Claude Code session that is not running, on its own

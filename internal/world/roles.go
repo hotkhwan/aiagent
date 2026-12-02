@@ -502,6 +502,10 @@ func (s *Service) forRole(id Identity, snap Snapshot) Snapshot {
 	out := make([]Session, 0, len(snap.Sessions))
 	for _, ss := range snap.Sessions {
 		ss.Look = looks[ss.SessionID]
+		// a protected session is never woken by a message (wake.go)
+		if p.covers(ss.SessionID) {
+			ss.Resumable = false
+		}
 		if id.Role != RoleAdmin && p.covers(ss.SessionID) {
 			const why = "session ของผู้ดูแล — ดูข้อความและสั่งงานได้เฉพาะ admin"
 			ss = Session{

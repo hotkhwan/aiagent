@@ -116,12 +116,16 @@ type Session struct {
 	StopVia     string `json:"stopVia,omitempty"`
 	StopBlocked string `json:"stopBlocked,omitempty"`
 	// MessageVia: "agcmd" | "relay" — how the web can type to THIS session.
-	MessageVia     string     `json:"messageVia,omitempty"`
-	MessageBlocked string     `json:"messageBlocked,omitempty"`
-	PRs            []PRLink   `json:"prs,omitempty"`
-	SubAgents      []SubAgent `json:"subAgents,omitempty"`
-	Watches        []Watch    `json:"watches,omitempty"`
-	LastCI         *Watch     `json:"lastCI,omitempty"`
+	MessageVia     string `json:"messageVia,omitempty"`
+	MessageBlocked string `json:"messageBlocked,omitempty"`
+	// Resumable: a finished Claude Code session of this machine that a message
+	// wakes first (relay.go WakeSession). True only while the session is not
+	// Live and the message route may start it; omitted otherwise.
+	Resumable bool       `json:"resumable,omitempty"`
+	PRs       []PRLink   `json:"prs,omitempty"`
+	SubAgents []SubAgent `json:"subAgents,omitempty"`
+	Watches   []Watch    `json:"watches,omitempty"`
+	LastCI    *Watch     `json:"lastCI,omitempty"`
 	// Model is the model id of the session's latest reply (e.g. claude-opus-5-5).
 	Model string `json:"model,omitempty"`
 	// Doing is a background job's live one-line status ("what it is doing
