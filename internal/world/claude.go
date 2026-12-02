@@ -41,11 +41,14 @@ type claudeRegistry struct {
 }
 
 type claudeLine struct {
-	Type         string `json:"type"`
-	IsMeta       bool   `json:"isMeta"`
-	Timestamp    string `json:"timestamp"`
-	GitBranch    string `json:"gitBranch"`
-	Cwd          string `json:"cwd"`
+	Type      string `json:"type"`
+	IsMeta    bool   `json:"isMeta"`
+	Timestamp string `json:"timestamp"`
+	GitBranch string `json:"gitBranch"`
+	Cwd       string `json:"cwd"`
+	// Entrypoint is how the session was started: "cli" for a person in a
+	// terminal, "sdk-ts" / "sdk-py" / "sdk-cli" for a program using the Agent SDK.
+	Entrypoint   string `json:"entrypoint"`
 	AiTitle      string `json:"aiTitle"`
 	PrNumber     int    `json:"prNumber"`
 	PrURL        string `json:"prUrl"`
@@ -82,12 +85,14 @@ type transcriptState struct {
 	lastMsgID string
 
 	// tail-derived
-	title    string
-	branch   string
-	cwd      string
-	lastTool string
-	activity string
-	lastStop string
+	title  string
+	branch string
+	cwd    string
+	// entrypoint of the transcript's latest line that names one
+	entrypoint string
+	lastTool   string
+	activity   string
+	lastStop   string
 	// the turn the tail ends in: "" when the agent finished its reply
 	openTurn    string
 	openTurnAt  time.Time
@@ -201,6 +206,9 @@ func refreshClaudeTail(path string, st *transcriptState) {
 			}
 			if ln.Cwd != "" {
 				st.cwd = ln.Cwd
+			}
+			if ln.Entrypoint != "" {
+				st.entrypoint = ln.Entrypoint
 			}
 			// `/model X` typed in the CLI (or sent from the web) shows up as a
 			// local-command stdout line before the next reply carries the id
@@ -421,6 +429,7 @@ func (c *Collector) applyClaudeTranscript(path string, s *Session, countUsage bo
 	if s.Cwd == "" {
 		s.Cwd = st.cwd
 	}
+	s.entrypoint = st.entrypoint
 	s.Title = st.title
 	s.GitBranch = st.branch
 	s.LastTool = st.lastTool
