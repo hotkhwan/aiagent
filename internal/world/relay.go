@@ -176,7 +176,16 @@ func (c *Collector) RenameInCLI(ctx context.Context, id, name string) (string, e
 // route. Protection is not known here; the message route checks it.
 func (c *Collector) wakeable(ss *Session) bool {
 	return !ss.Live && ss.RuntimeType == "claudeCode" && ss.home == c.serviceHome() &&
-		ss.Cwd != "" && !ss.ReadOnly && sessionUUIDRE.MatchString(ss.SessionID)
+		ss.Cwd != "" && !ss.ReadOnly && sessionUUIDRE.MatchString(ss.SessionID) &&
+		!sdkStarted(ss)
+}
+
+// sdkStarted: a program started this session with the Agent SDK (for example a
+// memory or review tool's background workers), not a person. Waking it would
+// bring back a run that was never anyone's agent, and listing it as asleep fills
+// the lounge with them.
+func sdkStarted(ss *Session) bool {
+	return strings.HasPrefix(ss.entrypoint, "sdk")
 }
 
 // wakeNeeded: the message must wake the session first. A session that is
