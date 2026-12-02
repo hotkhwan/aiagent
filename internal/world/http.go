@@ -125,6 +125,7 @@ type Service struct {
 	UpdateRepo string
 	update     updateState
 	release    releaseUpdate
+	setup      setupCache // setup.go: the setup wizard's status, kept 5 s
 	pushSource func(context.Context, Identity) ([]PushItem, error)
 	push       pushState
 	// Duties records what each room is for (roomduties.go); nil without rooms.
@@ -537,6 +538,8 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Get("/models", s.handleModels)
 	api.Get("/clis", s.handleCLIs)
 	api.Post("/clis/update", s.handleCLIUpdate)
+	// admin only (not in userRoutes): the setup wizard's status (setup.go)
+	api.Get("/setup/status", s.handleSetupStatus)
 	api.Get("/policy", s.handlePolicy)
 	api.Post("/policy", s.handleSetPolicy)
 	api.Post("/policy/defaults", s.handleSetModelDefaults)
