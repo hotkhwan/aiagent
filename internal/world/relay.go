@@ -182,14 +182,27 @@ func (c *Collector) wakeable(ss *Session) bool {
 // wakeNeeded: the message must wake the session first. A session that is
 // live, or a background job the daemon keeps as done (reached by attach), is
 // messaged as it is.
+//
+// This runs for every message, so it reads the cached snapshot: a wrong
+// "no wake" for a session that ended a moment ago only gives the old answer
+// (not found), and a wrong "wake" is settled by WakeSession, which looks again
+// with a fresh snapshot under the session's lock.
 func (c *Collector) wakeNeeded(ctx context.Context, id string) bool {
-	t := c.sessionByID(ctx, id)
+	t := c.lookupSession(ctx, id, false)
 	return t != nil && !t.reachable() && c.wakeable(t)
 }
 
 // sessionByID reads the session from a fresh snapshot, nil when unknown.
 func (c *Collector) sessionByID(ctx context.Context, id string) *Session {
-	c.invalidate()
+	return c.lookupSession(ctx, id, true)
+}
+
+// lookupSession finds a session in the snapshot, asking for a fresh one first
+// when fresh is true.
+func (c *Collector) lookupSession(ctx context.Context, id string, fresh bool) *Session {
+	if fresh {
+		c.invalidate()
+	}
 	snap := c.Snapshot(ctx)
 	for i := range snap.Sessions {
 		if snap.Sessions[i].SessionID == id {
