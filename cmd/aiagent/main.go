@@ -33,6 +33,7 @@ import (
 
 	"github.com/hotkhwan/aiagent/internal/audit"
 	"github.com/hotkhwan/aiagent/internal/planner"
+	"github.com/hotkhwan/aiagent/internal/relayclient"
 	"github.com/hotkhwan/aiagent/internal/release"
 	"github.com/hotkhwan/aiagent/internal/taskstore"
 	"github.com/hotkhwan/aiagent/internal/world"
@@ -151,6 +152,9 @@ func serve(args []string) {
 	dutiesConf := fs.String("room-duties", "/etc/aiagent/room-duties.conf", "each room's duty (frontend, backend, fullstack, tester, admin), with --os-users; written when the admin sets one")
 	previewConf := fs.String("preview-conf", "/etc/aiagent/preview.conf", "rooms' preview pages, with --os-users; a missing file or empty HOST leaves them off")
 	channels := fs.Bool("channels", false, "let terminal and VS Code Claude Code sessions that run the aiagent channel command take messages and permission answers from the web (research preview; docs/IDE_SESSIONS.md)")
+	relayURL := fs.String("relay-url", "", "relay v0 prototype: wss:// URL of the relay (off when empty; test payloads only, not end-to-end encrypted; docs/RELAY_V0.md)")
+	relayID := fs.String("relay-server-id", "", "relay v0: this server's id, 26 characters of [a-z2-7]")
+	relayEcho := fs.Bool("relay-echo", false, "relay v0: echo every relayed payload back (test only)")
 	_ = fs.Parse(args)
 
 	trusted, err := world.ParseTrustedProxies(*proxies)
@@ -295,6 +299,10 @@ func serve(args []string) {
 	// a room's own instance collects what its sandboxed agent leaves in its
 	// work folder (reviews, capture requests)
 	svc.StartSpool(context.Background())
+	// Relay v0: its own goroutine, so a relay that is down never touches serving.
+	if err := relayclient.Start(context.Background(), relayclient.Options{URL: *relayURL, ServerID: *relayID, Echo: *relayEcho, StateDir: dir}); err != nil {
+		log.Fatalf("relay: %v", err)
+	}
 
 	scheme := "http"
 	if tls {

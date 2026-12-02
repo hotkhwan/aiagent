@@ -3,6 +3,7 @@ module github.com/hotkhwan/aiagent
 go 1.26.11
 
 require (
+	github.com/coder/websocket v1.8.15
 	github.com/gofiber/fiber/v3 v3.6.1
 	rsc.io/qr v0.2.0
 )
