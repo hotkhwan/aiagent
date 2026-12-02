@@ -15,7 +15,7 @@ func TestComposerAttachesZip(t *testing.T) {
 	}
 	app := readWebFile(t, "app.js")
 	add := jsFunc(t, app, "addFiles")
-	for _, want := range []string{"isZipFile(f)", "kind: 'zip'", "maxZipBytes", "uploadFile(a.blob, a.kind === 'zip')"} {
+	for _, want := range []string{"isZipFile(f)", "kind: 'zip'", "maxZipBytes", "uploadFile(a.blob, a.kind === 'zip' || a.kind === 'text', a.kind === 'text' ? textHint(a.name) : '')"} {
 		if !strings.Contains(add, want) {
 			t.Errorf("addFiles is missing %q", want)
 		}
@@ -49,7 +49,7 @@ func TestReviewNoteTakesPictures(t *testing.T) {
 	app := readWebFile(t, "app.js")
 	dlg := jsFunc(t, app, "openReview")
 	for _, want := range []string{
-		"revPics", "addPics(", "uploadFile(p.blob, p.kind === 'zip')", "noteText()",
+		"revPics", "addPics(", "uploadFile(p.blob, p.kind === 'zip' || p.kind === 'text', p.kind === 'text' ? textHint(p.name) : '')", "noteText()",
 		"note.addEventListener('paste'", "picsBusy()",
 	} {
 		if !strings.Contains(dlg, want) {
