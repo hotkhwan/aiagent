@@ -45,7 +45,7 @@ func pairAfterEnable(w io.Writer, base, token, origin string) error {
 		return err
 	}
 	fmt.Fprintf(w, "\nPairing link for the mobile app (one use, valid 10 minutes):\n\n%s\n\n%s\nexpires %s\n",
-		link, renderQR(link), expires)
+		link, renderQR(link, stdoutIsTerminal()), expires)
 	return nil
 }
 
@@ -82,7 +82,10 @@ func requestPairLink(base, token, origin string) (link, expires string, err erro
 
 // renderQR draws text as a QR code for the terminal, two rows per line with
 // half blocks, with the two-module quiet zone the code needs on every side.
-func renderQR(text string) string {
+// renderQR draws the code with half blocks. On a terminal it sets black on white
+// itself, so the code reads the same on a dark theme (an inverted code is not
+// scanned by every phone); into a pipe or a file it adds no escape codes.
+func renderQR(text string, color bool) string {
 	code, err := qr.Encode(text, qr.M)
 	if err != nil {
 		return "(the QR code could not be drawn; use the link above)\n"
@@ -93,7 +96,11 @@ func renderQR(text string) string {
 	}
 	const quiet = 2
 	var b strings.Builder
+	const on, off = "\x1b[30;47m", "\x1b[0m"
 	for y := -quiet; y < n+quiet; y += 2 {
+		if color {
+			b.WriteString(on)
+		}
 		for x := -quiet; x < n+quiet; x++ {
 			top, bottom := dark(x, y), dark(x, y+1)
 			switch {
@@ -107,9 +114,18 @@ func renderQR(text string) string {
 				b.WriteString(" ")
 			}
 		}
+		if color {
+			b.WriteString(off)
+		}
 		b.WriteString("\n")
 	}
 	return b.String()
+}
+
+// stdoutIsTerminal reports whether standard output is a terminal.
+func stdoutIsTerminal() bool {
+	fi, err := os.Stdout.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
 // pairCmd is `aiagent pair --origin URL`: the same pairing as enable --pair,

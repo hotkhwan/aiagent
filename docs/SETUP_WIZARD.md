@@ -61,12 +61,14 @@ Fields:
   is both installed and signed in, and `workspaces` is 1 or more.
 - `next` is the first step still missing:
   - `install_cli`: no provider is installed.
-  - `login`: a provider is installed, but none is signed in.
+  - `install_tmux`: a provider is installed but tmux is missing, so no session can start.
+  - `login`: a provider is installed (and tmux works), but none is signed in.
   - `add_workspace`: no workspace is configured.
   - `ready`: nothing is missing.
 
-Note: `next` does not look at tmux. If tmux is missing, `next` can read
-`ready` while `canStartSession` is false.
+A client must treat a `next` value it does not know as "not ready" and show `canStartSession`.
+The QR printed by `enable --pair` is drawn black on white by the program on a terminal, so a dark
+theme does not invert it; into a pipe or file it has no escape codes.
 
 ## `aiagent enable --pair <origin>`
 

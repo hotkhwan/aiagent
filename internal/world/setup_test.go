@@ -154,7 +154,7 @@ func TestSetupNextFourCases(t *testing.T) {
 		"signed in, no workspace":  {ready, 0, "add_workspace"},
 		"all set":                  {ready, 2, "ready"},
 	} {
-		if got := setupNext(c.providers, c.workspaces); got != c.want {
+		if got := setupNext(c.providers, c.workspaces, true); got != c.want {
 			t.Errorf("%s: next = %q; want %q", name, got, c.want)
 		}
 	}

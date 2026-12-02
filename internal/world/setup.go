@@ -102,16 +102,17 @@ func (s *Service) buildSetupStatus(ctx context.Context) setupStatus {
 	c := s.Collector
 	providers := c.setupProviders(ctx)
 	workspaces := len(c.Workspaces)
+	tmux := c.setupTmux(ctx)
 	st := setupStatus{
 		Server: setupServer{
 			Version: Version,
 			OS:      runtime.GOOS,
 			OSUsers: s.OSUsers != nil,
-			Tmux:    c.setupTmux(ctx),
+			Tmux:    tmux,
 		},
 		Providers:  providers,
 		Workspaces: workspaces,
-		Next:       setupNext(providers, workspaces),
+		Next:       setupNext(providers, workspaces, tmux),
 	}
 	st.CanStartSession = st.Server.Tmux && workspaces >= 1 && setupSignedIn(providers)
 	return st
@@ -167,8 +168,10 @@ func setupSignedIn(ps []setupProvider) bool {
 	return false
 }
 
-// setupNext is the first step still missing.
-func setupNext(ps []setupProvider, workspaces int) string {
+// setupNext is the first step still missing. Without tmux no session can be
+// started, so it comes right after the CLIs: a status that said "ready" there
+// would send the person to a button that cannot work.
+func setupNext(ps []setupProvider, workspaces int, tmux bool) string {
 	installed := false
 	for _, p := range ps {
 		installed = installed || p.Installed
@@ -176,6 +179,8 @@ func setupNext(ps []setupProvider, workspaces int) string {
 	switch {
 	case !installed:
 		return "install_cli"
+	case !tmux:
+		return "install_tmux"
 	case !setupSignedIn(ps):
 		return "login"
 	case workspaces < 1:
