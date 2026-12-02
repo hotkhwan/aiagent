@@ -28,6 +28,9 @@ var deviceRoutes = map[string][]string{
 		`/uploads/[A-Za-z0-9.-]+`, `/reviews/[A-Za-z0-9._-]+/code`,
 		`/faces`, `/faces/account`, `/faces/sessions/[A-Za-z0-9-]+`,
 		`/connect/devices`, `/tokens`,
+		// the Evening Brief is read-only and admin only (userRoutes leaves it
+		// out); the task records behind it are written on the web
+		`/brief`,
 	},
 	"PUT":    {`/faces/(account|settings)`, `/faces/sessions/[A-Za-z0-9-]+`},
 	"DELETE": {`/faces/account`, `/faces/sessions/[A-Za-z0-9-]+`},
