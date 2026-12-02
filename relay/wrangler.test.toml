@@ -1,0 +1,12 @@
+# Local-only workerd configuration for Vitest. No account, no network.
+name = "aiagent-relay-v0-test"
+main = "src/index.ts"
+compatibility_date = "2026-08-01"
+
+[[durable_objects.bindings]]
+name = "RELAY"
+class_name = "RelayRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RelayRoom"]
