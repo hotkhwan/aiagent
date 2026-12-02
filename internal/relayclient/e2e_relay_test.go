@@ -39,15 +39,36 @@ func TestE2EEchoThroughRelay(t *testing.T) {
 	if base == "" {
 		t.Skip("RELAY_E2E_URL not set")
 	}
-	sid := randomServerID(t)
-	dev := make([]byte, 32)
-	_, _ = rand.Read(dev)
-	device := hex.EncodeToString(dev)
+	// Split mode for a two-network test: run RELAY_E2E_ROLE=server on one
+	// machine and RELAY_E2E_ROLE=device on another, with the same
+	// RELAY_E2E_SID and RELAY_E2E_DEVICE. Without a role both sides run here.
+	role := os.Getenv("RELAY_E2E_ROLE")
+	sid := os.Getenv("RELAY_E2E_SID")
+	if sid == "" {
+		sid = randomServerID(t)
+	}
+	device := os.Getenv("RELAY_E2E_DEVICE")
+	if device == "" {
+		dev := make([]byte, 32)
+		_, _ = rand.Read(dev)
+		device = hex.EncodeToString(dev)
+	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	hold := 60 * time.Second
+	if role == "server" {
+		hold = 180 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), hold)
 	defer cancel()
-	c := &Client{URL: base, ServerID: sid, KeyPath: filepath.Join(t.TempDir(), "relay.key"), Handler: EchoHandler{}, Allow: []string{device}}
-	go func() { _ = c.Run(ctx) }()
+	if role != "device" {
+		c := &Client{URL: base, ServerID: sid, KeyPath: filepath.Join(t.TempDir(), "relay.key"), Handler: EchoHandler{}, Allow: []string{device}}
+		go func() { _ = c.Run(ctx) }()
+	}
+	if role == "server" {
+		t.Logf("server side up for %v: sid=%s device=%s", hold, sid, device)
+		<-ctx.Done()
+		return
+	}
 
 	// the server connects and sends the allow list; retry the device until admitted
 	var ws *websocket.Conn
