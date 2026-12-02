@@ -42,6 +42,11 @@ const usage = `aiagent — a village view of the AI coding agents running on thi
 
   aiagent serve [flags]     run the service (loopback only unless TLS is configured)
   aiagent enable            turn it on and print a new token (once)
+  aiagent enable --pair https://<your-public-url>
+                            the same, then print the pairing link and QR for the
+                            mobile app (needs the service running)
+  aiagent pair --origin https://<your-public-url>
+                            print the pairing link, the admin token from $AIAGENT_TOKEN
   aiagent rotate-token      replace the token, printing the new one (once)
   aiagent disable           turn it off; the old token stops working
   aiagent status            say whether it is on, without revealing the token
@@ -102,6 +107,8 @@ func main() {
 		capture(os.Args[2:])
 	case "enable", "rotate-token", "disable", "status":
 		switchCmd(os.Args[1], os.Args[2:])
+	case "pair":
+		pairCmd(os.Args[2:])
 	case "trust-roots":
 		trustRootsCmd(os.Args[2:])
 	case "self-update":
@@ -381,7 +388,12 @@ func splitList(v string) []string {
 func switchCmd(sub string, args []string) {
 	fs := flag.NewFlagSet("aiagent "+sub, flag.ExitOnError)
 	stateDir := stateDirFlag(fs)
+	pairOrigin := fs.String("pair", "", "(enable) also print the pairing link and QR for the mobile app; the origin is this server's https address")
+	listen := fs.String("listen", defaultListen, "(enable) the address the running service listens on, for --pair")
 	_ = fs.Parse(args)
+	if *pairOrigin != "" && sub != "enable" {
+		log.Fatalf("--pair is only for enable")
+	}
 
 	dir := *stateDir
 	if dir == "" {
@@ -458,6 +470,11 @@ manager. Start the service with:
 Replace the token with "aiagent rotate-token"; turn the service off with
 "aiagent disable".
 `, token)
+	if *pairOrigin != "" {
+		if err := pairAfterEnable(os.Stdout, "http://"+*listen, token, *pairOrigin); err != nil {
+			fmt.Fprintf(os.Stderr, "\nenable is on; the pairing link was not made: %v\n", err)
+		}
+	}
 }
 
 // review files an HTML page for the operator to check in the Testing room.

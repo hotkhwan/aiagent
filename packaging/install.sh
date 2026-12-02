@@ -307,6 +307,11 @@ Installed to $bindir. Next:
   aiagent enable          turn it on; keep the token it prints (shown once)
   aiagent serve           run it on 127.0.0.1:8890
 
+To pair the mobile app, with the service running and the https address that
+reaches it, print the pairing link and QR code with:
+
+  aiagent enable --pair https://<your-public-url>
+
 To send work to an agent, list your checkouts in
 $stateDir/workspaces.json and check them with:
 
