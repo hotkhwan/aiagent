@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.9.1 (2026-12-02)
+
+- fix(sessions): since v1.6.0 every finished Claude transcript of the day counted as an agent that a message could wake, so sessions that other programs start with the Agent SDK (for example claude-mem's observer sessions, `entrypoint: sdk-ts`) filled the village lounge as sleeping agents. Only sessions a person ran (`entrypoint: cli`, or none on older Claude Code) can be woken now; the others are listed as before, among the finished sessions.
+
 ## v1.9.0 (2026-12-02)
 
 - feat(setup): `GET /setup/status` (admin only, cached 5 seconds) tells the app what a new computer still needs: for Claude Code, Codex and Gemini (Antigravity) whether the CLI is installed and signed in, whether tmux works, how many workspaces there are, whether a session can start, and the next step (`install_cli`, `install_tmux`, `login`, `add_workspace`, `ready`). Read-only: it never starts a sign-in or an install and never returns a token. See `docs/SETUP_WIZARD.md`.
