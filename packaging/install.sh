@@ -361,3 +361,14 @@ then open a new terminal.
 EOF_PATH
 	;;
 esac
+
+if [ "$os_users" != yes ]; then
+	cat <<'EOF_SHARED'
+
+Shared mode (no --os-users): a user token made in the Accounts panel can
+control the admin's sessions, so the service refuses to make one
+(AIAGENT_SHARED_MODE). For a room of its own per user, run
+`sudo ./packaging/setup.sh` on Linux, or `install.sh --os-users` as root.
+macOS has no rooms.
+EOF_SHARED
+fi

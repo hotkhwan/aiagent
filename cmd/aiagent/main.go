@@ -256,6 +256,11 @@ func serve(args []string) {
 			}, th
 		}
 	}
+	// shared mode refuses new user tokens unless the operator opts in
+	if world.SharedUsersAllowedByEnv() {
+		svc.AllowSharedUsers = true
+		log.Printf("WARNING: %s=1: user tokens may be made without --os-users; a user token can then control the admin's sessions", world.AllowSharedUsersEnv)
+	}
 	if *osUsers {
 		svc.OSUsers = &world.OSUsers{SocketDir: "/run/aiagent-users", TokenDir: filepath.Join(dir, "instances"), ModelDir: "/run/aiagent-room", Runner: world.ExecRunner{}}
 		svc.Duties = &world.RoomDuties{Path: *dutiesConf}

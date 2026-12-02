@@ -240,6 +240,7 @@ func TestLoginQRApproveNeedsATokenAndTheSecret(t *testing.T) {
 // A user's approval gives a user-level token for that user's room, never more.
 func TestLoginQRDeviceHasTheApproversRole(t *testing.T) {
 	e := newEnv(t)
+	e.svc.AllowSharedUsers = true // a user identity is minted here; the escape hatch keeps the test on that path
 	_, _ = e.store.Enable("test")
 	_, user, _ := e.store.AddUser("nok", "")
 	l := startLogin(t, e, "198.51.100.7")

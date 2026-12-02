@@ -198,6 +198,7 @@ func TestWorkspacesShareOneTmuxSession(t *testing.T) {
 
 func TestReissueReplacesAUsersTokenAndKeepsTheRoom(t *testing.T) {
 	e := newEnv(t)
+	e.svc.AllowSharedUsers = true // a user identity is minted here; the escape hatch keeps the test on that path
 	admin, err := e.store.Enable("t")
 	if err != nil {
 		t.Fatal(err)

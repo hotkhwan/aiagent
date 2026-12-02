@@ -590,7 +590,11 @@ func (s *Service) handleTokens(c fiber.Ctx) error {
 	for _, u := range st.Users {
 		out = append(out, fiber.Map{"id": u.ID, "name": u.Name, "createdAt": u.CreatedAt, "osUser": u.OSUser, "removing": u.Hash == "", "duty": duties[u.OSUser]})
 	}
-	res := fiber.Map{"tokens": out, "osUsers": s.OSUsers != nil, "duties": s.Duties != nil}
+	// the admin's warning in the Accounts panel; a user never reaches this route
+	res := fiber.Map{
+		"tokens": out, "osUsers": s.OSUsers != nil, "duties": s.Duties != nil,
+		"sharedMode": s.OSUsers == nil, "sharedAllowed": s.AllowSharedUsers, "sharedUserTokens": s.sharedUserTokens(st),
+	}
 	if s.Duties != nil {
 		// the admin's own token: its room is the service's own account
 		res["self"] = fiber.Map{"room": s.ownRoom(), "duty": s.ownDuty(duties)}
@@ -608,6 +612,10 @@ func (s *Service) handleTokenCreate(c fiber.Ctx) error {
 	}
 	c.Set("Cache-Control", "no-store")
 	return s.mutate(c, "aiagent.tokenCreate", []string{body.Name, body.Duty}, func() (any, error) {
+		// shared mode: a user token could command the admin's sessions
+		if s.sharedRefusesUsers() {
+			return nil, errSharedMode()
+		}
 		if !ValidDuty(body.Duty) {
 			return nil, ErrBadRequest(dutyErr)
 		}
@@ -648,6 +656,10 @@ func (s *Service) handleTokenReissue(c fiber.Ctx) error {
 	c.Set("Cache-Control", "no-store")
 	by := identity(c).DeviceID
 	return s.mutate(c, "aiagent.tokenReissue", []string{id}, func() (any, error) {
+		// a new token for a user is a new user identity: refused in shared mode
+		if s.sharedRefusesUsers() {
+			return nil, errSharedMode()
+		}
 		u, token, err := s.Store.ReissueUserBy(id, by)
 		if err != nil {
 			return nil, err

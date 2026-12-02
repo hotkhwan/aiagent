@@ -346,6 +346,25 @@ The admin records which environment is dev, uat or prod, and its variables
 code get dev and uat values as files in their own home; a prod value never
 reaches a room. Design, delivery and threat model: [ENVIRONMENTS.md](ENVIRONMENTS.md).
 
+## Shared mode vs `--os-users`
+
+Without `--os-users` the service runs in **shared mode**: every user token works
+in the admin's own account. A user can then see and type into the admin's
+sessions, and the agents run as the service's OS user. So in shared mode the
+service refuses to make a new user token, a new user's phone or a new user's
+browser sign-in (`409 AIAGENT_SHARED_MODE`). Admin tokens and devices paired by
+the admin are not affected.
+
+- **Shared mode:** a user token works, but only in the admin's account. Existing
+  user tokens keep working after an upgrade; revoke the ones you do not need
+  (the Accounts panel shows how many there are).
+- **`--os-users`** (Linux, systemd, as root; `sudo ./packaging/setup.sh` does it):
+  each user token gets its own OS user and its own room, and cannot see the
+  admin's sessions. This is the mode to use for more than one person.
+- **Unsafe override:** `AIAGENT_ALLOW_SHARED_USERS=1` set in the service's
+  environment lets shared mode make user tokens again. The service logs a
+  warning at start. Use it only when every user may control the admin's sessions.
+
 ## Privileges
 
 Run it as the **same unprivileged user as the agents it watches**. It needs
