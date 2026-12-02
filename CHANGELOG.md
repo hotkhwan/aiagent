@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.10.1 (2026-12-03)
+
+- fix(brief): the app's Evening Brief screen loads on an admin's phone. The server refused `GET /brief` to every phone token (`AIAGENT_DEVICE_FORBIDDEN`); an admin's phone may now read it, a user's phone is still refused, and the task records stay web-only.
+
 ## v1.10.0 (2026-12-03)
 
 - feat(web): each session shows how many commands you typed and how many the PM relayed (detail panel and list rows), and the header has a chip with today's tokens (admin only; it opens the Token use panel).
