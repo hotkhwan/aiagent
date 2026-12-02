@@ -9,6 +9,36 @@ import (
 	"time"
 )
 
+// The service and the local `aiagent records` command are two processes on
+// one state directory: each sees the other's writes and never overwrites them.
+func TestRecordStoreSharesTheFileAcrossProcesses(t *testing.T) {
+	dir := t.TempDir()
+	service := newRecordStore(dir)
+	if len(service.List()) != 0 {
+		t.Fatal("a new store is not empty")
+	}
+	cli := newRecordStore(dir)
+	if _, err := cli.Create(recIn("from-cli")); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := service.Get("from-cli"); !ok {
+		t.Fatal("the service does not see a record the command wrote")
+	}
+	if _, err := service.Create(recIn("from-web")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cli.SetStatus("from-web", recRunning, "pm", ""); err != nil {
+		t.Fatalf("the command cannot move a record the service wrote: %v", err)
+	}
+	var ids []string
+	for _, r := range newRecordStore(dir).List() {
+		ids = append(ids, r.TaskID+":"+r.Status)
+	}
+	if strings.Join(ids, ",") != "from-cli:assigned,from-web:running" {
+		t.Fatalf("file holds %v", ids)
+	}
+}
+
 func recIn(id string, criteria ...string) TaskRecordInput {
 	return TaskRecordInput{
 		TaskID: id, MissionID: "v6-week01", Workstream: "landing", Goal: "Build a landing preview",
