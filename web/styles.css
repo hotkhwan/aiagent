@@ -1541,7 +1541,7 @@ body:fullscreen .banner { padding: 6px 18px; font-size: 13px }
 body.fullView .insp, body.fullView .panelGrip { display: none }
 @media (min-width: 901px) {
   body.fullView .main { grid-template-columns: minmax(0, 1fr) }
-  .tasksBoard.pmView, .tasksBoard.reviewView { top: 16px }
+  .tasksBoard.pmView, .tasksBoard.reviewView, .tasksBoard.briefView { top: 16px }
 }
 
 /* a task as one row: the overview panel and the PM's side column */
@@ -1925,4 +1925,15 @@ dialog.screenPop.devicesDlg { width: min(460px, calc(100vw - 32px)); max-width: 
 .tokChip { border: 0; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap }
 .tokChip:hover { outline: 1px solid var(--line) }
 .sCmds { display: block; margin-top: 2px; font-size: 11.5px }
+/* Evening Brief: plain sections, no bars */
+.tasksBoard.briefView { top: 16px }
+.briefHead { display: flex; align-items: center; justify-content: space-between; gap: 12px }
+.briefSec { margin: 18px 0 }
+.briefRow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 6px 0 }
+.briefRow .note, .briefRow .briefEv { flex-basis: 100% }
+.briefEv { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12.5px; overflow-wrap: anywhere }
+.briefRes { font-weight: 600 }
+.briefRes.r-passed { color: #7BE0A4 }
+.briefRes.r-failed { color: #FF9A9A }
+.briefRes.r-notRun, .briefRes.r-unknown { color: var(--muted) }
 .polRow input[type="text"] { flex: 1; min-width: 140px; background: var(--sky); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; color: inherit; font: inherit }
