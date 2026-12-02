@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.11.0 (2026-12-03)
+
+- feat(records): `aiagent records list | create | status | evidence | metrics` writes the task and evidence records behind the Evening Brief on the machine itself: no token and no network (the permission is write access to the state directory), JSON on stdin, the same checks as the admin API, every write audited. The service and the command share the records file under a lock, so the Brief shows a write at once and neither overwrites the other. Phones still only read the Brief.
+
 ## v1.10.1 (2026-12-03)
 
 - fix(brief): the app's Evening Brief screen loads on an admin's phone. The server refused `GET /brief` to every phone token (`AIAGENT_DEVICE_FORBIDDEN`); an admin's phone may now read it, a user's phone is still refused, and the task records stay web-only.
