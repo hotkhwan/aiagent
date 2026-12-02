@@ -198,12 +198,13 @@ passes through anyone else's except the push relay (used for notifications), whi
 carries a session name and a short text (at most 80 characters: the agent's question
 or the chat's title, shown on the lock screen), never a token or a full message.
 
-Want to try the iOS/iPad beta? Email prapawadee.kh@gmail.com and ask for a
-TestFlight invite.
+Want to try the iOS/iPad beta? Join the public TestFlight beta:
+<https://testflight.apple.com/join/DSd8z8qf> (or email prapawadee.kh@gmail.com).
 
-No Android release yet: Google Play asks for a closed test with 12 testers over
-14 days first. If you would like to help test an Android build, say so in
-[Discussions](https://github.com/hotkhwan/aiagent/discussions) and we will make one.
+Android: in closed testing on Google Play (not public yet). Google Play asks for
+a closed test with 12 testers over 14 days before a public release. If you would
+like to help test it, say so in
+[Discussions](https://github.com/hotkhwan/aiagent/discussions).
 
 1. Run aiagent on your computer (below).
 2. On its web page press **📱 App**: it shows a one-time pairing QR (works once,
