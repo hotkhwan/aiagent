@@ -49,6 +49,7 @@ func listDevices(t *testing.T, e *env, token string) (int, []deviceRow) {
 // scope of the page that paired it.
 func TestPairingGivesThePhoneItsOwnTokenWithThePagesScope(t *testing.T) {
 	e := newEnv(t)
+	e.svc.AllowSharedUsers = true // a user identity is minted here; the escape hatch keeps the test on that path
 	admin, _ := e.store.Enable("test")
 	_, user, _ := e.store.AddUser("nok", "")
 	userID, _ := idOf(t, e, user)
@@ -83,6 +84,7 @@ func TestPairingGivesThePhoneItsOwnTokenWithThePagesScope(t *testing.T) {
 // each sees which entry is the phone asking.
 func TestDeviceListIsScoped(t *testing.T) {
 	e := newEnv(t)
+	e.svc.AllowSharedUsers = true // a user identity is minted here; the escape hatch keeps the test on that path
 	admin, _ := e.store.Enable("test")
 	_, user, _ := e.store.AddUser("nok", "")
 	adminPhone := pairDevice(t, e, admin)
@@ -117,6 +119,7 @@ func TestDeviceListIsScoped(t *testing.T) {
 // revoke a phone outside their room.
 func TestRevokingADeviceEndsOnlyThatPhone(t *testing.T) {
 	e := newEnv(t)
+	e.svc.AllowSharedUsers = true // a user identity is minted here; the escape hatch keeps the test on that path
 	admin, _ := e.store.Enable("test")
 	_, user, _ := e.store.AddUser("nok", "")
 	phone1 := pairDevice(t, e, admin)
@@ -150,6 +153,7 @@ func TestRevokingADeviceEndsOnlyThatPhone(t *testing.T) {
 // whoever held it could have paired.
 func TestReplacingATokenEndsThePhonesPairedUnderIt(t *testing.T) {
 	e := newEnv(t)
+	e.svc.AllowSharedUsers = true // a user identity is minted here; the escape hatch keeps the test on that path
 	admin, _ := e.store.Enable("test")
 	u, user, _ := e.store.AddUser("nok", "")
 	_, other, _ := e.store.AddUser("som", "")

@@ -149,6 +149,7 @@ password: anyone who sees it can drive your agents, so keep that chat private.
 To build from a checkout instead, or to install the service unit and the agent
 CLIs as well, see [Just the viewer, for one user](docs/INSTALL.md#just-the-viewer-for-one-user).
 For a Linux server with rooms, see [The whole thing, on a Linux server](docs/INSTALL.md#the-whole-thing-on-a-linux-server).
+Without `--os-users` the service is in shared mode and refuses new user tokens; see [Shared mode vs `--os-users`](docs/SECURITY.md#shared-mode-vs---os-users).
 
 ### Install from a release (no Go, no checkout)
 

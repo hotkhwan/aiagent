@@ -159,6 +159,9 @@ select.ghost.lang { color: inherit; font: inherit; appearance: auto; background:
 .card.warn { border-left: 3px solid var(--amber) } .card.bad { border-left: 3px solid var(--rose) }
 .card small { color: var(--muted) }
 .note { color: var(--muted); font-size: 12px }
+.sharedWarn { border: 2px solid var(--rose); background: rgba(242,114,127,.10); border-radius: 10px; padding: 10px 12px; margin: 0 0 10px; color: var(--rose) }
+.sharedWarn p { margin: 6px 0 0 }
+.sharedWarn .note { color: var(--muted) }
 .log { max-height: 220px; overflow: auto; white-space: pre-wrap; background: var(--sky); border: 1px solid var(--line); border-radius: 10px; padding: 10px; color: var(--muted) }
 .quota { display: grid; grid-template-columns: 1fr auto; gap: 4px; font-size: 13px }
 .track { grid-column: 1 / -1; height: 8px; border-radius: 4px; background: var(--sky); overflow: hidden }
