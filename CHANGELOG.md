@@ -3,6 +3,12 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.6.0 (2026-12-02)
+
+- feat(sessions): a message to a finished Claude Code agent now wakes it and is delivered (`claude --bg --resume`, up to 20 seconds, `woken: true` in the reply). It runs only after the same permission checks as any message, never for protected sessions, at most 3 wakes a minute per identity (429 `AIAGENT_SLOW_DOWN`), 504 `AIAGENT_WAKE_TIMEOUT` when it does not come up, and each wake is written to the audit log (hash only, never the text). Sessions the server can wake carry `resumable: true`. Codex and Antigravity sessions that have exited still cannot be woken.
+- feat(web): a finished main agent is shown as idle and asleep in the lounge ("พัก"), not under "finished sessions", and its message box works. Sub-agents keep saying "finished".
+- Japanese and Russian texts for the new labels.
+
 ## v1.5.0 (2026-12-02)
 
 - feat(sessions): every session now carries `commands` {human, pm}: how many text commands a person sent to that agent through the web or the app, and how many the PM relayed to it with `agcmd dispatch`. Only numbers are kept (`origin-counts.json` in the state dir, 90 days after the last command); no message text. Text typed inside the terminal itself never reaches the server and is not counted. Counting starts at this version; nothing is counted backwards.
