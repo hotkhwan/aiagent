@@ -10,8 +10,12 @@ import (
 // and named as a zip in the message the agent reads.
 func TestComposerAttachesZip(t *testing.T) {
 	page := readWebFile(t, "index.html")
-	if !strings.Contains(page, `id="askFile" accept="image/png,image/jpeg,image/gif,image/webp,.zip,application/zip,application/x-zip-compressed"`) {
+	if !strings.Contains(page, `id="askFile" accept="image/png,image/jpeg,image/gif,image/webp,.zip,application/zip,application/x-zip-compressed`) {
 		t.Errorf("the file picker must offer zip archives")
+	}
+	// ...and Markdown / plain text (stored as inert .md / .txt, never run or served back)
+	if !strings.Contains(page, `,.md,.markdown,.txt,text/markdown,text/plain" multiple hidden`) {
+		t.Errorf("the file picker must offer .md and .txt text files")
 	}
 	app := readWebFile(t, "app.js")
 	add := jsFunc(t, app, "addFiles")
