@@ -1,11 +1,12 @@
 # AI Agent World app — Terms of Use
 
-Last updated: 27 November 2026
+Last updated: 2 December 2026
 
 These terms cover the AI Agent World mobile app (bundle `com.joinanny.aiagent`)
 published by JOINANNY. On iOS, Apple's
 [Standard End User License Agreement](https://www.apple.com/legal/internet-services/itunes/dev/stdeula/)
-also applies; where the two differ for an iOS user, Apple's agreement prevails.
+also applies; where the two differ for an iOS user, Apple's agreement prevails. On Android, the
+Google Play Terms of Service apply to the purchase.
 
 ## What the app is
 
@@ -29,8 +30,9 @@ provider's limits.
 - A free trial, where offered, becomes a paid subscription at its end unless
   you cancel at least 24 hours before it ends.
 - Cancel any time in your App Store account (Settings › Apple ID ›
+  Subscriptions), or on Android in Google Play (Payments & subscriptions ›
   Subscriptions); it then ends at the close of the period you paid for.
-- Payments, refunds and renewals are handled by Apple under its
+- Payments, refunds and renewals are handled by Apple (or Google Play on Android) under its
   terms. Restore purchases from the app on a new phone.
 
 ## Your server, your data
