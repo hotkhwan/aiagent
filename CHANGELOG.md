@@ -3,6 +3,13 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.10.0 (2026-12-03)
+
+- feat(web): each session shows how many commands you typed and how many the PM relayed (detail panel and list rows), and the header has a chip with today's tokens (admin only; it opens the Token use panel).
+- feat(brief): an Evening Brief page (admin) built only from local task and evidence records: today's missions and changes, verified deliverables with their evidence, what needs a decision or is blocked or failed, provider usage and quota with their source (Antigravity tokens and unrecorded human time show as Unknown), and next work. No progress bars or estimated numbers. Task records (`/task-records`, admin only, audited, strict input checks, mode 0600) follow assigned → running → reportedDone → evidenceVerified → humanAccepted → delivered; a task is verified only when every acceptance criterion has passing evidence bound to a revision.
+- feat(relay): relay v0 prototype, not end-to-end encrypted and for test frames only: a Cloudflare Worker with one Durable Object per server (WebSocket hibernation, `relay/`, not deployed) and an outbound client in the server, OFF unless `--relay-url` is given (`--relay-echo` answers test frames; nothing else is reachable through it). See `docs/RELAY_V0.md`.
+- Japanese and Russian texts for the new labels.
+
 ## v1.9.1 (2026-12-02)
 
 - fix(sessions): since v1.6.0 every finished Claude transcript of the day counted as an agent that a message could wake, so sessions that other programs start with the Agent SDK (for example claude-mem's observer sessions, `entrypoint: sdk-ts`) filled the village lounge as sleeping agents. Only sessions a person ran (`entrypoint: cli`, or none on older Claude Code) can be woken now; the others are listed as before, among the finished sessions.
