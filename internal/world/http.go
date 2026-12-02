@@ -400,6 +400,7 @@ func (s *Service) Mount(app *fiber.App) {
 		s.StartPush(context.Background())
 		s.StartUsageLedger(context.Background())
 		s.StartDispatchCount(context.Background())
+		s.StartUploadPrune(context.Background())
 	})
 	// The preview host serves rooms' pages on its own listener; nothing of
 	// this one is reachable by that name.
@@ -946,7 +947,7 @@ func (s *Service) handleUpload(c fiber.Ctx) error {
 	if err := s.Auditor.Write(audit.Record{Event: "intent", RPC: "aiagent.upload", AdminSub: sub, ParamsHash: ph}); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(failEnv("AIAGENT_AUDIT_FAILED", "เขียนบันทึก audit ไม่ได้ จึงไม่รับไฟล์"))
 	}
-	p, err := SaveUpload(filepath.Join(s.Store.dir, "uploads"), body, time.Now())
+	p, err := SaveUploadWithHint(filepath.Join(s.Store.dir, "uploads"), body, c.Get(UploadHintHeader), time.Now())
 	rec := audit.Record{Event: "result", RPC: "aiagent.upload", AdminSub: sub, ParamsHash: ph, Result: "ok"}
 	if err != nil {
 		rec.Result, rec.Err = "error", err.Error()
