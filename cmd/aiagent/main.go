@@ -52,6 +52,10 @@ const usage = `aiagent — a village view of the AI coding agents running on thi
   aiagent disable           turn it off; the old token stops working
   aiagent status            say whether it is on, without revealing the token
   aiagent statusline        Claude Code status line command; also records plan usage
+  aiagent records list | create | status | evidence | metrics
+                            the task and evidence records behind the Evening
+                            Brief, written on this machine (no token, no network;
+                            JSON on stdin; audited). "aiagent records" for help
   aiagent review --title "..." [--summary "..."] [--session ID] [--repo DIR] page.html
                             file an HTML page for the operator to review
   aiagent capture           (in a room) screenshots of the room's preview page
@@ -110,6 +114,8 @@ func main() {
 		switchCmd(os.Args[1], os.Args[2:])
 	case "pair":
 		pairCmd(os.Args[2:])
+	case "records":
+		recordsCmd(os.Args[2:])
 	case "trust-roots":
 		trustRootsCmd(os.Args[2:])
 	case "self-update":
