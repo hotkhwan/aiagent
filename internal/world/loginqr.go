@@ -345,6 +345,10 @@ func (s *Service) handleLoginQRPoll(c fiber.Ctx) error {
 		_ = s.auditLoginQR(addr, "", "denied")
 		return loginInvalidReply(c)
 	}
+	// a browser signed in by a user is a new user identity: refused in shared mode
+	if who.Role == RoleUser && s.sharedRefusesUsers() {
+		return s.fail(c, errSharedMode())
+	}
 	// on record before the token leaves: no audit line, no token
 	if err := s.auditLoginQR(addr, who.Name, "ok"); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(failEnv("AIAGENT_AUDIT_FAILED", "audit log unavailable — action not performed"))

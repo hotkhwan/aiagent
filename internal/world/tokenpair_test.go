@@ -21,6 +21,7 @@ func tokenPair(t *testing.T, e *env, caller, id, userToken string) (int, string)
 // gets a device token in that user's scope.
 func TestAdminMintsAPairingCodeForAUserToken(t *testing.T) {
 	e := newEnv(t)
+	e.svc.AllowSharedUsers = true // a user identity is minted here; the escape hatch keeps the test on that path
 	admin, _ := e.store.Enable("test")
 	u, user, _ := e.store.AddUser("nok", "")
 

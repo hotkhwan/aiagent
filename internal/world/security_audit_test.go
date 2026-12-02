@@ -107,6 +107,7 @@ func TestAdminPhoneTokenCannotManageTheMachine(t *testing.T) {
 // stolen phone must not leave behind credentials it minted.
 func TestTokensAPhoneMadeEndWithThePhone(t *testing.T) {
 	e := newEnv(t)
+	e.svc.AllowSharedUsers = true // a user identity is minted here; the escape hatch keeps the test on that path
 	admin, _ := e.store.Enable("test")
 	phone := pairDevice(t, e, admin)
 	other := pairDevice(t, e, admin)
@@ -170,6 +171,7 @@ func TestTokensAPhoneMadeEndWithThePhone(t *testing.T) {
 // tokens they made.
 func TestRotationEndsTheTokensAdminPhonesMade(t *testing.T) {
 	e := newEnv(t)
+	e.svc.AllowSharedUsers = true // a user identity is minted here; the escape hatch keeps the test on that path
 	admin, _ := e.store.Enable("test")
 	phone := pairDevice(t, e, admin)
 	e.svc.lastWrite = time.Time{}

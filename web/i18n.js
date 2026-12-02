@@ -1333,6 +1333,10 @@ var EN = {
   'ไม่พบ session นี้': 'session not found',
   'ไม่พบ session รหัสนี้': 'no session with that id',
   'ไม่พบ token นี้': 'no such token',
+  'โหมดใช้ร่วม: บัญชีที่เป็น user สั่งงาน session ของ admin ได้ จึงสร้างไม่ได้ เปิด --os-users เพื่อให้แต่ละคนมีห้องของตัวเอง': 'Shared mode: a user account can command the admin\'s sessions, so it cannot be created. Turn on --os-users so each person has their own room.',
+  'ตอนนี้มี token ของผู้ใช้ ': 'There are ',
+  ' ใบที่ยังสั่งงาน session ของ admin ได้ ควรเพิกถอนทิ้ง': ' user tokens that can still control the admin\'s sessions. Revoke them.',
+  'เปิดทางเลือกไว้ด้วย AIAGENT_ALLOW_SHARED_USERS=1 จึงสร้างได้ แต่ไม่ปลอดภัย': 'The unsafe override AIAGENT_ALLOW_SHARED_USERS=1 is set, so users can still be created.',
   'ไม่พบข้อเสนอนี้': 'no such proposal',
   'ไม่พบงานนี้': 'no such task',
   'ไม่พบงานรีวิวนี้': 'no such review',
@@ -1439,6 +1443,7 @@ function tr (s) {
 // Service messages are Thai. One built with a name or a number in it is not a
 // whole key, so its fixed parts are replaced.
 var SERVER_PARTS = [
+  ['โหมดใช้ร่วม: บัญชีที่เป็น user สั่งงาน session ของ admin ได้ จึงสร้างไม่ได้ เปิด --os-users เพื่อให้แต่ละคนมีห้องของตัวเอง (Linux, systemd: packaging/setup.sh ทำให้)', 'Shared mode: a user account can command the admin\'s sessions, so it cannot be created. Turn on --os-users (Linux, systemd: packaging/setup.sh does this) so each person has their own room.'],
   [' ซึ่งไม่อยู่ใต้ trusted root ให้เพิ่มด้วย `aiagent trust-roots add <folder>` หรือรัน claude ในโฟลเดอร์นั้นหนึ่งครั้งแล้วเลือก "Yes, I trust this folder" จากนั้นส่งใหม่', ', which is not under a trusted root; add one with `aiagent trust-roots add <folder>`, or run claude once in that folder in a terminal and choose "Yes, I trust this folder", then send again'],
   ['Claude Code ถามว่าเชื่อถือโฟลเดอร์นี้หรือไม่ ให้เปิด session ในเทอร์มินัลหนึ่งครั้งแล้วเลือก Yes', 'Claude Code is asking whether to trust the session\'s folder; open the session once in a terminal and choose Yes'],
   [' ใน session นี้ ถ้าพิมพ์จะกลายเป็นคำตอบ ให้เปิดด้วย `tmux attach -t ', ' in this session, and typing there would answer it; open it with `tmux attach -t '],
