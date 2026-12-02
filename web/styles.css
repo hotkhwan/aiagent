@@ -1921,4 +1921,8 @@ dialog.screenPop.devicesDlg { width: min(460px, calc(100vw - 32px)); max-width: 
 .connectDlg .reachWays button[aria-pressed="true"] { background: var(--brand); color: #fff }
 .connectDlg .reachText { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .9em; background: rgba(0, 0, 0, .05); border-radius: 10px; padding: 8px 10px; margin: 0 }
 .sMeta .sModel { color: #C9BDFF; font-weight: 500 }
+/* the header's token chip and the quiet command-count line on a list row */
+.tokChip { border: 0; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap }
+.tokChip:hover { outline: 1px solid var(--line) }
+.sCmds { display: block; margin-top: 2px; font-size: 11.5px }
 .polRow input[type="text"] { flex: 1; min-width: 140px; background: var(--sky); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; color: inherit; font: inherit }

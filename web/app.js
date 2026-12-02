@@ -556,7 +556,47 @@ function renderEnergy () {
   box.replaceChildren(
     h('button', { type: 'button', class: 'pill qBadge ' + worst, 'aria-expanded': String(open), title: tr('ดู quota ของแต่ละเจ้า'), onclick: e => { e.stopPropagation(); box.classList.toggle('open'); renderEnergy() } },
       h('i'), 'Quota ' + (top == null ? tr('ไม่ทราบ') : top + '%')),
+    tokenChipNode(),
     pop)
+  pollTokenChip()
+}
+
+// The header's token chip: tokens used today (input + output), admin only.
+// GET /usage is an admin route, so a 403 hides the chip for good. At most one
+// fetch a minute; a failed fetch keeps the last text.
+const tokenChip = { at: 0, loading: false, denied: false, text: '' }
+
+function tokenChipText (data) {
+  return data && data.totals ? tokenText(tokensOf(data.totals)) : ''
+}
+
+function pollTokenChip () {
+  if (isUser() || tokenChip.denied || tokenChip.loading) return
+  if (tokenChip.at && Date.now() - tokenChip.at < usageTtlMs) return
+  tokenChip.loading = true
+  api('/usage?days=1').then(
+    data => { tokenChip.text = tokenChipText(data) },
+    e => { if (e && e.status === 403) tokenChip.denied = true }
+  ).then(() => { tokenChip.loading = false; tokenChip.at = Date.now(); renderEnergy() })
+}
+
+function tokenChipNode () {
+  if (isUser() || tokenChip.denied || !tokenChip.text) return null
+  return h('button', { type: 'button', class: 'pill tokChip', title: tr('token ที่ใช้วันนี้ (เข้า+ออก) — กดเพื่อดูรายละเอียด'), onclick: e => { e.stopPropagation(); openTokenPanel() } },
+    h('i'), tokenChip.text + ' tok')
+}
+
+// openTokenPanel: the overview panel, where the Token use section is
+function openTokenPanel () {
+  if (st.view === 'pm' || st.view === 'review' || st.view === 'tasks') goView('list')
+  st.sel = null
+  st.filter = null
+  st.inspKey = ''
+  st.blockReason = ''
+  st.chat = null
+  usageDays = 1
+  if (isPhone()) openPanelSheet()
+  render()
 }
 document.addEventListener('click', e => {
   const b = $('energy')
@@ -2081,7 +2121,8 @@ function sessionCard (sess) {
     h('b', null, nameOf(sess), roleBadge(sess.role), pmBadge(sess)),
     h('span', { class: 'sMeta' },
       runtimeName[sess.runtimeType] + ' · ' + (sess.repoId || '—') + (sess.gitBranch ? ' · ' + sess.gitBranch : ''),
-      sess.model ? h('span', { class: 'sModel', title: sess.model }, ' · 🧠 ' + modelName(sess.model)) : null)),
+      sess.model ? h('span', { class: 'sModel', title: sess.model }, ' · 🧠 ' + modelName(sess.model)) : null),
+    commandsLine(sess) ? h('small', { class: 'note sCmds' }, commandsLine(sess)) : null),
   h('div', { class: 'sRight' },
     h('em', { class: 'pill ' + tone }, state),
     resumable(sess) ? h('small', { class: 'sleepTag', title: tr('agent นี้หลับอยู่ — จะถูกปลุกเมื่อคุณส่งข้อความ') }, tr('หลับอยู่')) : null,
@@ -2564,6 +2605,7 @@ function sessionPanel (sess, tab) {
       h('dt', null, tr('ส่งข้อความจากเว็บ')), h('dd', null, reach),
       h('dt', null, tr('ดูในเครื่อง')), h('dd', null, localCmd(sess)),
       h('dt', null, 'Tokens'), h('dd', null, tokens),
+      commandsLine(sess) ? h('dt', null, tr('คำสั่งที่ส่ง')) : null, commandsLine(sess) ? h('dd', null, commandsLine(sess)) : null,
       h('dt', null, tr('เครื่องมือล่าสุด')), h('dd', null, sess.lastTool || '—')
     ),
     sess.live && sess.stopVia
@@ -2573,6 +2615,14 @@ function sessionPanel (sess, tab) {
     subList(sess),
     tl ? h('div', { class: 'tl' }, h('h3', null, tr('ลำดับงานล่าสุด (ชื่อเครื่องมือเท่านั้น)')), tl.slice().reverse().slice(0, 14).map(t => h('div', null, h('span', null, fmtTime(t.at)), h('span', null, (activityLabel[t.activityType] || t.activityType) + ' · ' + t.tool)))) : h('p', { class: 'note' }, tr('กำลังโหลดลำดับงาน…'))
   ]
+}
+
+// commandsLine: who sent this session its commands, a person or the PM. Empty
+// when the server sent no counts (commands is omitted while both are zero).
+function commandsLine (sess) {
+  const c = sess && sess.commands
+  if (!c) return ''
+  return tr('คุณพิมพ์ ') + (Number(c.human) || 0) + ' · ' + tr('PM ส่งให้ ') + (Number(c.pm) || 0)
 }
 
 function localCmd (sess) {
