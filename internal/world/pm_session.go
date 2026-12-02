@@ -256,20 +256,12 @@ func (s *Service) writePMBrief(ctx context.Context) error {
 // as the web does. Tests replace the whole step with pmDeliver.
 func (s *Service) deliverPM(ctx context.Context, id, text string) error {
 	if s.pmDeliver != nil {
-		err := s.pmDeliver(ctx, id, text)
-		if err == nil {
-			s.Collector.countOrigin(id, originPM)
-		}
-		return err
+		return s.pmDeliver(ctx, id, text)
 	}
 	_, err := s.Collector.SendToSession(ctx, id, text)
-	if err == nil {
-		s.Collector.countOrigin(id, originPM)
-		return nil
-	}
 	var ae *APIError
 	if errors.As(err, &ae) && ae.Code == "AIAGENT_RELAY_NOT_READY" {
-		_, err = s.enqueue(id, text, "", originPM, time.Now())
+		_, err = s.Enqueue(id, text, time.Now())
 	}
 	return err
 }

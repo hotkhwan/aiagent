@@ -80,7 +80,7 @@ func TestOriginCountsDropsSessionsInactiveForNinetyDays(t *testing.T) {
 	old := now.Add(-91 * 24 * time.Hour).Format(time.RFC3339)
 	recent := now.Add(-89 * 24 * time.Hour).Format(time.RFC3339)
 	writeFile(t, filepath.Join(dir, originCountsFile),
-		fmt.Sprintf(`{"old":{"human":3,"pm":0,"updated":%q},"recent":{"human":2,"pm":1,"updated":%q}}`, old, recent))
+		fmt.Sprintf(`{"sessions":{"old":{"human":3,"pm":0,"updated":%q},"recent":{"human":2,"pm":1,"updated":%q}}}`, old, recent))
 
 	c := newOriginCounts(dir)
 	if h, p := c.Get("old"); h != 0 || p != 0 {

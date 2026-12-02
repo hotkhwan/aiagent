@@ -56,8 +56,51 @@ type originCounts struct {
 	mu      sync.Mutex
 	cond    *sync.Cond
 	entries map[string]originEntry
-	dirty   bool
-	saving  bool
+	// offset is how far the dispatch log has been read (dispatch_log.go). It is
+	// saved with the counts, so a restart does not count a line twice.
+	offset int64
+	dirty  bool
+	saving bool
+}
+
+// originFile is origin-counts.json: the counts and the dispatch log offset.
+type originFile struct {
+	Sessions       map[string]originEntry `json:"sessions"`
+	DispatchOffset int64                  `json:"dispatchOffset"`
+}
+
+// DispatchOffset returns how far the dispatch log has been read.
+func (c *originCounts) DispatchOffset() int64 {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.offset
+}
+
+// setDispatchOffset moves the dispatch log offset and saves it with the counts.
+func (c *originCounts) setDispatchOffset(n int64) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.offset == n {
+		return
+	}
+	c.offset = n
+	c.markDirtyLocked()
+}
+
+// markDirtyLocked asks the writer to save, starting it if it is idle. The caller
+// holds c.mu.
+func (c *originCounts) markDirtyLocked() {
+	c.dirty = true
+	if !c.saving {
+		c.saving = true
+		go c.saveLoop()
+	}
 }
 
 func newOriginCounts(stateDir string) *originCounts {
@@ -73,12 +116,15 @@ func (c *originCounts) load() {
 	if err != nil {
 		return
 	}
-	var entries map[string]originEntry
-	if err := json.Unmarshal(b, &entries); err != nil {
+	var f originFile
+	if err := json.Unmarshal(b, &f); err != nil {
 		log.Printf("origin counts: %s is corrupt, starting empty: %v", c.path, err)
 		return
 	}
-	for id, e := range entries {
+	if f.DispatchOffset > 0 {
+		c.offset = f.DispatchOffset
+	}
+	for id, e := range f.Sessions {
 		if e.Human >= 0 && e.PM >= 0 {
 			c.entries[id] = e
 		}
@@ -113,11 +159,7 @@ func (c *originCounts) Add(id, origin string) {
 	}
 	e.Updated = originNow().UTC()
 	c.entries[id] = e
-	c.dirty = true
-	if !c.saving {
-		c.saving = true
-		go c.saveLoop()
-	}
+	c.markDirtyLocked()
 }
 
 // Get returns the human and PM counts for one session.
@@ -157,10 +199,10 @@ func (c *originCounts) saveLoop() {
 		}
 		c.dirty = false
 		c.pruneLocked(originNow())
-		b, err := json.MarshalIndent(c.entries, "", "  ")
+		b, err := json.MarshalIndent(originFile{Sessions: c.entries, DispatchOffset: c.offset}, "", "  ")
 		c.mu.Unlock()
 		if err == nil {
-			err = writeOriginCounts(c.path, b)
+			err = writeAtomicFile(c.path, b)
 		}
 		if err != nil {
 			log.Printf("origin counts: write: %v", err)
@@ -168,19 +210,19 @@ func (c *originCounts) saveLoop() {
 	}
 }
 
-// writeOriginCounts replaces the file through a temp file in the same
-// directory, so a crash leaves either the old or the new counts, never half.
-func writeOriginCounts(path string, b []byte) error {
+// writeAtomicFile replaces the file through a temp file in the same directory,
+// so a crash leaves either the old or the new content, never half. It is 0600.
+func writeAtomicFile(path string, b []byte) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("origin counts dir: %w", err)
+		return fmt.Errorf("state dir: %w", err)
 	}
 	var rb [6]byte
 	_, _ = rand.Read(rb[:])
-	tmp := filepath.Join(dir, "origin-counts-"+hex.EncodeToString(rb[:])+".tmp")
+	tmp := filepath.Join(dir, "tmp-"+hex.EncodeToString(rb[:])+".tmp")
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		return fmt.Errorf("origin counts temp file: %w", err)
+		return fmt.Errorf("temp file: %w", err)
 	}
 	if _, err := f.Write(b); err != nil {
 		_ = f.Close()
