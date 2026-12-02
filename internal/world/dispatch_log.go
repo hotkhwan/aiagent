@@ -1,7 +1,7 @@
 // internal/world/dispatch_log.go
 //
 // The dispatch log: one JSON line per dispatch that agcmd typed into a
-// workspace, {"t": unix seconds, "w": workspace name}. agcmd dispatch runs in
+// workspace, {"t": unix nanoseconds, "w": workspace name}. agcmd dispatch runs in
 // a tmux pane and never calls this service, so the log is how the service
 // learns that the PM relayed a task to a worker (origin_counts.go counts it).
 //
@@ -23,6 +23,9 @@ import (
 
 const (
 	dispatchLogFile = "dispatch-log.jsonl"
+	// dispatchMinNanos separates the nanosecond format from the old seconds
+	// format: a line with t below it (seconds) is ignored.
+	dispatchMinNanos = int64(1_000_000_000_000)
 	// dispatchLogMax is the size past which AppendDispatchLog keeps only the
 	// last dispatchLogKeep lines.
 	dispatchLogMax  = 1 << 20
@@ -56,7 +59,7 @@ func AppendDispatchLog(path, workspace string, now time.Time) error {
 			return err
 		}
 	}
-	line, err := json.Marshal(dispatchLine{T: now.Unix(), W: workspace})
+	line, err := json.Marshal(dispatchLine{T: now.UnixNano(), W: workspace})
 	if err != nil {
 		return err
 	}
@@ -147,17 +150,33 @@ func (s *Service) StartDispatchCount(ctx context.Context) {
 }
 
 // countDispatchLog counts the new dispatch lines as pm for the live session of
-// each workspace. A line whose workspace has no live session is skipped, and
-// the offset moves past it, so it is never retried. It runs outside the
-// Collector lock: it reads a file, then takes one snapshot.
+// each workspace. A line is counted only when its time is after the mark (the
+// newest counted time), and the mark then moves to the newest time seen, so a
+// truncated or re-read log cannot count a line twice. A line whose workspace
+// has no live session is skipped, but it still moves the mark, so it is never
+// retried. Seconds-format lines are ignored. It runs outside the Collector
+// lock: it reads a file, then takes one snapshot.
 func (c *Collector) countDispatchLog(ctx context.Context) {
 	oc := c.originCounter()
 	if oc == nil {
 		return
 	}
-	lines, next := readDispatchLog(DispatchLogPath(c.StateDir), oc.DispatchOffset())
-	oc.setDispatchOffset(next)
+	offset, mark := oc.dispatchMark()
+	lines, next := readDispatchLog(DispatchLogPath(c.StateDir), offset)
 	if len(lines) == 0 {
+		oc.setDispatchMark(next, mark)
+		return
+	}
+	var fresh []dispatchLine
+	for _, l := range lines {
+		if l.T < dispatchMinNanos || l.T <= mark {
+			continue
+		}
+		fresh = append(fresh, l)
+		mark = l.T
+	}
+	oc.setDispatchMark(next, mark)
+	if len(fresh) == 0 {
 		return
 	}
 	bySession := map[string]string{}
@@ -169,7 +188,7 @@ func (c *Collector) countDispatchLog(ctx context.Context) {
 		}
 	}
 	counted := false
-	for _, l := range lines {
+	for _, l := range fresh {
 		if sid, ok := bySession[l.W]; ok {
 			oc.Add(sid, originPM)
 			counted = true

@@ -10,6 +10,11 @@ import (
 	"time"
 )
 
+// dispatchTBase is a time in nanoseconds (2027), so every test line is in the
+// nanosecond format the server counts. Lines before 1e12 are the old seconds
+// format and are ignored.
+const dispatchTBase = int64(1_800_000_000_000_000_000)
+
 // dispatchLogLines reads the log file back as its raw lines.
 func dispatchLogLines(t *testing.T, path string) []string {
 	t.Helper()
@@ -26,8 +31,13 @@ func dispatchLogLines(t *testing.T, path string) []string {
 	return out
 }
 
-// A successful dispatch appends one line with the time and the workspace name
-// only, and the file is private.
+// nanoDispatchLine is one nanosecond-format log line for workspace ws.
+func nanoDispatchLine(n int64, ws string) string {
+	return fmt.Sprintf(`{"t":%d,"w":"%s"}`, dispatchTBase+n, ws) + "\n"
+}
+
+// A successful dispatch appends one line with the time in nanoseconds and the
+// workspace name only, and the file is private.
 func TestAppendDispatchLogWritesOneLinePrivately(t *testing.T) {
 	path := filepath.Join(t.TempDir(), dispatchLogFile)
 	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
@@ -38,7 +48,7 @@ func TestAppendDispatchLogWritesOneLinePrivately(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := dispatchLogLines(t, path)
-	want := fmt.Sprintf(`{"t":%d,"w":"docs"}`, now.Unix())
+	want := fmt.Sprintf(`{"t":%d,"w":"docs"}`, now.UnixNano())
 	if len(lines) != 2 || lines[0] != want {
 		t.Fatalf("log = %q; want first line %s", lines, want)
 	}
@@ -72,8 +82,8 @@ func TestAppendDispatchLogTruncatesToLast500Lines(t *testing.T) {
 	if !strings.Contains(lines[0], `"old-2500"`) || !strings.Contains(lines[499], `"old-2999"`) {
 		t.Fatalf("the kept lines are not the last 500: first %.60s last %.60s", lines[0], lines[499])
 	}
-	if lines[500] != `{"t":1,"w":"fresh"}` {
-		t.Fatalf("the new line is %q", lines[500])
+	if want := fmt.Sprintf(`{"t":%d,"w":"fresh"}`, time.Unix(1, 0).UnixNano()); lines[500] != want {
+		t.Fatalf("the new line is %q; want %s", lines[500], want)
 	}
 }
 
@@ -97,7 +107,7 @@ func TestServerCountsDispatchLogOnceAcrossRestarts(t *testing.T) {
 	e := dispatchEnv(t)
 	ctx := context.Background()
 	path := DispatchLogPath(e.col.StateDir)
-	writeFile(t, path, `{"t":1,"w":"docs"}`+"\n"+`{"t":2,"w":"docs"}`+"\n"+`{"t":3,"w":"nowhere"}`+"\n")
+	writeFile(t, path, nanoDispatchLine(1, "docs")+nanoDispatchLine(2, "docs")+nanoDispatchLine(3, "nowhere"))
 
 	e.col.countDispatchLog(ctx)
 	if h, p := e.col.originCounter().Get("in-tmux"); h != 0 || p != 2 {
@@ -117,7 +127,7 @@ func TestServerCountsDispatchLogOnceAcrossRestarts(t *testing.T) {
 		t.Fatalf("after a restart pm %d; want 2 (offset must persist)", p)
 	}
 
-	writeFile(t, path, `{"t":1,"w":"docs"}`+"\n"+`{"t":2,"w":"docs"}`+"\n"+`{"t":3,"w":"nowhere"}`+"\n"+`{"t":4,"w":"docs"}`+"\n")
+	writeFile(t, path, nanoDispatchLine(1, "docs")+nanoDispatchLine(2, "docs")+nanoDispatchLine(3, "nowhere")+nanoDispatchLine(4, "docs"))
 	e.col.countDispatchLog(ctx)
 	if _, p := e.col.originCounter().Get("in-tmux"); p != 3 {
 		t.Fatalf("a new line was not counted once: pm %d; want 3", p)
@@ -129,7 +139,7 @@ func TestServerCountsDispatchLogOnceAcrossRestarts(t *testing.T) {
 func TestServerDispatchLogToleratesCorruptAndTruncatedLines(t *testing.T) {
 	e := dispatchEnv(t)
 	path := DispatchLogPath(e.col.StateDir)
-	writeFile(t, path, "garbage\n"+`{"t":1,"w":"docs"}`+"\n"+`{"t":2,"w":"do`)
+	writeFile(t, path, "garbage\n"+nanoDispatchLine(1, "docs")+`{"t":2,"w":"do`)
 
 	e.col.countDispatchLog(context.Background())
 	if _, p := e.col.originCounter().Get("in-tmux"); p != 1 {
@@ -138,17 +148,96 @@ func TestServerDispatchLogToleratesCorruptAndTruncatedLines(t *testing.T) {
 }
 
 // When the file is shorter than the saved offset (it was truncated), the
-// server reads it again from the start.
+// server reads it again from the start, and the lines it already counted are
+// not counted again.
 func TestServerDispatchLogRestartsWhenFileIsShorter(t *testing.T) {
 	e := dispatchEnv(t)
 	ctx := context.Background()
 	path := DispatchLogPath(e.col.StateDir)
-	writeFile(t, path, `{"t":1,"w":"docs"}`+"\n"+`{"t":2,"w":"docs"}`+"\n")
+	writeFile(t, path, nanoDispatchLine(1, "docs")+nanoDispatchLine(2, "docs"))
 	e.col.countDispatchLog(ctx)
 
-	writeFile(t, path, `{"t":9,"w":"docs"}`+"\n")
+	writeFile(t, path, nanoDispatchLine(9, "docs"))
 	e.col.countDispatchLog(ctx)
 	if _, p := e.col.originCounter().Get("in-tmux"); p != 3 {
 		t.Fatalf("pm %d after a shorter file; want 3 (2 + 1 from the restarted read)", p)
+	}
+}
+
+// Truncating the log to its last 500 lines after 600 were counted must not
+// count the kept lines again. Only a line newer than the mark is counted.
+func TestTruncatedDispatchLogDoesNotRaisePMAgain(t *testing.T) {
+	e := dispatchEnv(t)
+	ctx := context.Background()
+	path := DispatchLogPath(e.col.StateDir)
+	var all strings.Builder
+	for i := range 600 {
+		all.WriteString(nanoDispatchLine(int64(i), "docs"))
+	}
+	writeFile(t, path, all.String())
+	e.col.countDispatchLog(ctx)
+	if _, p := e.col.originCounter().Get("in-tmux"); p != 600 {
+		t.Fatalf("after 600 lines pm %d; want 600", p)
+	}
+
+	kept := strings.Join(strings.SplitAfter(all.String(), "\n")[100:600], "")
+	writeFile(t, path, kept)
+	e.col.countDispatchLog(ctx)
+	if _, p := e.col.originCounter().Get("in-tmux"); p != 600 {
+		t.Fatalf("after truncating to 500 lines pm %d; want still 600", p)
+	}
+
+	writeFile(t, path, kept+nanoDispatchLine(1000, "docs"))
+	e.col.countDispatchLog(ctx)
+	if _, p := e.col.originCounter().Get("in-tmux"); p != 601 {
+		t.Fatalf("a genuinely new line after the truncation: pm %d; want 601", p)
+	}
+}
+
+// A line whose time is not after the mark is never counted, even when the
+// offset is reset to 0. The mark also moves past a line for an unmapped
+// workspace, so a later line older than it is skipped.
+func TestDispatchLineAtOrBelowTheMarkIsNotCountedTwice(t *testing.T) {
+	e := dispatchEnv(t)
+	ctx := context.Background()
+	path := DispatchLogPath(e.col.StateDir)
+	writeFile(t, path, nanoDispatchLine(5, "docs"))
+	e.col.countDispatchLog(ctx)
+	if _, p := e.col.originCounter().Get("in-tmux"); p != 1 {
+		t.Fatalf("first read pm %d; want 1", p)
+	}
+
+	// the offset is lost (reset to 0) but the mark is kept: same line again
+	oc := e.col.originCounter()
+	_, mark := oc.dispatchMark()
+	oc.setDispatchMark(0, mark)
+	e.col.countDispatchLog(ctx)
+	if _, p := e.col.originCounter().Get("in-tmux"); p != 1 {
+		t.Fatalf("the line at the mark was counted again: pm %d; want 1", p)
+	}
+
+	// an unmapped line moves the mark past t=20; a docs line at t=10 is older
+	writeFile(t, path, nanoDispatchLine(5, "docs")+nanoDispatchLine(20, "nowhere")+nanoDispatchLine(10, "docs"))
+	e.col.countDispatchLog(ctx)
+	if _, p := e.col.originCounter().Get("in-tmux"); p != 1 {
+		t.Fatalf("a line older than an unmapped one was counted: pm %d; want 1", p)
+	}
+	if _, mark := oc.dispatchMark(); mark != dispatchTBase+20 {
+		t.Fatalf("mark = %d; want the newest counted line, dispatchTBase+20", mark)
+	}
+}
+
+// Lines in the old seconds format are ignored and do not move the mark.
+func TestSecondsFormatDispatchLinesAreIgnored(t *testing.T) {
+	e := dispatchEnv(t)
+	path := DispatchLogPath(e.col.StateDir)
+	writeFile(t, path, `{"t":1790000000,"w":"docs"}`+"\n"+`{"t":1790000001,"w":"docs"}`+"\n")
+
+	e.col.countDispatchLog(context.Background())
+	if _, p := e.col.originCounter().Get("in-tmux"); p != 0 {
+		t.Fatalf("seconds-format lines were counted: pm %d; want 0", p)
+	}
+	if _, mark := e.col.originCounter().dispatchMark(); mark != 0 {
+		t.Fatalf("seconds-format lines moved the mark to %d; want 0", mark)
 	}
 }
