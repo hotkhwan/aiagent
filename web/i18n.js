@@ -1396,7 +1396,13 @@ var EN = {
   'ปิดโหมดอนุมัติอัตโนมัติตอนเริ่ม session แล้ว': 'Auto-approve on start is off',
   '✅ อนุมัติอัตโนมัติตอนเริ่ม session': '✅ Auto-approve on session start (admin only)',
   'เริ่ม session ใหม่ในโหมดอนุมัติอัตโนมัติของ CLI': 'Start new sessions in the CLI\'s auto-approve mode',
-  'ใช้โหมดปลอดภัยของแต่ละ CLI เท่านั้น (ไม่ปิด sandbox) · session ที่รันอยู่ไม่เปลี่ยน · ปิดแล้วจะใช้ค่าเริ่มต้นของ CLI': 'Only each CLI\'s safe mode (sandbox stays on) · running sessions are unchanged · when off the CLI\'s own default applies'
+  'ใช้โหมดปลอดภัยของแต่ละ CLI เท่านั้น (ไม่ปิด sandbox) · session ที่รันอยู่ไม่เปลี่ยน · ปิดแล้วจะใช้ค่าเริ่มต้นของ CLI': 'Only each CLI\'s safe mode (sandbox stays on) · running sessions are unchanged · when off the CLI\'s own default applies',
+
+  // Evening Brief, command counts, token chip (feat/evening-brief)
+  'คุณพิมพ์ ': 'You typed ',
+  'PM ส่งให้ ': 'PM sent ',
+  'คำสั่งที่ส่ง': 'Commands sent',
+  'token ที่ใช้วันนี้ (เข้า+ออก) — กดเพื่อดูรายละเอียด': 'Tokens used today (input + output). Click for details'
 }
 
 // English first; a Thai, Japanese or Russian browser gets its own language. A
