@@ -1,0 +1,489 @@
+// Package relayclient is the aiagent side of the relay v0 prototype: one
+// outbound WebSocket to a relay Worker, multiplexed by a 4-byte connection id.
+//
+// v0 carries test payloads only. It is NOT end-to-end encrypted, it is off
+// unless --relay-url is given, and its only handler is an echo. It has no
+// access to the API, sessions, a shell or files.
+package relayclient
+
+import (
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	mrand "math/rand/v2"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	// MaxFrame is the largest payload in either direction (the connId prefix
+	// is extra).
+	MaxFrame = 64 * 1024
+	// MaxDevices is the relay's allow-list bound.
+	MaxDevices = 100
+
+	maxOpenConns   = 16
+	defaultQueue   = 16
+	heartbeatEvery = 30 * time.Second
+	deadAfter      = 90 * time.Second
+	backoffMin     = time.Second
+	backoffMax     = time.Minute
+	healthyAfter   = time.Minute
+	writeTimeout   = 10 * time.Second
+	dialTimeout    = 15 * time.Second
+)
+
+var (
+	serverIDRe = regexp.MustCompile(`^[a-z2-7]{26}$`)
+	hex64Re    = regexp.MustCompile(`^[0-9a-f]{64}$`)
+)
+
+// MsgType is the WebSocket message type, independent of the library.
+type MsgType int
+
+const (
+	Text MsgType = iota + 1
+	Binary
+)
+
+// Conn is the slice of a WebSocket the client uses; tests substitute fakes.
+type Conn interface {
+	Read(ctx context.Context) (MsgType, []byte, error)
+	Write(ctx context.Context, t MsgType, b []byte) error
+	// Close tears the connection down at once (no close handshake).
+	Close() error
+}
+
+// DialFunc opens the connection. The header carries the server key; it must
+// never be logged.
+type DialFunc func(ctx context.Context, url string, h http.Header) (Conn, error)
+
+// Handler serves one payload from one relayed connection. A non-empty reply is
+// sent back on the same connection; an error closes that connection only.
+type Handler interface {
+	Serve(connID uint32, payload []byte) (reply []byte, err error)
+}
+
+// EchoHandler sends the payload back. It is the only v0 handler and exists for
+// the transport measurements.
+type EchoHandler struct{}
+
+func (EchoHandler) Serve(_ uint32, p []byte) ([]byte, error) { return p, nil }
+
+// Client keeps one relay connection alive. Zero values of the seams use the
+// real thing.
+type Client struct {
+	URL      string // wss://host (or ws://127.0.0.1 for tests); the path is added
+	ServerID string
+	KeyPath  string
+	Handler  Handler  // nil: keep the connection, serve nothing
+	Allow    []string // device hashes sent as the allow list on connect
+
+	Dial           DialFunc
+	Now            func() time.Time
+	Sleep          func(ctx context.Context, d time.Duration) error // reconnect backoff
+	HeartbeatSleep func(ctx context.Context, d time.Duration) error // ping interval
+	Rand           func() float64                                   // [0,1) jitter source
+	Logger         *log.Logger
+	QueueLen       int // per-connection queue, default 16
+
+	once sync.Once
+}
+
+func newLogger(w io.Writer) *log.Logger { return log.New(w, "relay: ", log.LstdFlags) }
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (c *Client) defaults() {
+	c.once.Do(func() {
+		if c.Dial == nil {
+			c.Dial = dialWebSocket
+		}
+		if c.Now == nil {
+			c.Now = time.Now
+		}
+		if c.Sleep == nil {
+			c.Sleep = sleepCtx
+		}
+		if c.HeartbeatSleep == nil {
+			c.HeartbeatSleep = sleepCtx
+		}
+		if c.Rand == nil {
+			c.Rand = mrand.Float64
+		}
+		if c.Logger == nil {
+			c.Logger = newLogger(io.Discard)
+		}
+		if c.QueueLen <= 0 {
+			c.QueueLen = defaultQueue
+		}
+	})
+}
+
+// backoff is exponential with jitter: uniform in [1 s, min(1 s * 2^attempt, 60 s)].
+func (c *Client) backoff(attempt int) time.Duration {
+	if attempt > 6 {
+		attempt = 6
+	}
+	ceil := backoffMin << attempt
+	if ceil > backoffMax {
+		ceil = backoffMax
+	}
+	return backoffMin + time.Duration(c.Rand()*float64(ceil-backoffMin))
+}
+
+// ValidateURL accepts wss://, or ws:// only for loopback (tests).
+func ValidateURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.Hostname() == "" {
+		return errors.New("relay url: not a valid URL")
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("relay url: no credentials, query or fragment allowed")
+	}
+	switch u.Scheme {
+	case "wss":
+	case "ws":
+		switch u.Hostname() {
+		case "127.0.0.1", "localhost", "::1":
+		default:
+			return errors.New("relay url: ws:// is only allowed for 127.0.0.1 or localhost; use wss://")
+		}
+	default:
+		return errors.New("relay url: must start with wss://")
+	}
+	return nil
+}
+
+// ValidateServerID checks the 26-character base32 id.
+func ValidateServerID(id string) error {
+	if !serverIDRe.MatchString(id) {
+		return errors.New("relay server id: must be 26 characters of [a-z2-7]")
+	}
+	return nil
+}
+
+func validateAllow(devs []string) error {
+	if len(devs) > MaxDevices {
+		return fmt.Errorf("allow list: at most %d devices", MaxDevices)
+	}
+	for _, d := range devs {
+		if !hex64Re.MatchString(d) {
+			return errors.New("allow list: each device must be 64 lowercase hex characters")
+		}
+	}
+	return nil
+}
+
+// Run connects and reconnects until ctx is done, then returns ctx's error once
+// every goroutine it started has stopped. A configuration error returns at once.
+func (c *Client) Run(ctx context.Context) error {
+	c.defaults()
+	if err := ValidateURL(c.URL); err != nil {
+		return err
+	}
+	if err := ValidateServerID(c.ServerID); err != nil {
+		return err
+	}
+	if err := validateAllow(c.Allow); err != nil {
+		return err
+	}
+	key, err := LoadOrCreateKey(c.KeyPath)
+	if err != nil {
+		return err
+	}
+	u := strings.TrimRight(c.URL, "/") + "/v0/server/" + c.ServerID
+
+	attempt := 0
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		began := c.Now()
+		err := c.session(ctx, u, key)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if c.Now().Sub(began) > healthyAfter {
+			attempt = 0
+		}
+		d := c.backoff(attempt)
+		attempt++
+		c.Logger.Printf("disconnected (%v); retrying in %s", err, d.Round(time.Millisecond))
+		if err := c.Sleep(ctx, d); err != nil {
+			return err
+		}
+	}
+}
+
+type connState struct {
+	q      chan []byte
+	cancel context.CancelFunc
+}
+
+type session struct {
+	c        *Client
+	conn     Conn
+	ctx      context.Context
+	cancel   context.CancelFunc
+	wmu      sync.Mutex
+	mu       sync.Mutex
+	conns    map[uint32]*connState
+	lastRecv atomic.Int64 // unix nanos of the last frame received
+	wg       sync.WaitGroup
+}
+
+func (c *Client) session(ctx context.Context, u, key string) error {
+	h := http.Header{}
+	h.Set("X-Relay-Server-Key", key)
+	dctx, dcancel := context.WithTimeout(ctx, dialTimeout)
+	conn, err := c.Dial(dctx, u, h)
+	dcancel()
+	if err != nil {
+		return err
+	}
+	sctx, cancel := context.WithCancel(ctx)
+	s := &session{c: c, conn: conn, ctx: sctx, cancel: cancel, conns: map[uint32]*connState{}}
+	s.touch()
+	defer func() {
+		cancel()
+		conn.Close()
+		s.wg.Wait()
+	}()
+
+	devs := c.Allow
+	if devs == nil {
+		devs = []string{}
+	}
+	allow, _ := json.Marshal(struct {
+		Op      string   `json:"op"`
+		Devices []string `json:"devices"`
+	}{"allow", devs})
+	if err := s.write(Text, allow); err != nil {
+		return err
+	}
+	s.wg.Add(1)
+	go s.heartbeat()
+	return s.readLoop()
+}
+
+func (s *session) touch() { s.lastRecv.Store(s.c.Now().UnixNano()) }
+
+func (s *session) write(t MsgType, b []byte) error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	wctx, cancel := context.WithTimeout(s.ctx, writeTimeout)
+	defer cancel()
+	return s.conn.Write(wctx, t, b)
+}
+
+func (s *session) heartbeat() {
+	defer s.wg.Done()
+	for {
+		if err := s.c.HeartbeatSleep(s.ctx, heartbeatEvery); err != nil {
+			return
+		}
+		if s.c.Now().UnixNano()-s.lastRecv.Load() >= int64(deadAfter) {
+			s.c.Logger.Printf("no pong or traffic for %s; dropping the connection", deadAfter)
+			s.conn.Close()
+			s.cancel()
+			return
+		}
+		if err := s.write(Text, []byte("ping")); err != nil {
+			s.cancel()
+			return
+		}
+	}
+}
+
+func (s *session) readLoop() error {
+	for {
+		t, b, err := s.conn.Read(s.ctx)
+		if err != nil {
+			return err
+		}
+		s.touch()
+		switch t {
+		case Text:
+			s.control(b)
+		case Binary:
+			if len(b) > MaxFrame+4 {
+				return errors.New("frame over 64 KiB")
+			}
+			if len(b) < 4 {
+				continue
+			}
+			s.dispatch(binary.BigEndian.Uint32(b), b[4:])
+		}
+	}
+}
+
+func (s *session) control(b []byte) {
+	if string(b) == "pong" || len(b) > 1024 {
+		return
+	}
+	var m struct {
+		Op   string  `json:"op"`
+		Conn *uint32 `json:"conn"`
+	}
+	if json.Unmarshal(b, &m) != nil || m.Conn == nil {
+		return
+	}
+	switch m.Op {
+	case "open":
+		s.open(*m.Conn)
+	case "closed":
+		s.drop(*m.Conn, false)
+	}
+}
+
+func (s *session) open(id uint32) {
+	s.drop(id, false) // a reused id replaces the old state
+	s.mu.Lock()
+	if len(s.conns) >= maxOpenConns {
+		s.mu.Unlock()
+		s.sendClose(id)
+		return
+	}
+	cctx, cancel := context.WithCancel(s.ctx)
+	cs := &connState{q: make(chan []byte, s.c.QueueLen), cancel: cancel}
+	s.conns[id] = cs
+	s.mu.Unlock()
+	s.wg.Add(1)
+	go s.worker(cctx, id, cs)
+}
+
+// drop forgets a connection; with notify it also tells the relay to close it.
+func (s *session) drop(id uint32, notify bool) {
+	s.mu.Lock()
+	cs, ok := s.conns[id]
+	delete(s.conns, id)
+	s.mu.Unlock()
+	if ok {
+		cs.cancel()
+	}
+	if ok && notify {
+		s.sendClose(id)
+	}
+}
+
+func (s *session) sendClose(id uint32) {
+	b, _ := json.Marshal(struct {
+		Op   string `json:"op"`
+		Conn uint32 `json:"conn"`
+	}{"close", id})
+	if err := s.write(Text, b); err != nil {
+		s.cancel()
+	}
+}
+
+// dispatch never blocks the read loop: a full queue drops that connection.
+func (s *session) dispatch(id uint32, payload []byte) {
+	s.mu.Lock()
+	cs := s.conns[id]
+	s.mu.Unlock()
+	if cs == nil || s.c.Handler == nil {
+		return
+	}
+	select {
+	case cs.q <- append([]byte(nil), payload...):
+	default:
+		s.c.Logger.Printf("connection %d is too slow; closing it", id)
+		s.drop(id, true)
+	}
+}
+
+func (s *session) worker(ctx context.Context, id uint32, cs *connState) {
+	defer s.wg.Done()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case p := <-cs.q:
+			reply, err := s.c.Handler.Serve(id, p)
+			if err != nil || len(reply) > MaxFrame {
+				s.c.Logger.Printf("connection %d: handler failed or reply too large; closing it", id)
+				s.drop(id, true)
+				return
+			}
+			if len(reply) == 0 {
+				continue
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			frame := make([]byte, 4, 4+len(reply))
+			binary.BigEndian.PutUint32(frame, id)
+			if err := s.write(Binary, append(frame, reply...)); err != nil {
+				s.cancel()
+				return
+			}
+		}
+	}
+}
+
+// Options are what cmd/aiagent passes in.
+type Options struct {
+	URL      string
+	ServerID string
+	Echo     bool
+	StateDir string
+	Allow    []string
+	Logger   *log.Logger
+}
+
+// KeyFileName is the server key's file in the state directory.
+const KeyFileName = "relay-server.key"
+
+// Start validates the options and runs the client in its own goroutine until
+// ctx is done. With no URL it does nothing. It returns without waiting for the
+// relay, so an unreachable relay can never delay or stop local serving.
+func Start(ctx context.Context, o Options) error {
+	if o.URL == "" {
+		return nil
+	}
+	if err := ValidateURL(o.URL); err != nil {
+		return err
+	}
+	if err := ValidateServerID(o.ServerID); err != nil {
+		return err
+	}
+	if err := validateAllow(o.Allow); err != nil {
+		return err
+	}
+	if o.StateDir == "" {
+		return errors.New("relay: no state directory for the server key")
+	}
+	if o.Logger == nil {
+		o.Logger = newLogger(log.Writer())
+	}
+	c := &Client{URL: o.URL, ServerID: o.ServerID, KeyPath: filepath.Join(o.StateDir, KeyFileName), Allow: o.Allow, Logger: o.Logger}
+	if o.Echo {
+		c.Handler = EchoHandler{}
+	}
+	go func() {
+		if err := c.Run(ctx); err != nil && ctx.Err() == nil {
+			o.Logger.Printf("stopped: %v", err)
+		}
+	}()
+	return nil
+}
