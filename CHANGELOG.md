@@ -3,6 +3,11 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.9.0 (2026-12-02)
+
+- feat(setup): `GET /setup/status` (admin only, cached 5 seconds) tells the app what a new computer still needs: for Claude Code, Codex and Gemini (Antigravity) whether the CLI is installed and signed in, whether tmux works, how many workspaces there are, whether a session can start, and the next step (`install_cli`, `install_tmux`, `login`, `add_workspace`, `ready`). Read-only: it never starts a sign-in or an install and never returns a token. See `docs/SETUP_WIZARD.md`.
+- feat(cli): `aiagent enable --pair <https-url>` (and `aiagent pair`) prints the one-time pairing link and a QR for the mobile app right after the token. The link is a secret for 10 minutes; it goes to the terminal only. On a terminal the QR is drawn black on white, so a dark theme does not invert it.
+
 ## v1.8.0 (2026-12-02)
 
 - security(accounts): when the service does not run with `--os-users` (shared mode), it now refuses to make a new user identity: a user token (create or reissue), a phone paired to a user, and a browser signed in by a user all answer 409 `AIAGENT_SHARED_MODE`. In shared mode a user token can see and type into the admin's unprotected sessions, which run as the service's own account (root on Linux), so it was never a safe thing to offer. Admin tokens and admin-issued pairings are unaffected, and existing user tokens keep working (nothing is revoked on upgrade). The Accounts panel (admin only) shows a warning with the number of user tokens that should be revoked. `AIAGENT_ALLOW_SHARED_USERS=1` at start allows it again for those who accept the risk (a warning is logged).
