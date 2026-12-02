@@ -1806,7 +1806,7 @@ function drawPopComposer (want) {
     ? h('select', { 'aria-label': tr('เลือก agent ที่จะส่งถึง') }, targets.map(s => h('option', { value: s.sessionId }, s.displayName)))
     : null
   const targetOf = () => (pick ? targets.find(s => s.sessionId === pick.value) : targets[0]) || targets[0]
-  const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', multiple: true, hidden: true })
+  const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp,.zip,application/zip,application/x-zip-compressed,.md,.markdown,.txt,text/markdown,text/plain', multiple: true, hidden: true })
   file.addEventListener('change', () => { addFiles(file.files, thumbs); file.value = '' })
   ta.addEventListener('paste', e => pasteImages(e, thumbs))
   const go = h('button', { type: 'button', class: 'pri' }, tr('ส่ง'))
@@ -1843,7 +1843,7 @@ function drawSheetComposer () {
   const ta = h('textarea', { rows: 1, maxlength: 4000, placeholder: tr('พิมพ์ถึง ') + sess.displayName + '…', 'aria-label': tr('ข้อความ') })
   ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = Math.min(160, ta.scrollHeight + 2) + 'px' })
   const thumbs = h('div', { class: 'thumbs' })
-  const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', multiple: true, hidden: true })
+  const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp,.zip,application/zip,application/x-zip-compressed,.md,.markdown,.txt,text/markdown,text/plain', multiple: true, hidden: true })
   file.addEventListener('change', () => { addFiles(file.files, thumbs); file.value = '' })
   ta.addEventListener('paste', e => pasteImages(e, thumbs))
   const go = h('button', { type: 'button', class: 'pri' }, tr('ส่ง'))
@@ -2729,19 +2729,29 @@ async function updateChat (force) {
 // A zip has no picture to show: it is drawn as a tile carrying its name.
 function attTile (a, attrs) {
   if (a.kind === 'zip') return h('span', { class: 'zipTile', title: a.name || 'zip' }, h('b', null, 'ZIP'), h('small', null, a.name || ''))
+  if (a.kind === 'text') return h('span', { class: 'zipTile', title: a.name || 'text' }, h('b', null, 'TXT'), h('small', null, a.name || ''))
   return h('img', Object.assign({ src: a.url }, attrs || {}))
 }
 // The lines a message carries for its attachments: the agent reads the paths.
 function attachLines (files) {
   let pics = 0
   let zips = 0
+  let texts = 0
   return files.map(f => f.kind === 'zip'
     ? tr('ไฟล์ zip แนบ ') + (++zips) + ': ' + f.path
-    : tr('รูปแนบ ') + (++pics) + ': ' + f.path).join('\n')
+    : f.kind === 'text'
+      ? tr('ไฟล์ข้อความแนบ ') + (++texts) + ': ' + f.path
+      : tr('รูปแนบ ') + (++pics) + ': ' + f.path).join('\n')
 }
 const maxZipBytes = 50 * 1024 * 1024
 function isZipFile (f) { return /^application\/(zip|x-zip-compressed)$/.test(f.type || '') || /\.zip$/i.test(f.name || '') }
 function isZipPath (p) { return /\.zip$/i.test(p || '') }
+// A Markdown or plain-text file: taken as text (never rendered), up to 1 MB.
+const maxTextBytes = 1024 * 1024
+function isTextFile (f) { return !/^image\//.test(f.type || '') && (/^text\/(plain|markdown)$/.test(f.type || '') || /\.(md|markdown|txt)$/i.test(f.name || '')) }
+function isTextPath (p) { return /\.(md|txt)$/i.test(p || '') }
+// The service stores Markdown as .md and everything else as .txt; it takes only these two words.
+function textHint (name) { return /\.(md|markdown)$/i.test(name || '') ? 'md' : 'txt' }
 function drawThumbs (thumbs) {
   // Two composers share one attachment list — the page footer and the monitor
   // dialog — so the tray has to be redrawn into whichever one is on screen.
@@ -2806,11 +2816,13 @@ async function shrink (blob) {
   } finally { done() }
 }
 
-// raw: send the bytes as they are. A zip must not go through shrink(), which
-// re-encodes a picture.
-async function uploadFile (blob, raw) {
+// raw: send the bytes as they are. A zip or a text file must not go through
+// shrink(), which re-encodes a picture. hint ('md' or 'txt') names a text file's extension.
+async function uploadFile (blob, raw, hint) {
   const body = raw ? blob : await shrink(blob)
-  const res = await fetch('/aiagent/api/uploads', { method: 'POST', headers: { ...authHeaders(), 'Content-Type': body.type || 'application/octet-stream' }, body, cache: 'no-store' })
+  const headers = { ...authHeaders(), 'Content-Type': body.type || 'application/octet-stream' }
+  if (hint) headers['X-Upload-Hint'] = hint
+  const res = await fetch('/aiagent/api/uploads', { method: 'POST', headers, body, cache: 'no-store' })
   let j = null
   try { j = await res.json() } catch (e) { j = null }
   if (!res.ok) throw new Error((j && serverText(j.message)) || ('HTTP ' + res.status))
@@ -3647,13 +3659,13 @@ async function openReview (id) {
     return note.value + (done.length ? (note.value.trim() ? '\n\n' : '') + attachLines(done) : '')
   }
   const picGrid = h('div', { class: 'trayGrid' })
-  const picInput = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp,.zip,application/zip,application/x-zip-compressed', multiple: '', hidden: '' })
+  const picInput = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp,.zip,application/zip,application/x-zip-compressed,.md,.markdown,.txt,text/markdown,text/plain', multiple: '', hidden: '' })
   const sizeText = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'
   const picBtn = h('button', { type: 'button', class: 'ghost', disabled: !open, onclick: () => picInput.click() }, tr('📎 แนบภาพ'))
   const drawPics = () => {
     picGrid.replaceChildren(...pics.map((p, i) => h('div', { class: 'thumb' + (p.busy ? ' busy' : '') + (p.kind === 'zip' ? ' zipChip' : '') },
-      p.kind === 'zip'
-        ? h('span', { class: 'zipTile', title: p.name }, h('b', null, 'ZIP'), h('small', null, p.name + ' · ' + sizeText(p.size)))
+      p.kind
+        ? h('span', { class: 'zipTile', title: p.name }, h('b', null, p.kind === 'text' ? 'TXT' : 'ZIP'), h('small', null, p.name + ' · ' + sizeText(p.size)))
         : h('img', { src: p.url, alt: tr('รูปแนบ ') + (i + 1), title: tr('คลิกเพื่อดูภาพใหญ่'), onclick: () => openLightbox(p.url) }),
       h('button', { type: 'button', 'aria-label': tr('ลบรูป ') + (i + 1), onclick: () => { if (p.url) URL.revokeObjectURL(p.url); pics.splice(pics.indexOf(p), 1); drawPics(); picsChanged() } }, '×'))))
     picBtn.disabled = !open || pics.length >= 10
@@ -3664,19 +3676,22 @@ async function openReview (id) {
     for (const f of list) {
       if (!f) continue
       const zip = isZipFile(f)
-      if ((!zip && !/^image\/(png|jpeg|gif|webp)$/.test(f.type)) || (zip && f.size > maxZipBytes) || pics.length + fresh.length >= 10) { skipped++; continue }
+      const text = !zip && isTextFile(f)
+      if ((!zip && !text && !/^image\/(png|jpeg|gif|webp)$/.test(f.type)) || (zip && f.size > maxZipBytes) || (text && f.size > maxTextBytes) || pics.length + fresh.length >= 10) { skipped++; continue }
       fresh.push(zip
         ? { blob: f, url: '', path: '', busy: true, kind: 'zip', name: f.name || 'zip', size: f.size || 0 }
-        : { blob: f, url: URL.createObjectURL(f), path: '', busy: true })
+        : text
+          ? { blob: f, url: '', path: '', busy: true, kind: 'text', name: f.name || 'text', size: f.size || 0 }
+          : { blob: f, url: URL.createObjectURL(f), path: '', busy: true })
     }
-    if (skipped) toast(tr('แนบไม่ได้ ') + skipped + tr(' ไฟล์ — ช่องนี้รับเฉพาะ PNG, JPEG, GIF, WebP และ zip (ไม่เกิน 50 MB) รวมไม่เกิน 10 ไฟล์'), true)
+    if (skipped) toast(tr('แนบไม่ได้ ') + skipped + tr(' ไฟล์ — ช่องนี้รับเฉพาะ PNG, JPEG, GIF, WebP, zip และไฟล์ข้อความ .md / .txt (ไม่เกิน 50 MB, ข้อความไม่เกิน 1 MB) รวมไม่เกิน 10 ไฟล์'), true)
     if (!fresh.length) return
     pics.push(...fresh)
     drawPics()
     paint()
     for (const p of fresh) {
       try {
-        p.path = await uploadFile(p.blob, p.kind === 'zip')
+        p.path = await uploadFile(p.blob, p.kind === 'zip' || p.kind === 'text', p.kind === 'text' ? textHint(p.name) : '')
       } catch (e) {
         const i = pics.indexOf(p)
         if (i >= 0) pics.splice(i, 1)
@@ -5014,22 +5029,25 @@ async function addFiles (list, thumbs) {
   for (const f of list) {
     if (!f) continue
     const zip = isZipFile(f)
-    if (!zip && !/^image\/(png|jpeg|gif|webp)$/.test(f.type)) { skipped++; continue }
-    if (zip && f.size > maxZipBytes) { skipped++; continue }
+    const text = !zip && isTextFile(f)
+    if (!zip && !text && !/^image\/(png|jpeg|gif|webp)$/.test(f.type)) { skipped++; continue }
+    if ((zip && f.size > maxZipBytes) || (text && f.size > maxTextBytes)) { skipped++; continue }
     if ((st.attach || []).length + fresh.length >= 10) { skipped++; continue }
     fresh.push(zip
       ? { blob: f, url: '', path: '', busy: true, kind: 'zip', name: f.name || 'zip' }
-      : { blob: f, url: URL.createObjectURL(f), path: '', busy: true })
+      : text
+        ? { blob: f, url: '', path: '', busy: true, kind: 'text', name: f.name || 'text' }
+        : { blob: f, url: URL.createObjectURL(f), path: '', busy: true })
   }
   // A photo library can hand back HEIC, which the service does not take. Saying
   // nothing left the picture simply missing with no reason given.
-  if (skipped) toast(tr('แนบไม่ได้ ') + skipped + tr(' ไฟล์ — รับเฉพาะ PNG, JPEG, GIF, WebP และ zip (ไม่เกิน 50 MB) รวมไม่เกิน 10 ไฟล์'), true)
+  if (skipped) toast(tr('แนบไม่ได้ ') + skipped + tr(' ไฟล์ — รับเฉพาะ PNG, JPEG, GIF, WebP, zip และไฟล์ข้อความ .md / .txt (ไม่เกิน 50 MB, ข้อความไม่เกิน 1 MB) รวมไม่เกิน 10 ไฟล์'), true)
   if (!fresh.length) return drawThumbs(el)
   st.attach = (st.attach || []).concat(fresh)
   drawThumbs(el)
   for (const a of fresh) {
     try {
-      a.path = await uploadFile(a.blob, a.kind === 'zip')
+      a.path = await uploadFile(a.blob, a.kind === 'zip' || a.kind === 'text', a.kind === 'text' ? textHint(a.name) : '')
     } catch (e) {
       const i = st.attach.indexOf(a)
       if (i >= 0) st.attach.splice(i, 1)
@@ -5074,6 +5092,7 @@ function restoreDraft () {
     ;(st.attach = st.attach || []).push(a)
     // a stored zip is never served back, and there is nothing to preview
     if (isZipPath(p)) { a.kind = 'zip'; a.name = 'zip'; continue }
+    if (isTextPath(p)) { a.kind = 'text'; a.name = 'text'; continue }
     loadUpload(p.split('/').pop()).then(u => { a.url = u; drawThumbs(st.thumbsEl || $('askThumbs')) }, () => {})
   }
   if (st.attach && st.attach.length) drawThumbs($('askThumbs'))

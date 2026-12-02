@@ -80,7 +80,7 @@ func TestSaveUploadLimits(t *testing.T) {
 		{name: "a picture over the picture limit, as before", body: append(png, make([]byte, maxUploadBytes)...), wantErr: true},
 		{name: "zip magic over something that is not an archive", body: append([]byte("PK\x03\x04"), bytes.Repeat([]byte("x"), 200)...), wantErr: true},
 		{name: "an empty archive", body: zipEmpty(t), wantErr: true},
-		{name: "a shell script", body: []byte("#!/bin/sh\nrm -rf /"), wantErr: true},
+		{name: "a shell script is inert text, not refused", body: []byte("#!/bin/sh\nrm -rf /"), wantExt: ".txt"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
