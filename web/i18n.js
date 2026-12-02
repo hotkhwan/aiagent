@@ -817,6 +817,13 @@ var EN = {
   'ทดสอบ': 'Test',
   'ระบบ': 'Ops',
   'พัก': 'Lounge',
+  'ปลุกเมื่อส่ง': 'wakes on send',
+  'จะปลุก agent นี้เมื่อส่ง': 'Sending will wake this agent',
+  'หลับอยู่': 'asleep',
+  'agent นี้หลับอยู่ — จะถูกปลุกเมื่อคุณส่งข้อความ': 'This agent is asleep; it wakes when you send a message',
+  'ได้ — จะปลุก agent เมื่อส่งข้อความ': 'Yes, the agent wakes when a message is sent',
+  'agent นี้หลับอยู่ — บริการนี้จะปลุกให้ทำงานต่อ แล้วส่งข้อความนี้ให้': 'This agent is asleep; this service wakes it and then sends this message',
+  'กำลังปลุก agent…': 'Waking the agent…',
 
   // list view
   'Agent ที่ออนไลน์ (': 'Agents online (',

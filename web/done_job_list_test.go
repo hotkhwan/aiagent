@@ -14,7 +14,7 @@ func TestDoneBackgroundJobIsNotInEndedList(t *testing.T) {
 		t.Errorf("cliDone must match bg jobs whose agentState is done")
 	}
 	list := jsFunc(t, app, "renderList")
-	if !strings.Contains(list, "!x.live && !cliDone(x)") {
+	if !strings.Contains(list, "!usable(x) && !cliDone(x)") {
 		t.Errorf("the ended list must exclude done bg jobs")
 	}
 	if !strings.Contains(list, "filter(cliDone)") {
