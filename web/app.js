@@ -100,10 +100,22 @@ const activityLabel = {
   unknown: tr('กำลังทำงาน')
 }
 const statusLabel = { running: tr('ทำงานอยู่'), idle: tr('ว่าง รอคำสั่ง'), ended: tr('จบ session แล้ว'), needsInput: tr('รอคุณตอบ'), completed: tr('เสร็จแล้ว') }
-// A background job the CLI still lists as done is shown as completed, not ended
-function cliDone (sess) { return !sess.live && sess.kind === 'bg' && sess.agentState === 'done' }
+// A background job the CLI still lists as done is shown as completed, not ended.
+// A main agent the server can wake (resumable) is not finished: it is idle.
+function cliDone (sess) { return !sess.live && !sess.resumable && sess.kind === 'bg' && sess.agentState === 'done' }
+function resumable (sess) { return !sess.live && !!sess.resumable }
+// usable: live, or asleep but wakeable by a message
+function usable (sess) { return !!sess.live || resumable(sess) }
+// canMessage: a live session that can take a message, or a resumable one (the server wakes it on send)
+function canMessage (sess) { return !!((sess.live && sess.messageVia) || resumable(sess)) }
+// routeName is the short route shown beside an agent: how a message reaches it
+function routeName (x) {
+  if (resumable(x) && !x.messageVia) return tr('ปลุกเมื่อส่ง')
+  return x.messageVia === 'relay' ? 'relay' : x.messageVia === 'managed' ? 'worktree' : 'agcmd ' + x.dispatchVia
+}
 function stateText (sess) {
   if (cliDone(sess)) return statusLabel.completed
+  if (resumable(sess)) return tr('พัก')
   if (!sess.live) return statusLabel.ended
   if (sess.status === 'running') return activityLabel[sess.activityType] || statusLabel.running
   return statusLabel[sess.status] || sess.status
@@ -586,7 +598,8 @@ function filterPanel (key) {
   let cards = []
   if (key === 'running' || key === 'needsInput' || key === 'rest') {
     const want = key === 'rest' ? ['idle', 'completed'] : [key]
-    cards = snap.sessions.filter(x => x.live && want.includes(x.status)).map(sess => {
+    // a sleeping (resumable) agent is idle, so it belongs in the rest group
+    cards = snap.sessions.filter(x => (x.live && want.includes(x.status)) || (key === 'rest' && resumable(x))).map(sess => {
       const ex = h('div', { class: 'excerpt', 'data-sid': sess.sessionId }, key === 'needsInput' ? tr('กำลังโหลดข้อความล่าสุด…') : (sess.title || ''))
       return h('div', { class: 'card ' + (key === 'needsInput' ? 'warn' : ''), tabindex: 0, onclick: () => { st.tab = 'chat'; flyTo('session', sess.sessionId) }, onkeydown: e => { if (e.key === 'Enter') { st.tab = 'chat'; flyTo('session', sess.sessionId) } } },
         h('b', null, nameOf(sess)),
@@ -627,15 +640,14 @@ function renderComposerTargets () {
   // so with no tmux workspace configured the composer said "no agent ready"
   // while two agents were in fact reachable; the only way to reach them was to
   // click the character first, which is not where the composer sends you.
-  const live = (st.snap.sessions || []).filter(x => x.live && x.messageVia)
+  const live = (st.snap.sessions || []).filter(canMessage)
   sel.append(h('option', { value: '' }, ready.length || live.length ? tr('— เลือกปลายทาง —') : tr('ไม่มี agent พร้อมรับงาน')))
   // The PM is a target like the others, and the only one that reaches no agent.
   if (st.pm) sel.append(h('option', { value: 'pm' }, tr('PM กลาง · วางแผนงาน (ยังไม่ส่งให้ agent)')))
   if (live.length) {
     const g = h('optgroup', { label: tr('agent ที่กำลังทำงาน') })
     for (const x of live) {
-      g.append(h('option', { value: 'session:' + x.sessionId },
-        x.displayName + ' · ' + (x.messageVia === 'relay' ? 'relay' : x.messageVia === 'managed' ? 'worktree' : 'agcmd ' + x.dispatchVia)))
+      g.append(h('option', { value: 'session:' + x.sessionId }, x.displayName + ' · ' + routeName(x)))
     }
     sel.append(g)
   }
@@ -659,7 +671,7 @@ function renderComposerTargets () {
   // a user has one room, so their only agent is the obvious target
   // reading someone else's room: typing is off, so nothing meant for them
   // lands in the user's own agent
-  const look = isUser() && st.sel && st.sel.kind === 'session' && st.snap.sessions.find(x => x.sessionId === st.sel.id && !x.messageVia)
+  const look = isUser() && st.sel && st.sel.kind === 'session' && st.snap.sessions.find(x => x.sessionId === st.sel.id && !canMessage(x))
   $('askText').disabled = sel.disabled = $('askClip').disabled = !!look
   sel.value = look ? '' : stillThere ? cur : isUser() && live.length === 1 ? 'session:' + live[0].sessionId : ''
   updateComposerHint()
@@ -668,7 +680,7 @@ function renderComposerTargets () {
 function composerSession () {
   if (!st.sel || st.sel.kind !== 'session' || !st.snap) return null
   const sess = st.snap.sessions.find(x => x.sessionId === st.sel.id)
-  return sess && sess.live && sess.messageVia ? sess : null
+  return sess && canMessage(sess) ? sess : null
 }
 
 // Placeholders are written for a desktop composer. On a phone the textarea is
@@ -687,8 +699,9 @@ function updateComposerHint () {
   $('askMode').hidden = isUser() || !!sess
   chip.hidden = !sess
   if (sess) {
-    chip.replaceChildren(h('span', null, tr('ส่งถึง: ') + sess.displayName), h('small', null, sess.messageVia === 'relay' ? 'relay' : sess.messageVia === 'managed' ? 'worktree' : 'agcmd ' + sess.dispatchVia), h('button', { type: 'button', class: 'ghost', title: tr('เปลี่ยนเป็นส่งตาม workspace'), onclick: () => { back() } }, '×'))
-    $('askText').placeholder = tr('พิมพ์ถึง ') + sess.displayName +
+    chip.replaceChildren(h('span', null, tr('ส่งถึง: ') + sess.displayName), h('small', null, routeName(sess)), h('button', { type: 'button', class: 'ghost', title: tr('เปลี่ยนเป็นส่งตาม workspace'), onclick: () => { back() } }, '×'))
+    // a resumable session has no live route yet: say the send wakes it
+    $('askText').placeholder = resumable(sess) ? tr('จะปลุก agent นี้เมื่อส่ง') + hint(tr('… (Enter ส่ง · Shift+Enter ขึ้นบรรทัด)'), '…') : tr('พิมพ์ถึง ') + sess.displayName +
       hint(tr('… (Enter ส่ง · Shift+Enter ขึ้นบรรทัด · วาง/ลากรูปได้)'), '…')
     $('askGo').disabled = sendingIn.has($('askText'))
     return
@@ -725,7 +738,7 @@ function targetSession (value) {
   if (!value || !value.startsWith('session:') || !st.snap) return null
   const id = value.slice('session:'.length)
   const x = (st.snap.sessions || []).find(y => y.sessionId === id)
-  return x && x.live && x.messageVia ? x : null
+  return x && canMessage(x) ? x : null
 }
 
 // ---------- world: village of houses + house interiors (HTML scenes) ----------
@@ -785,12 +798,14 @@ const earColors = ['#F26D7D', '#6C8CF5', '#9B7BE0', '#F2A65A', '#3FC1C9', '#F08C
 function actorsFor () {
   const out = []
   for (const sess of st.snap.sessions) {
-    if (!sess.live) continue
+    if (!usable(sess)) continue
     const s2 = sess.status
-    const waiting = s2 === 'needsInput'
-    const resting = s2 === 'idle' || s2 === 'completed'
-    const ci = (sess.watches || []).find(w => w.ci)
-    const rev = openReviewsOf(sess.sessionId).length
+    // a resumable session is asleep in the lounge: the server wakes it on a message
+    const asleep = resumable(sess)
+    const waiting = !asleep && s2 === 'needsInput'
+    const resting = asleep || s2 === 'idle' || s2 === 'completed'
+    const ci = asleep ? null : (sess.watches || []).find(w => w.ci)
+    const rev = asleep ? 0 : openReviewsOf(sess.sessionId).length
     const room = waiting ? 'approval' : (resting && ci) ? 'deploy' : (resting && rev) ? 'test' : resting ? 'lounge' : (roomOfActivity[sess.activityType] || 'plan')
     out.push({
       kind: 'session',
@@ -798,10 +813,10 @@ function actorsFor () {
       room,
       runtime: sess.runtimeType,
       mood: waiting ? 'ask' : (resting && ci) ? 'work' : (resting && rev) ? 'ask' : resting ? 'sleep' : 'work',
-      label: waiting ? tr('รอคุณตอบ') : (resting && ci) ? tr('รอ CI: ') + ci.label : (resting && rev) ? tr('รอคุณตรวจงาน (') + rev + ')' : s2 === 'completed' ? tr('เสร็จแล้ว') : resting ? tr('ว่าง') : activityLabel[sess.activityType],
+      label: waiting ? tr('รอคุณตอบ') : (resting && ci) ? tr('รอ CI: ') + ci.label : (resting && rev) ? tr('รอคุณตรวจงาน (') + rev + ')' : asleep ? tr('พัก') : s2 === 'completed' ? tr('เสร็จแล้ว') : resting ? tr('ว่าง') : activityLabel[sess.activityType],
       watches: sess.watches || [],
       name: (sess.dispatchVia ? '@' + sess.dispatchVia + ' ' : '') + nameOf(sess),
-      canTake: !!sess.messageVia
+      canTake: canMessage(sess)
     })
     for (const sa of sess.subAgents || []) {
       const done = sa.status === 'done'
@@ -2043,9 +2058,10 @@ function roleBadge (role) {
 function sessionCard (sess) {
   const waiting = sess.status === 'needsInput'
   const resting = sess.status === 'idle' || sess.status === 'completed'
-  const tone = cliDone(sess) ? 'idle' : !sess.live ? 'off' : waiting ? 'ask' : resting ? 'idle' : 'work'
+  const tone = cliDone(sess) || resumable(sess) ? 'idle' : !sess.live ? 'off' : waiting ? 'ask' : resting ? 'idle' : 'work'
   const state = cliDone(sess) ? statusLabel.completed
-    : !sess.live ? statusLabel.ended
+    : resumable(sess) ? tr('พัก')
+      : !sess.live ? statusLabel.ended
     : waiting ? tr('รอคุณตอบ')
       : sess.status === 'completed' ? tr('เสร็จแล้ว')
         : sess.status === 'idle' ? tr('ว่าง')
@@ -2056,7 +2072,7 @@ function sessionCard (sess) {
   ava.style.background = 'color-mix(in srgb, ' + agentColor(sess) + ' 18%, transparent)'
   return h('button', {
     type: 'button',
-    class: 'sCard' + (sess.live || cliDone(sess) ? '' : ' off'),
+    class: 'sCard' + (usable(sess) || cliDone(sess) ? '' : ' off'),
     'data-sid': sess.sessionId,
     onclick: () => select('session', sess.sessionId)
   },
@@ -2068,6 +2084,7 @@ function sessionCard (sess) {
       sess.model ? h('span', { class: 'sModel', title: sess.model }, ' · 🧠 ' + modelName(sess.model)) : null)),
   h('div', { class: 'sRight' },
     h('em', { class: 'pill ' + tone }, state),
+    resumable(sess) ? h('small', { class: 'sleepTag', title: tr('agent นี้หลับอยู่ — จะถูกปลุกเมื่อคุณส่งข้อความ') }, tr('หลับอยู่')) : null,
     h('span', { class: 'sNums' },
       pendingOf(sess.sessionId).length ? '⏳ ' + tr('รอส่ง ') + pendingOf(sess.sessionId).length + ' · ' : '',
       subs ? subs + tr(' ตัวช่วย') : '',
@@ -2085,9 +2102,9 @@ function renderList () {
     h('td', null, run.lost ? tr('ขาดการเชื่อมต่อ') : (runLabel[run.status] || run.status)),
     h('td', null, run.task.slice(0, 120)))
   const head = (...cols) => h('thead', null, h('tr', null, cols.map(c => h('th', null, c))))
-  const live = st.snap.sessions.filter(x => x.live)
+  const live = st.snap.sessions.filter(usable)
   const done = st.snap.sessions.filter(cliDone)
-  const ended = st.snap.sessions.filter(x => !x.live && !cliDone(x))
+  const ended = st.snap.sessions.filter(x => !usable(x) && !cliDone(x))
   patch(box,
     h('h3', null, tr('Agent ที่ออนไลน์ (') + live.length + ')'),
     live.length ? h('div', { class: 'sCards' }, live.map(sessionCard)) : h('p', { class: 'note' }, tr('ยังไม่มี agent ที่ออนไลน์')),
@@ -2106,6 +2123,8 @@ function targetFor (kind, id) {
   if (kind === 'session') {
     const sess = st.snap.sessions.find(x => x.sessionId === id)
     if (sess && sess.dispatchVia) return sess.dispatchVia
+    // a resumable session is a message target of its own (targetSession), not a workspace
+    if (sess && resumable(sess)) return ''
     if (sess && (sess.readOnly || sess.protected) && sess.messageBlocked) { st.blockReason = sess.messageBlocked; return '' }
     st.blockReason = (sess ? sess.displayName : tr('agent นี้')) + tr(' ไม่ได้รันใน tmux ของ agcmd — รับงานจากเว็บไม่ได้ (ดูได้อย่างเดียว)')
     return ''
@@ -2526,8 +2545,9 @@ function sessionPanel (sess, tab) {
   let tokens = tr('ไม่ได้นับ')
   if (usage.source !== 'notCounted') tokens = num(usage.inputTokens) + tr(' เข้า · ') + num(usage.outputTokens) + tr(' ออก · cache ') + num(usage.cachedTokens) + (usage.complete ? '' : tr(' (กำลังนับ… ยังไม่ครบ)'))
   const tl = (st.detail && st.detail.session.sessionId === sess.sessionId) ? st.detail.timeline : null
-  const reach = sess.messageVia === 'agcmd'
-    ? tr('ได้ — ผ่าน agcmd workspace ') + sess.dispatchVia + (ws ? ' (tmux ' + ws.tmuxSession + ')' : '')
+  const reach = resumable(sess) ? tr('ได้ — จะปลุก agent เมื่อส่งข้อความ')
+    : sess.messageVia === 'agcmd'
+      ? tr('ได้ — ผ่าน agcmd workspace ') + sess.dispatchVia + (ws ? ' (tmux ' + ws.tmuxSession + ')' : '')
     : sess.messageVia === 'relay' ? tr('ได้ — ผ่าน relay (tmux aiagent-') + sess.sessionId.slice(0, 8) + tr(' ที่รัน claude attach)') : tr('ไม่ได้ — ') + (sess.messageBlocked || tr('ไม่มีช่องทางที่ปลอดภัย'))
   return [
     ...sessionHeader(sess),
@@ -2609,7 +2629,7 @@ function drawSending (follow) {
   const top = log.scrollTop
   const lost = s.sent && s.delivery === 'unknown'
   log.append(h('div', { class: 'msg user sending' + (s.sent ? ' sent' : '') + (lost ? ' lost' : '') },
-    h('div', { class: 'who2' }, tr('ผู้ใช้') + ' · ' + (lost ? '⚠ ' + tr('ยังไม่ยืนยันว่าถึง agent') : s.sent ? tr('ส่งแล้ว') : tr('กำลังส่ง…'))),
+    h('div', { class: 'who2' }, tr('ผู้ใช้') + ' · ' + (lost ? '⚠ ' + tr('ยังไม่ยืนยันว่าถึง agent') : s.sent ? tr('ส่งแล้ว') : s.waking ? tr('กำลังปลุก agent…') : tr('กำลังส่ง…'))),
     mdBody(s.text, 'body')))
   // a message just sent is shown; a reader scrolled up while it waits stays
   // where they are when the chat refreshes
@@ -2830,7 +2850,7 @@ async function sendChat (sess, ta, thumbs) {
   if (!text && !files.length) return
   st.confirmedChat = st.confirmedChat || {}
   if (!st.confirmedChat[sess.sessionId]) {
-    const how = sess.messageVia === 'relay' ? tr('บริการนี้จะเปิด claude attach ') + sess.sessionId.slice(0, 8) + tr(' ใน tmux ส่วนตัวแล้วพิมพ์ข้อความนี้ให้ (เหมือนคุณพิมพ์เอง)') : tr('ส่งผ่าน agcmd dispatch ') + sess.dispatchVia
+    const how = resumable(sess) ? tr('agent นี้หลับอยู่ — บริการนี้จะปลุกให้ทำงานต่อ แล้วส่งข้อความนี้ให้') : sess.messageVia === 'relay' ? tr('บริการนี้จะเปิด claude attach ') + sess.sessionId.slice(0, 8) + tr(' ใน tmux ส่วนตัวแล้วพิมพ์ข้อความนี้ให้ (เหมือนคุณพิมพ์เอง)') : tr('ส่งผ่าน agcmd dispatch ') + sess.dispatchVia
     if (!await confirmBox(tr('ส่งข้อความถึง ') + sess.displayName, how + tr(' · ยืนยันครั้งเดียวต่อ agent ในแท็บนี้'), text + (files.length ? tr('\n\n+ รูปแนบ ') + files.length + tr(' รูป') : ''), tr('ส่ง'))) return
     st.confirmedChat[sess.sessionId] = true
   }
@@ -2839,7 +2859,8 @@ async function sendChat (sess, ta, thumbs) {
     text = (text || tr('ดูไฟล์ที่แนบ')) + '\n\n' + attachLines(files)
   }
   const withPics = files.length ? tr(' พร้อมรูป ') + files.length + tr(' รูป') : ''
-  const mine = st.sending = { sid: sess.sessionId, text, sent: false, at: Date.now() }
+  // a resumable agent is woken first (up to ~20 s), so the bubble says so until the send returns
+  const mine = st.sending = { sid: sess.sessionId, text, sent: false, at: Date.now(), waking: resumable(sess) }
   drawSending()
   const ok = await act('/sessions/' + encodeURIComponent(sess.sessionId) + '/message', { message: text, sendId: draftSendId(ta, sess.sessionId + '\n' + text) }, r => r.queued
     ? sess.displayName + tr(' กำลังทำงานอยู่ — เก็บข้อความไว้ให้แล้ว จะส่งเองเมื่อว่าง') + withPics
@@ -2848,6 +2869,7 @@ async function sendChat (sess, ta, thumbs) {
       : r.delivery === 'held'
         ? sess.displayName + tr(' กำลังทำงานอยู่ — ข้อความอยู่ในคิวของ agent แล้ว จะอ่านเมื่อถึงคิว') + withPics
         : tr('ส่งถึง ') + sess.displayName + tr(' แล้ว (') + (r.via || '') + ')' + (r.delivery === 'acked' ? tr(' · ยืนยันจาก transcript') : '') + withPics)
+  mine.waking = false
   if (!ok && st.sending === mine) { st.sending = null; drawSending(); drawSuggest() }
   if (ok) {
     mine.sent = true
