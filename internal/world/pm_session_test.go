@@ -296,7 +296,7 @@ func TestPMSessionBadgeIsAdminOnly(t *testing.T) {
 		t.Errorf("admin snapshot pm flags = %v; want only %s", got, pmAPIID)
 	}
 	_, userSnap, raw := e.do(t, "GET", "/aiagent/api/snapshot", user, "")
-	if strings.Contains(raw, `"pm":`) {
+	if strings.Contains(raw, `"pm":true`) {
 		t.Errorf("user snapshot carries a pm flag: %s", raw)
 	}
 	if got := pmFlag(userSnap); got[pmAPIID] {

@@ -129,6 +129,9 @@ type Session struct {
 	// agent writes between tool calls are streamed, not saved, so this is the
 	// closest on-disk signal.
 	Doing *JobDoing `json:"doing,omitempty"`
+	// Commands counts the commands sent to this session by a person (human) and
+	// by the PM (pm), since aiagent started counting. Omitted when both are 0.
+	Commands *CommandCounts `json:"commands,omitempty"`
 
 	timeline   []TimelineItem
 	sourcePath string
