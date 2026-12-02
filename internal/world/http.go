@@ -396,6 +396,7 @@ func (s *Service) Mount(app *fiber.App) {
 		s.StartOrchestrator(context.Background())
 		s.StartPush(context.Background())
 		s.StartUsageLedger(context.Background())
+		s.StartDispatchCount(context.Background())
 	})
 	// The preview host serves rooms' pages on its own listener; nothing of
 	// this one is reachable by that name.
@@ -826,6 +827,8 @@ func (s *Service) handleMessage(c fiber.Ctx) error {
 		}
 		delivery := DeliveryUnknown
 		if id := s.Collector.workspaceSession(c.Context(), body.Workspace); id != "" {
+			// The web's workspace chat posts here (web/app.js). agcmd dispatch
+			// never calls this route, so a send here is counted as human.
 			s.Collector.countOrigin(id, originHuman)
 			delivery = s.Collector.AwaitDelivery(c.Context(), id, body.Message, sentAt)
 		}

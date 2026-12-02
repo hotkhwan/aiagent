@@ -44,23 +44,15 @@ func TestSessionWithoutCommandsOmitsTheField(t *testing.T) {
 	}
 }
 
-// The PM's relay counts as pm, and a refused relay counts nothing.
-func TestPMDeliveryCountsAsPMOnlyWhenSent(t *testing.T) {
+// The PM intro is the server talking to the PM session, not a task relayed to a
+// worker, so it counts nothing. Relayed tasks are counted from the dispatch log.
+func TestPMIntroDoesNotCountAsPM(t *testing.T) {
 	e := countsEnv(t)
-	ctx := context.Background()
-	if err := e.svc.deliverPM(ctx, outboxSession, "ทำ task ต่อ"); err != nil {
+	if err := e.svc.deliverPM(context.Background(), outboxSession, "คุณคือ PM"); err != nil {
 		t.Fatalf("deliverPM: %v", err)
 	}
-	if h, p := e.col.originCounter().Get(outboxSession); h != 0 || p != 1 {
-		t.Fatalf("after one PM delivery human %d pm %d; want 0 1", h, p)
-	}
-
-	e.runner.paneDead = true
-	if err := e.svc.deliverPM(ctx, outboxSession, "refused"); err == nil {
-		t.Fatal("a dead pane must refuse the PM delivery")
-	}
-	if _, p := e.col.originCounter().Get(outboxSession); p != 1 {
-		t.Fatalf("a refused PM delivery was counted: pm %d; want 1", p)
+	if h, p := e.col.originCounter().Get(outboxSession); h != 0 || p != 0 {
+		t.Fatalf("the PM intro was counted: human %d pm %d; want 0 0", h, p)
 	}
 }
 

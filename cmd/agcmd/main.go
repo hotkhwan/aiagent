@@ -458,7 +458,15 @@ func cmdDispatch(args []string) error {
 	if err != nil {
 		return err
 	}
-	return send(target, running, msg)
+	if err := send(target, running, msg); err != nil {
+		return err
+	}
+	// The service counts this as a PM-relayed command (dispatch_log.go). A
+	// failed log write never fails a dispatch that was typed.
+	if err := world.AppendDispatchLog(world.DispatchLogPath(world.DefaultStateDir()), w.Name, time.Now()); err != nil {
+		fmt.Fprintln(os.Stderr, "agcmd: dispatch log:", err)
+	}
+	return nil
 }
 
 func cmdRestart(args []string) error {
