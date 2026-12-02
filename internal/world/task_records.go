@@ -16,7 +16,9 @@ package world
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -24,6 +26,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -338,10 +341,67 @@ func unverified(r TaskRecord) []int {
 
 // ---------- store ----------
 
+// The file is the truth, not the memory: the service and the local
+// `aiagent records` command are two processes on one state directory. Every
+// operation takes lock(), which reloads the file under an flock, so each sees
+// the other's writes and a write never overwrites one it has not read.
 type recordStore struct {
 	path string
 	mu   sync.Mutex
 	recs []TaskRecord
+}
+
+// lock takes the store for one operation: the mutex for this process and an
+// exclusive flock on <file>.lock for the other, then reloads the file. On an
+// error the records stay as last seen and a writer must not go on; the
+// returned func always releases what was taken.
+func (rs *recordStore) lock() (func(), error) {
+	rs.mu.Lock()
+	if err := os.MkdirAll(filepath.Dir(rs.path), 0o700); err != nil {
+		return rs.mu.Unlock, err
+	}
+	f, err := os.OpenFile(rs.path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return rs.mu.Unlock, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		_ = f.Close()
+		return rs.mu.Unlock, err
+	}
+	release := func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+		rs.mu.Unlock()
+	}
+	return release, rs.reload()
+}
+
+// reload reads the file into memory; the caller holds lock. A missing file
+// is no records; a file that does not parse is an error, never an empty list
+// that the next write would save over it.
+func (rs *recordStore) reload() error {
+	b, err := os.ReadFile(rs.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		rs.recs = []TaskRecord{}
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var recs []TaskRecord
+	if err := json.Unmarshal(b, &recs); err != nil {
+		return fmt.Errorf("%s is not valid JSON: %w", rs.path, err)
+	}
+	if recs == nil {
+		recs = []TaskRecord{}
+	}
+	rs.recs = recs
+	return nil
+}
+
+func recordsIO(err error) error {
+	log.Printf("task records: %v", err)
+	return &APIError{500, "AIAGENT_INTERNAL", "อ่านบันทึกงานไม่สำเร็จ"}
 }
 
 func newRecordStore(dir string) *recordStore {
@@ -361,7 +421,7 @@ func newRecordStore(dir string) *recordStore {
 	return rs
 }
 
-// save writes the whole file; the caller holds mu.
+// save writes the whole file; the caller holds lock.
 func (rs *recordStore) save() error {
 	b, err := json.MarshalIndent(rs.recs, "", "  ")
 	if err != nil {
@@ -416,11 +476,19 @@ func nonNil(s []string) []string {
 
 // Create adds a record in the assigned state.
 func (rs *recordStore) Create(in TaskRecordInput) (TaskRecord, error) {
+	return rs.create(in, "api")
+}
+
+// create is Create with who opened the record in its first history line.
+func (rs *recordStore) create(in TaskRecordInput, by string) (TaskRecord, error) {
 	if err := validRecordInput(in); err != nil {
 		return TaskRecord{}, err
 	}
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
+	unlock, lerr := rs.lock()
+	defer unlock()
+	if lerr != nil {
+		return TaskRecord{}, recordsIO(lerr)
+	}
 	if rs.find(in.TaskID) >= 0 {
 		return TaskRecord{}, ErrConflict("มี taskId นี้อยู่แล้ว")
 	}
@@ -435,7 +503,7 @@ func (rs *recordStore) Create(in TaskRecordInput) (TaskRecord, error) {
 		AcceptanceCriteria: nonNil(in.AcceptanceCriteria), TestCommands: nonNil(in.TestCommands),
 		ApprovalRequiredFor: nonNil(in.ApprovalRequiredFor),
 		Status:              recAssigned, Evidence: []EvidenceItem{}, CreatedAt: now,
-		History: []RecordStep{{Status: recAssigned, At: now, By: "api"}},
+		History: []RecordStep{{Status: recAssigned, At: now, By: by}},
 	}
 	out, err := rs.commit(-1, r)
 	return clone(out), err
@@ -443,8 +511,8 @@ func (rs *recordStore) Create(in TaskRecordInput) (TaskRecord, error) {
 
 // List returns every record, oldest first.
 func (rs *recordStore) List() []TaskRecord {
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
+	unlock, _ := rs.lock() // on a read error: the records as last seen
+	defer unlock()
 	out := make([]TaskRecord, len(rs.recs))
 	for i, r := range rs.recs {
 		out[i] = clone(r)
@@ -454,8 +522,8 @@ func (rs *recordStore) List() []TaskRecord {
 
 // Get returns one record.
 func (rs *recordStore) Get(id string) (TaskRecord, bool) {
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
+	unlock, _ := rs.lock() // on a read error: the records as last seen
+	defer unlock()
 	if i := rs.find(id); i >= 0 {
 		return clone(rs.recs[i]), true
 	}
@@ -474,8 +542,11 @@ func (rs *recordStore) SetStatus(id, to, by, note string) (TaskRecord, error) {
 	if by != "" && !shortWordRE.MatchString(by) {
 		return TaskRecord{}, badRec("by must be a short word (up to 40 characters)")
 	}
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
+	unlock, lerr := rs.lock()
+	defer unlock()
+	if lerr != nil {
+		return TaskRecord{}, recordsIO(lerr)
+	}
 	i := rs.find(id)
 	if i < 0 {
 		return TaskRecord{}, errNoRecord
@@ -527,8 +598,11 @@ func (rs *recordStore) SetStatus(id, to, by, note string) (TaskRecord, error) {
 
 // AppendEvidence adds one proof to a record. It never changes the status.
 func (rs *recordStore) AppendEvidence(id string, e EvidenceItem) (TaskRecord, error) {
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
+	unlock, lerr := rs.lock()
+	defer unlock()
+	if lerr != nil {
+		return TaskRecord{}, recordsIO(lerr)
+	}
 	i := rs.find(id)
 	if i < 0 {
 		return TaskRecord{}, errNoRecord
@@ -566,8 +640,11 @@ func (rs *recordStore) SetMetrics(id string, u *RecordUsage, minutes *int) (Task
 	if minutes != nil && (*minutes < 0 || *minutes > 100000) {
 		return TaskRecord{}, badRec("humanMinutes must be between 0 and 100000")
 	}
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
+	unlock, lerr := rs.lock()
+	defer unlock()
+	if lerr != nil {
+		return TaskRecord{}, recordsIO(lerr)
+	}
 	i := rs.find(id)
 	if i < 0 {
 		return TaskRecord{}, errNoRecord
