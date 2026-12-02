@@ -21,7 +21,8 @@ The app controls an aiagent server you run on your own computer.
   and make sure the server runs v0.28.0 or later.
 - **Several servers or roles** — the free plan keeps one profile; the
   multi-profile subscription keeps up to 20 and switches between them.
-- **Cancel the subscription** — Settings › Apple ID › Subscriptions on iPhone.
+- **Cancel the subscription** — Settings › Apple ID › Subscriptions on iPhone; on Android,
+  Google Play › Payments & subscriptions › Subscriptions.
 
 ## Contact
 
