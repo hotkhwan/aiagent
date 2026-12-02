@@ -256,6 +256,10 @@ func (s *Service) handlePairRedeem(c fiber.Ctx) error {
 		_ = s.auditPair(ip, "denied")
 		return miss()
 	}
+	// a user's phone is a new user identity: refused in shared mode
+	if page.Role == RoleUser && s.sharedRefusesUsers() {
+		return s.fail(c, errSharedMode())
+	}
 	// on record before the token leaves: no audit line, no token
 	if err := s.auditPair(ip, "ok"); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(failEnv("AIAGENT_AUDIT_FAILED", "audit log unavailable — action not performed"))
@@ -298,6 +302,10 @@ func (s *Service) handleTokenPair(c fiber.Ctx) error {
 	who, ok := s.Store.IdentifyHash(sha256.Sum256([]byte(body.Token)))
 	if !ok || who.Role != RoleUser || who.DeviceID != "" || who.UserID != id {
 		return s.fail(c, ErrNotFound("ไม่พบ token นี้"))
+	}
+	// a phone for a user is a new user identity: refused in shared mode
+	if s.sharedRefusesUsers() {
+		return s.fail(c, errSharedMode())
 	}
 	if s.Auditor != nil {
 		if err := s.Auditor.Write(audit.Record{Event: "result", RPC: "aiagent.tokenPair", AdminSub: subject(c), ParamsHash: paramsHash(id), Result: "ok"}); err != nil {

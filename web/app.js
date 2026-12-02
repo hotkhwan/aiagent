@@ -4437,10 +4437,22 @@ $('connectDlg').addEventListener('close', () => {
   $('connectReach').replaceChildren()
 })
 
+// Shared mode (no --os-users): a user token works in the admin's own account
+// and can type into the admin's sessions. The panel says so before anything
+// else; the server refuses new user tokens (AIAGENT_SHARED_MODE).
+function sharedModeBanner (shared) {
+  const lines = [h('b', null, tr('โหมดใช้ร่วม: บัญชีที่เป็น user สั่งงาน session ของ admin ได้ จึงสร้างไม่ได้ เปิด --os-users เพื่อให้แต่ละคนมีห้องของตัวเอง'))]
+  if (shared.n > 0) lines.push(h('p', null, tr('ตอนนี้มี token ของผู้ใช้ ') + shared.n + tr(' ใบที่ยังสั่งงาน session ของ admin ได้ ควรเพิกถอนทิ้ง')))
+  if (shared.allowed) lines.push(h('p', { class: 'note' }, tr('เปิดทางเลือกไว้ด้วย AIAGENT_ALLOW_SHARED_USERS=1 จึงสร้างได้ แต่ไม่ปลอดภัย')))
+  return h('div', { class: 'sharedWarn', role: 'alert' }, ...lines)
+}
+
 async function drawTokens (fresh) {
   if (!$('accountsDlg').open) return
-  let list, osUsers, duties, self
-  try { const r = await api('/tokens'); list = r.tokens; osUsers = r.osUsers; duties = r.duties; self = r.self } catch (e) { $('tokenBody').replaceChildren(h('p', { class: 'note' }, tr('อ่านรายการ token ไม่ได้: ') + e.message)); return }
+  let list, osUsers, duties, self, shared
+  try { const r = await api('/tokens'); list = r.tokens; osUsers = r.osUsers; duties = r.duties; self = r.self; shared = { on: r.sharedMode, allowed: r.sharedAllowed, n: r.sharedUserTokens } } catch (e) { $('tokenBody').replaceChildren(h('p', { class: 'note' }, tr('อ่านรายการ token ไม่ได้: ') + e.message)); return }
+  // a refused create is not silent: the control is off and says why (the banner)
+  const refusing = !!shared.on && !shared.allowed
   const name = h('input', { type: 'text', id: 'tokenName', maxlength: '40', placeholder: osUsers ? tr('ชื่อผู้ใช้ (a-z, 0-9, -)') : tr('ชื่อผู้ใช้'), autocomplete: 'off' })
   const duty = dutySelect('', tr('บทบาทของห้องใหม่'))
   const create = async () => {
@@ -4465,6 +4477,7 @@ async function drawTokens (fresh) {
   if (fresh) freshPairCard(fresh).then(card => freshQR.replaceChildren(card), e => freshQR.replaceChildren(h('p', { class: 'note' }, tr('สร้าง QR ไม่ได้: ') + e.message)))
   $('tokenBody').replaceChildren(h('div', { class: 'accCard' },
     h('div', { class: 'accTop' }, h('b', null, tr('Token ของผู้ใช้'))),
+    shared.on ? sharedModeBanner(shared) : null,
     fresh ? h('p', null, fresh.name + ': ', h('code', { class: 'devCode' }, fresh.token), ' ', h('button', { type: 'button', class: 'ghost', onclick: e => copyText(fresh.token, e.currentTarget, true) }, tr('คัดลอก'))) : null,
     fresh ? h('p', { class: 'note' }, tr('token นี้แสดงครั้งเดียว ส่งให้ผู้ใช้ทางช่องทางส่วนตัว')) : null,
     freshQR,
@@ -4472,7 +4485,7 @@ async function drawTokens (fresh) {
     list.length ? h('ul', null, ...list.map(t => h('li', null, h('b', null, t.name), duties && t.osUser && !t.removing ? [' ', dutySelect(t.duty || '', tr('บทบาทของ ') + t.name, v => setDuty(t, v))] : null, t.removing ? h('span', { class: 'note' }, ' · ' + tr('ลบไม่สำเร็จ กดเพิกถอนอีกครั้ง')) : null, ' ', t.osUser && !t.removing ? h('button', { type: 'button', class: 'ghost', onclick: () => viewAs(t.osUser) }, tr('เข้าห้อง / login')) : null, ' ', t.osUser && !t.removing && st.me.preview ? h('button', { type: 'button', class: 'ghost', onclick: () => openPreview(t.osUser) }, tr('พรีวิว')) : null, ' ', t.removing ? null : h('button', { type: 'button', class: 'ghost', title: tr('ใช้เมื่อลืม token: ดู token เดิมไม่ได้ เพราะระบบเก็บแค่ hash'), onclick: () => reissue(t) }, tr('ออก token ใหม่')), ' ', h('button', { type: 'button', class: 'warn', onclick: () => revoke(t) }, tr('เพิกถอน'))))) : h('p', { class: 'note' }, tr('ยังไม่มี token ของผู้ใช้')),
     osUsers ? h('p', { class: 'note' }, tr('สร้าง token = สร้าง OS user และห้องทำงานแยกบนเครื่องนี้ ใช้เวลาราว 10 วินาที จากนั้นเข้าห้องเพื่อ login Claude ให้ผู้ใช้')) : null,
     duties ? h('p', { class: 'note' }, tr('บทบาท: dev หน้าเว็บ = รัน dev server ให้ดูที่ dev/<ห้อง> · backend = มีพรีวิวด้วย: dev server ของตัวเองที่ dev/<ห้อง> แสดง Swagger/OpenAPI หรือหน้าเล็ก ๆ ของตัวเอง พร้อมเทสต์ · fullstack = frontend + backend + service ที่ใช้ บน dev/UAT · tester = ไม่รันแอป ทดสอบบน UAT · admin = อยู่ในรายชื่อ admin ที่ guard อ่าน · ทุกบทบาทส่ง merge request ผ่าน admin · agent ของห้องอ่านบทบาทนี้จากคู่มือห้อง')) : null,
-    h('div', { class: 'accRow' }, name, duties ? duty : null, h('button', { type: 'button', class: 'pri', onclick: create }, tr('สร้าง token')))))
+    h('div', { class: 'accRow' }, name, duties ? duty : null, h('button', { type: 'button', class: 'pri', onclick: create, disabled: refusing }, tr('สร้าง token')))))
 }
 
 // A room's duty: what the person behind the token does (roomduties.go).

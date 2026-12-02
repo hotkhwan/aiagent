@@ -128,6 +128,7 @@ func TestPairIssueNeedsATokenAndDrawsTheQR(t *testing.T) {
 
 func TestPairRedeemGivesAPhoneTokenOnce(t *testing.T) {
 	e := newEnv(t)
+	e.svc.AllowSharedUsers = true // a user identity is minted here; the escape hatch keeps the test on that path
 	admin, _ := e.store.Enable("test")
 	_, user, _ := e.store.AddUser("nok", "")
 
@@ -367,6 +368,7 @@ func TestPairIssueIsAnsweredHere(t *testing.T) {
 // tokens are not touched.
 func TestPairNewCodeEndsTheOldOne(t *testing.T) {
 	e := newEnv(t)
+	e.svc.AllowSharedUsers = true // a user identity is minted here; the escape hatch keeps the test on that path
 	admin, _ := e.store.Enable("test")
 	_, user, _ := e.store.AddUser("nok", "")
 	_, old := issuePair(t, e, admin)
@@ -390,6 +392,7 @@ func TestPairNewCodeEndsTheOldOne(t *testing.T) {
 // Closing the dialog ends the code it showed; nobody else's.
 func TestPairCancelEndsTheCallersCode(t *testing.T) {
 	e := newEnv(t)
+	e.svc.AllowSharedUsers = true // a user identity is minted here; the escape hatch keeps the test on that path
 	admin, _ := e.store.Enable("test")
 	_, user, _ := e.store.AddUser("nok", "")
 	_, mine := issuePair(t, e, admin)
