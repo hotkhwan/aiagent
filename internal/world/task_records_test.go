@@ -455,6 +455,48 @@ func TestTaskRecordRoutesAreAdminOnly(t *testing.T) {
 	}
 }
 
+// The app's Evening Brief screen reads GET /brief with the phone's own token.
+// An admin's phone may read it; the records themselves stay on the web, and a
+// user's phone is still refused.
+func TestBriefReadableFromAdminPhoneOnly(t *testing.T) {
+	e := newEnv(t)
+	admin, err := e.store.Enable("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, adminPhone, err := e.store.AddDevice(Identity{Role: RoleAdmin}, "AdminPhone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _, _ := e.store.AddUser("anna", "")
+	_, userPhone, err := e.store.AddDevice(Identity{Role: RoleUser, Name: u.Name, OSUser: u.OSUser, UserID: u.ID}, "AnnaPhone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{"taskId":"t-phone","goal":"Goal","acceptanceCriteria":["a"],"testCommands":["go test ./x"]}`
+	if code, _, raw := e.do(t, "POST", apiPrefix+"/task-records", admin, body); code != 200 {
+		t.Fatalf("create = %d: %s", code, raw)
+	}
+	if code, _, raw := e.do(t, "GET", apiPrefix+"/brief", adminPhone, ""); code != 200 {
+		t.Fatalf("admin phone GET /brief = %d: %s", code, raw)
+	}
+	if code, _, _ := e.do(t, "GET", apiPrefix+"/brief", userPhone, ""); code != 403 {
+		t.Errorf("user phone GET /brief = %d, want 403", code)
+	}
+	for _, r := range [][3]string{
+		{"GET", "/task-records", ""},
+		{"GET", "/task-records/t-phone", ""},
+		{"POST", "/task-records", body},
+		{"POST", "/task-records/t-phone/status", `{"to":"running"}`},
+		{"POST", "/task-records/t-phone/evidence", `{"type":"code","ref":"abc","revision":"abc","result":"passed","criterion":0}`},
+		{"POST", "/task-records/t-phone/metrics", `{"humanMinutes":5}`},
+	} {
+		if code, _, _ := e.do(t, r[0], apiPrefix+r[1], adminPhone, r[2]); code != 403 {
+			t.Errorf("admin phone got %d for %s %s, want 403", code, r[0], r[1])
+		}
+	}
+}
+
 func TestTaskRecordRoutesRoundTrip(t *testing.T) {
 	e := newEnv(t)
 	admin, err := e.store.Enable("test")
