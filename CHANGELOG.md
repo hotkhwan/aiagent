@@ -3,6 +3,12 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.8.0 (2026-12-02)
+
+- security(accounts): when the service does not run with `--os-users` (shared mode), it now refuses to make a new user identity: a user token (create or reissue), a phone paired to a user, and a browser signed in by a user all answer 409 `AIAGENT_SHARED_MODE`. In shared mode a user token can see and type into the admin's unprotected sessions, which run as the service's own account (root on Linux), so it was never a safe thing to offer. Admin tokens and admin-issued pairings are unaffected, and existing user tokens keep working (nothing is revoked on upgrade). The Accounts panel (admin only) shows a warning with the number of user tokens that should be revoked. `AIAGENT_ALLOW_SHARED_USERS=1` at start allows it again for those who accept the risk (a warning is logged).
+- docs: `docs/SECURITY.md` explains shared mode versus `--os-users`; `packaging/install.sh` prints it at the end when `--os-users` is not used. `packaging/setup.sh` already turns `--os-users` on.
+- Japanese and Russian texts for the warning.
+
 ## v1.7.0 (2026-12-02)
 
 - feat(uploads): the web can attach Markdown and plain-text files (`.md`, `.markdown`, `.txt`, up to 1 MB each). A text file is accepted only if it is valid UTF-8 with no control characters other than tab and line breaks; it is stored under a fixed `.md` or `.txt` name (never the name the browser sent), mode 0600, and is never opened, run or served back. The message the agent reads gets a "text file N: path" line.
