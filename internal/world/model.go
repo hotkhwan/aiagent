@@ -121,11 +121,14 @@ type Session struct {
 	// Resumable: a finished Claude Code session of this machine that a message
 	// wakes first (relay.go WakeSession). True only while the session is not
 	// Live and the message route may start it; omitted otherwise.
-	Resumable bool       `json:"resumable,omitempty"`
-	PRs       []PRLink   `json:"prs,omitempty"`
-	SubAgents []SubAgent `json:"subAgents,omitempty"`
-	Watches   []Watch    `json:"watches,omitempty"`
-	LastCI    *Watch     `json:"lastCI,omitempty"`
+	Resumable bool `json:"resumable,omitempty"`
+	// entrypoint is how a Claude Code session was started ("cli", "sdk-ts", ...),
+	// read from its transcript; empty when the transcript does not say.
+	entrypoint string
+	PRs        []PRLink   `json:"prs,omitempty"`
+	SubAgents  []SubAgent `json:"subAgents,omitempty"`
+	Watches    []Watch    `json:"watches,omitempty"`
+	LastCI     *Watch     `json:"lastCI,omitempty"`
 	// Model is the model id of the session's latest reply (e.g. claude-opus-5-5).
 	Model string `json:"model,omitempty"`
 	// Doing is a background job's live one-line status ("what it is doing
