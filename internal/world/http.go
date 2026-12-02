@@ -140,6 +140,9 @@ type Service struct {
 	userWrites map[string]time.Time
 	// keyHits are each identity's menu keys in the last keyWindow (keys.go).
 	keyHits map[string][]time.Time
+	// wakes are each identity's wakes of finished sessions in the last
+	// wakeWindow (allowWake)
+	wakes map[string][]time.Time
 	// uploads is the admin's limit, userUploads each user token's
 	uploads     uploadLimiter
 	userUploads map[string]*uploadLimiter
@@ -623,6 +626,10 @@ func (s *Service) handleSession(c fiber.Ctx) error {
 	if err != nil {
 		return s.fail(c, err)
 	}
+	// a protected session is never woken, so it is never reported resumable
+	if s.protections(c.Context()).covers(d.Session.SessionID) {
+		d.Session.Resumable = false
+	}
 	if identity(c).Role == RoleAdmin {
 		d.Session.PM = s.isPMSession(d.Session.SessionID)
 	}
@@ -698,6 +705,64 @@ func userKey(who Identity) string {
 		return "id:" + who.UserID
 	}
 	return "name:" + who.Name
+}
+
+// wakeBurst wakes per wakeWindow for each identity. A wake starts a whole CLI,
+// so it is limited more tightly than a plain write.
+const (
+	wakeBurst  = 3
+	wakeWindow = time.Minute
+)
+
+// allowWake counts a wake against who's wakeBurst in wakeWindow.
+func (s *Service) allowWake(who Identity, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.wakes == nil {
+		s.wakes = map[string][]time.Time{}
+	}
+	k := userKey(who)
+	var kept []time.Time
+	for _, t := range s.wakes[k] {
+		if now.Sub(t) < wakeWindow {
+			kept = append(kept, t)
+		}
+	}
+	if len(kept) >= wakeBurst {
+		s.wakes[k] = kept
+		return false
+	}
+	s.wakes[k] = append(kept, now)
+	return true
+}
+
+// wakeForMessage starts a finished session before a message is typed into it.
+// The route has already checked who may message this session (userMay in the
+// gate). Here it refuses a protected session for everyone, counts the wake,
+// and audits it by the params hash only. A session that needs no wake is left
+// alone and returns false.
+func (s *Service) wakeForMessage(c fiber.Ctx, id string) (bool, error) {
+	ctx := c.Context()
+	if !s.Collector.wakeNeeded(ctx, id) {
+		return false, nil
+	}
+	if s.protections(ctx).covers(id) {
+		return false, ErrConflict("session นี้เป็นของผู้ดูแล ปลุกจากที่นี่ไม่ได้")
+	}
+	if !s.allowWake(identity(c), time.Now()) {
+		return false, &APIError{429, "AIAGENT_SLOW_DOWN", "ปลุก session ได้ 3 ครั้งต่อนาที รอสักครู่แล้วลองใหม่"}
+	}
+	sub, ph := subject(c), paramsHash(id)
+	if err := s.Auditor.Write(audit.Record{Event: "intent", RPC: "aiagent.sessionWake", AdminSub: sub, ParamsHash: ph}); err != nil {
+		return false, &APIError{500, "AIAGENT_AUDIT_FAILED", "เขียนบันทึก audit ไม่ได้ จึงไม่ปลุก session"}
+	}
+	woken, err := s.Collector.WakeSession(ctx, id)
+	rec := audit.Record{Event: "result", RPC: "aiagent.sessionWake", AdminSub: sub, ParamsHash: ph, Result: "ok"}
+	if err != nil {
+		rec.Result, rec.Err = "error", err.Error()
+	}
+	_ = s.Auditor.Write(rec)
+	return woken, err
 }
 
 // allowWrite spaces each identity's writes writeSpacing apart.
@@ -943,6 +1008,12 @@ func (s *Service) handleSessionMessage(c fiber.Ctx) error {
 	}
 	id := c.Params("id")
 	return s.mutate(c, "aiagent.sessionMessage", []string{id, body.Message}, func() (any, error) {
+		// A finished session is started first (wake.go), so the message goes
+		// to a session that is running. "woken" says it was started for this.
+		woken, err := s.wakeForMessage(c, id)
+		if err != nil {
+			return fiber.Map{"sessionId": id}, err
+		}
 		sentAt := s.Collector.now()
 		how, err := s.Collector.SendToSession(c.Context(), id, body.Message)
 		// An agent that is mid-task cannot be typed into. Rather than lose
@@ -953,7 +1024,7 @@ func (s *Service) handleSessionMessage(c fiber.Ctx) error {
 			if qerr != nil {
 				return nil, qerr
 			}
-			return fiber.Map{"sessionId": id, "queued": true, "pendingId": p.ID}, nil
+			return fiber.Map{"sessionId": id, "queued": true, "pendingId": p.ID, "woken": woken}, nil
 		}
 		if err != nil {
 			return fiber.Map{"sessionId": id, "via": how}, err
@@ -961,7 +1032,7 @@ func (s *Service) handleSessionMessage(c fiber.Ctx) error {
 		s.Collector.countOrigin(id, originHuman)
 		// tmux exiting 0 is not delivery; the transcript is the evidence.
 		delivery := s.Collector.AwaitDelivery(c.Context(), id, body.Message, sentAt)
-		return fiber.Map{"sessionId": id, "via": how, "delivery": delivery}, nil
+		return fiber.Map{"sessionId": id, "via": how, "delivery": delivery, "woken": woken}, nil
 	})
 }
 

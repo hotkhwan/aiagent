@@ -68,6 +68,9 @@ type fakeRunner struct {
 	crashOnEnter bool   // panic on the Enter that submits a typed message
 	psOut        string // what `ps` prints, for a host without /proc
 	gitHead      string // the HEAD of every checkout, the only commit that exists
+	// onWake runs when `claude --bg` is started, under the lock: it is how a
+	// test makes the woken session show up in the daemon's list.
+	onWake func(f *fakeRunner)
 	// afterType runs, outside the lock, each time literal text is typed with
 	// send-keys -l. Set it before any goroutine starts.
 	afterType func()
@@ -221,6 +224,9 @@ func (f *fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte
 		return []byte(f.agentsJSON), nil
 	}
 	if name == "claude" && slices.Contains(args, "--bg") {
+		if f.onWake != nil {
+			f.onWake(f)
+		}
 		if f.bgResumeOut != "" {
 			return []byte(f.bgResumeOut), nil
 		}
