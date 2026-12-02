@@ -89,6 +89,9 @@ type Collector struct {
 	sendLocks   sync.Map // tmux target → *sync.Mutex, see lockSend
 	daemonCache []daemonEntry
 	daemonAt    time.Time
+	// origins counts commands sent per session (origin_counts.go), opened once.
+	origins     *originCounts
+	originsOnce sync.Once
 }
 
 // NewCollector returns a collector with the packaged defaults, overridable
@@ -297,6 +300,9 @@ func (c *Collector) collectLocked(ctx context.Context) Snapshot {
 	snap.Workspaces = c.workspaces(tm)
 	snap.Sessions = append(snap.Sessions, c.agySessions(ctx, tm)...)
 	snap.Sessions = c.mergeManaged(ctx, snap.Sessions, tm, pt)
+	for i := range snap.Sessions {
+		snap.Sessions[i].Commands = c.commandCounts(snap.Sessions[i].SessionID)
+	}
 	snap.Runs = c.readRuns(tm)
 	if _, err := os.Stat(c.AgcmdPath); err != nil {
 		snap.Warnings = append(snap.Warnings, "agcmd not found at "+c.AgcmdPath+" — sending work is unavailable")

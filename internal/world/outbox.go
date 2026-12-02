@@ -72,6 +72,8 @@ type Pending struct {
 	// ReviewID names the review this is the answer to: refused for good, the
 	// review is opened again (reopenReview).
 	ReviewID string `json:"reviewId,omitempty"`
+	// Origin says who sent it (originHuman | originPM); empty is not counted.
+	Origin string `json:"origin,omitempty"`
 }
 
 func (s *Service) outboxPath() string { return filepath.Join(s.Store.dir, outboxFile) }
@@ -128,10 +130,10 @@ func fresh(list []Pending, now time.Time) []Pending {
 
 // Enqueue holds a message for a session that was not ready to receive it.
 func (s *Service) Enqueue(sessionID, message string, now time.Time) (Pending, error) {
-	return s.enqueue(sessionID, message, "", now)
+	return s.enqueue(sessionID, message, "", "", now)
 }
 
-func (s *Service) enqueue(sessionID, message, reviewID string, now time.Time) (Pending, error) {
+func (s *Service) enqueue(sessionID, message, reviewID, origin string, now time.Time) (Pending, error) {
 	outboxMu.Lock()
 	defer outboxMu.Unlock()
 	list := fresh(s.loadOutbox(), now)
@@ -144,7 +146,7 @@ func (s *Service) enqueue(sessionID, message, reviewID string, now time.Time) (P
 	if n >= outboxMax {
 		return Pending{}, ErrConflict("มีข้อความรอส่งให้ agent นี้มากเกินไปแล้ว")
 	}
-	p := Pending{ID: pendingID(now), SessionID: sessionID, Message: message, QueuedAt: now, ReviewID: reviewID}
+	p := Pending{ID: pendingID(now), SessionID: sessionID, Message: message, QueuedAt: now, ReviewID: reviewID, Origin: origin}
 	list = append(list, p)
 	return p, s.saveOutbox(list)
 }
@@ -236,6 +238,7 @@ func (s *Service) FlushOutbox(ctx context.Context, now time.Time) int {
 			busy[p.SessionID] = true
 		} else if err == nil {
 			sent++
+			s.Collector.countOrigin(p.SessionID, p.Origin)
 		}
 		s.settlePending(id, err)
 		s.auditOutbox("result", p, err)
