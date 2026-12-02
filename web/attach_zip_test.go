@@ -10,12 +10,16 @@ import (
 // and named as a zip in the message the agent reads.
 func TestComposerAttachesZip(t *testing.T) {
 	page := readWebFile(t, "index.html")
-	if !strings.Contains(page, `id="askFile" accept="image/png,image/jpeg,image/gif,image/webp,.zip,application/zip,application/x-zip-compressed"`) {
+	if !strings.Contains(page, `id="askFile" accept="image/png,image/jpeg,image/gif,image/webp,.zip,application/zip,application/x-zip-compressed`) {
 		t.Errorf("the file picker must offer zip archives")
+	}
+	// ...and Markdown / plain text (stored as inert .md / .txt, never run or served back)
+	if !strings.Contains(page, `,.md,.markdown,.txt,text/markdown,text/plain" multiple hidden`) {
+		t.Errorf("the file picker must offer .md and .txt text files")
 	}
 	app := readWebFile(t, "app.js")
 	add := jsFunc(t, app, "addFiles")
-	for _, want := range []string{"isZipFile(f)", "kind: 'zip'", "maxZipBytes", "uploadFile(a.blob, a.kind === 'zip')"} {
+	for _, want := range []string{"isZipFile(f)", "kind: 'zip'", "maxZipBytes", "uploadFile(a.blob, a.kind === 'zip' || a.kind === 'text', a.kind === 'text' ? textHint(a.name) : '')"} {
 		if !strings.Contains(add, want) {
 			t.Errorf("addFiles is missing %q", want)
 		}
@@ -49,7 +53,7 @@ func TestReviewNoteTakesPictures(t *testing.T) {
 	app := readWebFile(t, "app.js")
 	dlg := jsFunc(t, app, "openReview")
 	for _, want := range []string{
-		"revPics", "addPics(", "uploadFile(p.blob, p.kind === 'zip')", "noteText()",
+		"revPics", "addPics(", "uploadFile(p.blob, p.kind === 'zip' || p.kind === 'text', p.kind === 'text' ? textHint(p.name) : '')", "noteText()",
 		"note.addEventListener('paste'", "picsBusy()",
 	} {
 		if !strings.Contains(dlg, want) {

@@ -848,7 +848,9 @@ func TestUploadOnlyImages(t *testing.T) {
 	if err != nil || fi.Mode().Perm() != 0o600 || !strings.HasSuffix(p, ".png") || !strings.HasPrefix(p, filepath.Join(e.store.dir, "uploads")) {
 		t.Fatalf("stored upload %q %v %v", p, fi, err)
 	}
-	for _, bad := range []string{"#!/bin/sh\nrm -rf /", "<svg onload=alert(1)>", ""} {
+	// A script or an SVG is valid UTF-8 text now: it is stored inert as .txt
+	// (TestTextShellScriptIsStoredInert), so only an empty body is refused here.
+	for _, bad := range []string{""} {
 		req := httptest.NewRequest("POST", "/aiagent/api/uploads", strings.NewReader(bad))
 		req.Header.Set(TokenHeader, tok)
 		resp, _ := e.app.Test(req)
