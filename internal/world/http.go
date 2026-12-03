@@ -94,6 +94,8 @@ type Service struct {
 	Store     *Store
 	Collector *Collector
 	Auditor   *audit.Logger
+	// renames types waiting web renames into the CLI (names_deferred.go).
+	renames deferredRenames
 	// Tasks is the PM's task log; nil means the task routes are absent.
 	Tasks *taskstore.Store
 	// Orch dispatches and follows tasks; nil means dispatch is off.
@@ -412,6 +414,7 @@ func (s *Service) Mount(app *fiber.App) {
 		s.StartUsageLedger(context.Background())
 		s.StartDispatchCount(context.Background())
 		s.StartUploadPrune(context.Background())
+		s.StartDeferredRenames(context.Background())
 	})
 	// The preview host serves rooms' pages on its own listener; nothing of
 	// this one is reachable by that name.
@@ -1088,6 +1091,11 @@ func (s *Service) handleResume(c fiber.Ctx) error {
 	id := c.Params("id")
 	return s.mutate(c, "aiagent.resume", []string{id}, func() (any, error) {
 		state, err := s.Collector.ResumeSession(c.Context(), id)
+		if err == nil {
+			// a rename made on the web while it was not running goes in now,
+			// if the session is already idle; otherwise the poll does it
+			s.applyDeferredRename(c.Context(), id)
+		}
 		return fiber.Map{"sessionId": id, "state": state}, err
 	})
 }
@@ -1113,23 +1121,45 @@ func (s *Service) handleSessionName(c fiber.Ctx) error {
 		// the only supported way to change the name Claude Code holds, and it
 		// is the only outcome where the two agree: a local alias always
 		// disagrees with one side or the other.
+		//
+		// job: a background job keeps its alias across session moves, so an
+		// alias left under an earlier session id of the job counts too.
+		job := jobOf(s.Collector.sessionByID(c.Context(), id))
 		if name != "" {
 			if via, err := s.Collector.RenameInCLI(c.Context(), id, name); err == nil {
 				// The CLI owns the name now, so no alias is needed — and a
 				// leftover one would override the very rename just made.
-				if _, err := s.SetSessionName(id, "", ""); err != nil {
+				if _, err := s.setSessionName(id, "", "", false, job); err != nil {
 					return nil, err
 				}
-				return fiber.Map{"sessionId": id, "name": name, "via": via, "syncedToCli": true}, nil
+				return fiber.Map{"sessionId": id, "name": name, "via": via, "syncedToCli": true, "cliPending": false}, nil
 			}
 		}
 
 		// Not reachable, not Claude Code, or clearing the name: keep a local
 		// alias. The CLI's own name goes with it, so a later /rename there
 		// takes the name back rather than being ignored.
-		over := s.cliName(s.Collector.Snapshot(c.Context()).Sessions, id)
-		name, err = s.SetSessionName(id, name, over)
-		return fiber.Map{"sessionId": id, "name": name, "via": "local", "syncedToCli": false}, err
+		//
+		// A Claude Code session that can take /rename later (finished and
+		// resumable, or busy in a pane of ours) keeps the alias pending, and
+		// it is typed in when the session is back and idle (names_deferred.go).
+		// A finished session's listed name is only a placeholder, not the CLI's
+		// name, so no "over" is kept for it: the alias then shows until the
+		// rename has gone in.
+		sessions := s.Collector.Snapshot(c.Context()).Sessions
+		over := s.cliName(sessions, id)
+		var ss *Session
+		for i := range sessions {
+			if sessions[i].SessionID == id {
+				ss = &sessions[i]
+			}
+		}
+		pending := name != "" && canDeferRename(ss)
+		if pending && !ss.Live {
+			over = ""
+		}
+		name, err = s.setSessionName(id, name, over, pending, job)
+		return fiber.Map{"sessionId": id, "name": name, "via": "local", "syncedToCli": false, "cliPending": pending}, err
 	})
 }
 

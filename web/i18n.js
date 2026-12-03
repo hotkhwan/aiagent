@@ -1058,8 +1058,10 @@ var EN = {
   'ตั้งชื่อ session นี้\n': 'Name this session\n',
   'ถ้า agent รับข้อความจากเว็บได้ จะส่ง /rename เข้าไปให้ ชื่อใน CLI เปลี่ยนตามด้วย\n':
     'If the agent takes messages from the web, /rename is sent to it and the CLI name changes too\n',
-  'เปลี่ยนชื่อใน CLI แล้ว — ถ้า agent กำลังทำงานอยู่ จะมีผลเมื่อรอบนี้จบ':
-    'Renamed in the CLI — if the agent is mid-task it takes effect when that finishes',
+  'เปลี่ยนชื่อใน Claude Code ด้วยแล้ว — ถ้า agent กำลังทำงานอยู่ จะมีผลเมื่อรอบนี้จบ':
+    'Renamed in Claude Code too — if the agent is mid-task it takes effect when that finishes',
+  'บันทึกชื่อในเว็บแล้ว — จะเปลี่ยนชื่อใน Claude Code ให้เมื่อ session กลับมาทำงานและว่าง':
+    'Saved on the web — Claude Code will be renamed when the session runs again and is idle',
   'เปลี่ยนเฉพาะในเว็บ — ส่งเข้า CLI ไม่ได้ (agent รับข้อความจากเว็บไม่ได้)':
     'Changed on the web only — it could not be sent to the CLI (this agent cannot take messages from the web)',
   'เว้นว่างเพื่อกลับไปใช้ชื่อเดิม': 'Leave it blank to go back to the original name',
