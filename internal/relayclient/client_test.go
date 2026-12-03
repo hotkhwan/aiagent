@@ -203,6 +203,44 @@ func TestKeyFileLooseModeOrGarbageRejected(t *testing.T) {
 	}
 }
 
+// Concurrent first starts must all get the same complete key: a start that
+// loses the create race must never read a file the winner is still writing.
+func TestKeyFileConcurrentCreateAllAgree(t *testing.T) {
+	for round := 0; round < 200; round++ {
+		p := filepath.Join(t.TempDir(), "relay.key")
+		const n = 8
+		keys := make([]string, n)
+		errs := make([]error, n)
+		var start, done sync.WaitGroup
+		start.Add(1)
+		for i := 0; i < n; i++ {
+			done.Add(1)
+			go func(i int) {
+				defer done.Done()
+				start.Wait()
+				keys[i], errs[i] = LoadOrCreateKey(p)
+			}(i)
+		}
+		start.Done()
+		done.Wait()
+		for i := 0; i < n; i++ {
+			if errs[i] != nil {
+				t.Fatalf("round %d: start %d failed: %v", round, i, errs[i])
+			}
+			if keys[i] != keys[0] {
+				t.Fatalf("round %d: two different keys were handed out", round)
+			}
+		}
+		entries, err := os.ReadDir(filepath.Dir(p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 {
+			t.Fatalf("round %d: %d files left beside the key, want only the key", round, len(entries)-1)
+		}
+	}
+}
+
 // ---- dial, header, allow ----
 
 func TestDialSendsHeaderPathAndAllow(t *testing.T) {
