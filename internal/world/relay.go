@@ -430,7 +430,8 @@ func (c *Collector) runInTmux(ctx context.Context, name, dir string, argv ...str
 	target := "=" + name + ":"
 	cleanup := context.WithoutCancel(ctx)
 	_, _ = c.tmux(cleanup, "kill-session", "-t", "="+name)
-	start := []string{"new-session", "-d", "-s", name, "-x", "220", "-y", "50"}
+	// the relay's size: a tall pane keeps the CLI's last lines on screen
+	start := []string{"new-session", "-d", "-s", name, "-x", strconv.Itoa(relayCols), "-y", strconv.Itoa(relayRows)}
 	if dir != "" {
 		start = append(start, "-c", dir)
 	}
@@ -441,7 +442,10 @@ func (c *Collector) runInTmux(ctx context.Context, name, dir string, argv ...str
 	}
 	defer func() { _, _ = c.tmux(cleanup, "kill-session", "-t", "="+name) }()
 	screen := func() string {
-		s, _ := c.tmux(cleanup, "capture-pane", "-p", "-J", "-t", target)
+		// -S -: the whole history. A CLI that prints and exits at once leaves
+		// its words above the visible screen (measured with tmux 3.8: without
+		// it only "Pane is dead" came back)
+		s, _ := c.tmux(cleanup, "capture-pane", "-p", "-J", "-S", "-", "-t", target)
 		return s
 	}
 	const round = 250 * time.Millisecond
