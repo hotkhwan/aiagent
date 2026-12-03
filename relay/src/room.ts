@@ -3,11 +3,17 @@
 // Payloads are forwarded as opaque bytes: never inspected, logged or stored.
 import { DurableObject } from 'cloudflare:workers';
 import {
+  BUDGET_BYTES,
+  BUDGET_FRAMES,
+  CLOSE_OVER_BUDGET,
   MAX_CONTROL,
   MAX_DEVICES,
   MAX_FRAME,
   NOSERVER,
+  SERVER_BUDGET_BYTES,
+  SERVER_BUDGET_FRAMES,
   type Attachment,
+  charge,
   isHash,
   parseAttachment,
   parseControl,
@@ -36,6 +42,24 @@ function safeClose(ws: WebSocket, code: number, reason: string) {
     }
   }
 }
+
+const DEVICE_LIMITS = { frames: BUDGET_FRAMES, bytes: BUDGET_BYTES };
+const SERVER_LIMITS = { frames: SERVER_BUDGET_FRAMES, bytes: SERVER_BUDGET_BYTES };
+
+/**
+ * Charges one frame to the socket's `up` or `down` window and stores it in the attachment, so the
+ * count survives hibernation. Over budget: the socket is closed with 1013 and the frame is dropped.
+ * Returns true when the frame may be forwarded.
+ */
+function withinBudget(ws: WebSocket, a: Attachment, dir: 'up' | 'down', bytes: number): boolean {
+  const r = charge(dir === 'up' ? a.up : a.role === 'device' ? a.down : undefined, Date.now(), bytes,
+    a.role === 'server' ? SERVER_LIMITS : DEVICE_LIMITS);
+  ws.serializeAttachment({ ...a, [dir]: r.w } satisfies Attachment);
+  if (!r.ok) safeClose(ws, CLOSE_OVER_BUDGET, 'over budget');
+  return r.ok;
+}
+
+const sizeOf = (m: string | ArrayBuffer) => (typeof m === 'string' ? m.length : m.byteLength);
 
 function safeSend(ws: WebSocket, data: string | ArrayBuffer) {
   try {
@@ -107,6 +131,9 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
     if (this.ctx.getWebSockets('device').length >= MAX_DEVICES) {
       return new Response('too many devices', { status: 429 });
     }
+    // Between this cap check and acceptWebSocket only storage is awaited, so the input gate keeps
+    // concurrent upgrades out until the slot is taken. Never await anything else here (a timer or a
+    // fetch opens the gate and lets more than MAX_DEVICES in); test 'concurrent device admission'.
     // connId is uint32 on the wire, so it wraps; it never goes to an id a listed device socket
     // still holds. At most MAX_DEVICES ids are held, so the loop is short.
     let connId = ((await this.ctx.storage.get<number>('nextConnId')) ?? 1) >>> 0;
@@ -127,9 +154,13 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     const a = attachmentOf(ws);
     if (!a) return;
-    if (a.role === 'device') return this.fromDevice(ws, a.connId, message);
+    if (a.role === 'device') {
+      if (!withinBudget(ws, a, 'up', sizeOf(message))) return;
+      return this.fromDevice(ws, a.connId, message);
+    }
     // A replaced server socket may still deliver events; none of them may act.
     if (a.gen !== (await this.serverGen())) return safeClose(ws, 4000, 'replaced');
+    if (!withinBudget(ws, a, 'up', sizeOf(message))) return;
     return this.fromServer(ws, message);
   }
 
@@ -157,7 +188,11 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
     const f = parseServerFrame(message);
     if (!f) return;
     const target = this.ctx.getWebSockets(`c${f.connId}`)[0];
-    if (target) safeSend(target, f.payload);
+    if (!target) return;
+    // A slow or flooded device is closed on its own; the server and other devices are untouched.
+    const ta = attachmentOf(target);
+    if (ta && !withinBudget(target, ta, 'down', f.payload.byteLength)) return;
+    safeSend(target, f.payload);
   }
 
   async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {

@@ -262,7 +262,8 @@ describe('heartbeat and hibernation-safe state', () => {
       next: await state.storage.get<number>('nextConnId'),
       pair: await state.storage.get<number>('pairUntil'),
     }));
-    expect(info.server).toEqual([{ role: 'server', gen: 1 }]);
+    // The one control message the server sent is counted in its flood window.
+    expect(info.server).toEqual([{ role: 'server', gen: 1, up: { start: expect.any(Number), frames: 1, bytes: expect.any(Number) } }]);
     expect(info.device).toEqual([{ role: 'device', connId: expect.any(Number), device: dev(1) }]);
     expect(info.next).toBeGreaterThan(info.device[0].connId);
     expect(info.pair).toBeGreaterThan(nowSec());
