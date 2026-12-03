@@ -1489,6 +1489,14 @@ function tr (s) {
 // Service messages are Thai. One built with a name or a number in it is not a
 // whole key, so its fixed parts are replaced.
 var SERVER_PARTS = [
+  // a tracked job by provider that could not open a new session (route + reason)
+  [' — แก้ตามนี้ หรือเปิด session เองจากปุ่ม + New session', ' — fix that, or open one yourself with + New session'],
+  [' และเปิด session ใหม่ให้ไม่ได้: ', ', and a new session could not be opened: '],
+  [' ใน systemd unit ของ aiagent (หรือให้สิทธิ์เขียน) แล้ว restart service', ' to the aiagent systemd unit (or give it write access), then restart the service'],
+  [' ไม่ได้ จึงสร้าง worktree ไม่ได้: เพิ่ม ReadWritePaths=', ', so it cannot make a worktree: add ReadWritePaths='],
+  ['service นี้เขียนโฟลเดอร์ ', 'this service cannot write the folder '],
+  ['ยังไม่มี workspace ที่พร้อมเปิด session บนเครื่องนี้', 'no workspace on this machine is ready to open a session'],
+  ['ไม่พบ CLI ของ claude, codex หรือ agy บนเครื่องนี้', 'none of the claude, codex or agy CLIs is on this machine'],
   ['โหมดใช้ร่วม: บัญชีที่เป็น user สั่งงาน session ของ admin ได้ จึงสร้างไม่ได้ เปิด --os-users เพื่อให้แต่ละคนมีห้องของตัวเอง (Linux, systemd: packaging/setup.sh ทำให้)', 'Shared mode: a user account can command the admin\'s sessions, so it cannot be created. Turn on --os-users (Linux, systemd: packaging/setup.sh does this) so each person has their own room.'],
   [' ซึ่งไม่อยู่ใต้ trusted root ให้เพิ่มด้วย `aiagent trust-roots add <folder>` หรือรัน claude ในโฟลเดอร์นั้นหนึ่งครั้งแล้วเลือก "Yes, I trust this folder" จากนั้นส่งใหม่', ', which is not under a trusted root; add one with `aiagent trust-roots add <folder>`, or run claude once in that folder in a terminal and choose "Yes, I trust this folder", then send again'],
   ['Claude Code ถามว่าเชื่อถือโฟลเดอร์นี้หรือไม่ ให้เปิด session ในเทอร์มินัลหนึ่งครั้งแล้วเลือก Yes', 'Claude Code is asking whether to trust the session\'s folder; open the session once in a terminal and choose Yes'],
