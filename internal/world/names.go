@@ -28,6 +28,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -52,10 +53,62 @@ type nameAlias struct {
 	// could type /rename into the session, and it is typed in once the session
 	// can safely take it (names_deferred.go). Cleared when that is done.
 	Pending bool `json:"pending,omitempty"`
+	// Job is the background job's short id when the alias names one. A job
+	// keeps that id when its conversation moves to a new session id
+	// (jobsession.go), so the alias is found by it after every move.
+	Job string `json:"job,omitempty"`
 }
 
 // nameAliases maps sessionId → alias.
 type nameAliases map[string]nameAlias
+
+// jobOf is the job a background session belongs to, "" for any other session.
+func jobOf(ss *Session) string {
+	if ss == nil || ss.Kind != "bg" {
+		return ""
+	}
+	if j := strings.ToLower(ss.jobShort()); shortIDPattern.MatchString(j) {
+		return j
+	}
+	return ""
+}
+
+// ofJob: the entry under key names the job — by its Job field, or, for an
+// entry written before that field, by a key that is the job's first session
+// id (whose first eight characters are the job id).
+func (a nameAlias) ofJob(key, job string) bool {
+	if job == "" {
+		return false
+	}
+	if a.Job != "" {
+		return a.Job == job
+	}
+	return strings.HasPrefix(strings.ToLower(key), job+"-")
+}
+
+// lookup finds the alias for a session: under its own id, or else under the
+// job it belongs to, whichever session id the job wrote when it was named.
+// It returns the entry's key, for writing it back.
+func (n nameAliases) lookup(ss *Session) (string, nameAlias, bool) {
+	if a, ok := n[ss.SessionID]; ok && a.Alias != "" {
+		return ss.SessionID, a, true
+	}
+	job := jobOf(ss)
+	if job == "" {
+		return "", nameAlias{}, false
+	}
+	keys := make([]string, 0, len(n))
+	for k := range n {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if a := n[k]; a.Alias != "" && a.ofJob(k, job) {
+			return k, a, true
+		}
+	}
+	return "", nameAlias{}, false
+}
 
 // UnmarshalJSON reads both shapes: the current object, and the bare string
 // this file used to hold.
@@ -120,12 +173,15 @@ func cleanSessionName(name string) (string, error) {
 // session that later comes back should still apply, and a stale entry costs a
 // few bytes and shows up nowhere.
 func (s *Service) SetSessionName(sessionID, name, over string) (string, error) {
-	return s.setSessionName(sessionID, name, over, false)
+	return s.setSessionName(sessionID, name, over, false, "")
 }
 
 // setSessionName is SetSessionName, and with pending the alias also waits to
-// be typed into the CLI (names_deferred.go).
-func (s *Service) setSessionName(sessionID, name, over string, pending bool) (string, error) {
+// be typed into the CLI (names_deferred.go). job is the background job the
+// session belongs to (jobOf), "" for none: the alias is then kept for the
+// job, and any older entry for the same job, under an earlier session id, is
+// replaced, so one job has one name.
+func (s *Service) setSessionName(sessionID, name, over string, pending bool, job string) (string, error) {
 	if strings.TrimSpace(sessionID) == "" {
 		return "", ErrBadRequest("ต้องใส่รหัส session")
 	}
@@ -137,10 +193,14 @@ func (s *Service) setSessionName(sessionID, name, over string, pending bool) (st
 	namesMu.Lock()
 	defer namesMu.Unlock()
 	names := s.loadNames()
-	if name == "" {
-		delete(names, sessionID)
-	} else {
-		names[sessionID] = nameAlias{Alias: name, Over: over, Pending: pending}
+	delete(names, sessionID)
+	for k, a := range names {
+		if a.ofJob(k, job) {
+			delete(names, k)
+		}
+	}
+	if name != "" {
+		names[sessionID] = nameAlias{Alias: name, Over: over, Pending: pending, Job: job}
 	}
 	if err := s.saveNames(names); err != nil {
 		return "", err
@@ -186,8 +246,8 @@ func (s *Service) applyNames(sessions []Session) []Session {
 		return sessions
 	}
 	for i := range sessions {
-		a, ok := names[sessions[i].SessionID]
-		if !ok || a.Alias == "" {
+		_, a, ok := names.lookup(&sessions[i])
+		if !ok {
 			continue
 		}
 		if a.Over != "" && a.Over != sessions[i].DisplayName {

@@ -1121,11 +1121,15 @@ func (s *Service) handleSessionName(c fiber.Ctx) error {
 		// the only supported way to change the name Claude Code holds, and it
 		// is the only outcome where the two agree: a local alias always
 		// disagrees with one side or the other.
+		//
+		// job: a background job keeps its alias across session moves, so an
+		// alias left under an earlier session id of the job counts too.
+		job := jobOf(s.Collector.sessionByID(c.Context(), id))
 		if name != "" {
 			if via, err := s.Collector.RenameInCLI(c.Context(), id, name); err == nil {
 				// The CLI owns the name now, so no alias is needed — and a
 				// leftover one would override the very rename just made.
-				if _, err := s.SetSessionName(id, "", ""); err != nil {
+				if _, err := s.setSessionName(id, "", "", false, job); err != nil {
 					return nil, err
 				}
 				return fiber.Map{"sessionId": id, "name": name, "via": via, "syncedToCli": true, "cliPending": false}, nil
@@ -1154,7 +1158,7 @@ func (s *Service) handleSessionName(c fiber.Ctx) error {
 		if pending && !ss.Live {
 			over = ""
 		}
-		name, err = s.setSessionName(id, name, over, pending)
+		name, err = s.setSessionName(id, name, over, pending, job)
 		return fiber.Map{"sessionId": id, "name": name, "via": "local", "syncedToCli": false, "cliPending": pending}, err
 	})
 }

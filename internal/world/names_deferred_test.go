@@ -156,3 +156,57 @@ func TestRenameOfATerminalSessionSaysWebOnly(t *testing.T) {
 		t.Fatalf("nothing may wait to be typed into a terminal session; entry %+v", a)
 	}
 }
+
+// A background job keeps its short id when its conversation moves to a new
+// session id (jobmove_test.go). A web name given to the job must follow it:
+// on ata-core names.json held "Present (admin)" under the job's first id
+// 3ef9360e-… while the job wrote 13c52b46-…, and the web showed the CLI name.
+func TestAWebNameFollowsAJobWhoseSessionMoved(t *testing.T) {
+	e := movedJobEnv(t, false)
+	e.runner.agentsJSON = `[{"id":"` + movedJob + `","sessionId":"` + movedFirst + `","name":"admin","kind":"background","state":"blocked","cwd":"/home/netra"}]`
+	writeFile(t, filepath.Join(e.svc.Store.dir, namesFile),
+		`{"`+movedFirst+`":{"alias":"Present (admin)","over":"admin"}}`)
+	if got := shownName(e, movedNow); got != "Present (admin)" {
+		t.Fatalf("the moved job shows %q, want the alias set under its first session id", got)
+	}
+}
+
+func TestAWebNameSurvivesTheJobMovingAgain(t *testing.T) {
+	const movedNext = "77aa0000-1111-4222-8333-444455556666"
+	e := movedJobEnv(t, false)
+	tok, _ := e.store.Enable("test")
+	e.runner.agentsJSON = `[{"id":"` + movedJob + `","sessionId":"` + movedFirst + `","name":"admin","kind":"background","state":"idle","cwd":"/home/netra"}]`
+	writeFile(t, filepath.Join(e.svc.Store.dir, namesFile),
+		`{"`+movedFirst+`":{"alias":"Present (admin)","over":"admin"}}`)
+
+	// Renamed on the web while the job is mid-task: it waits.
+	e.runner.relayBusy = true
+	d := renameOnWeb(t, e, tok, movedNow, deferredName)
+	if d["cliPending"] != true {
+		t.Fatalf("a busy job should keep the rename for later; got %v", d)
+	}
+	if names := e.svc.loadNames(); len(names) != 1 {
+		t.Fatalf("one job, one name: names.json holds %v", names)
+	}
+
+	// The job moves on to yet another session.
+	proj := filepath.Join(e.home, ".claude", "projects", "-home-netra")
+	writeFile(t, filepath.Join(proj, movedNext+".jsonl"),
+		`{"type":"user","timestamp":"2026-12-03T13:05:00Z","cwd":"/home/netra","entrypoint":"cli","message":{"role":"user","content":"more"}}`+"\n"+
+			`{"type":"assistant","timestamp":"2026-12-03T13:05:30Z","cwd":"/home/netra","entrypoint":"cli","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"done"}]}}`+"\n")
+	writeFile(t, filepath.Join(e.home, ".claude", "jobs", movedJob, "state.json"),
+		`{"state":"idle","sessionId":"`+movedFirst+`","resumeSessionId":"`+movedNext+`","cwd":"/home/netra","name":"admin"}`)
+	if got := shownName(e, movedNext); got != deferredName {
+		t.Fatalf("after the job moved again it shows %q, want %q", got, deferredName)
+	}
+
+	// Free again: the waiting rename goes into the job, once.
+	e.runner.relayBusy = false
+	e.now = e.now.Add(deferredRenameRetry + time.Second)
+	e.col.invalidate()
+	e.svc.applyDeferredRenames(context.Background())
+	e.svc.applyDeferredRenames(context.Background())
+	if n := timesTyped(e, "/rename "+deferredName); n != 1 {
+		t.Fatalf("the moved job should get the rename exactly once; typed %d times", n)
+	}
+}
