@@ -3,8 +3,8 @@ package world
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -134,15 +134,64 @@ func TestAFinishedSessionThatCannotBeResumedSaysWhy(t *testing.T) {
 	}
 }
 
-// A resume that fails says what the CLI said on stderr, not "exit status 1"
-// (ata-core runs the service with ~/.claude read-only).
+// ata-core runs the service under systemd with ProtectSystem=strict: /tmp and
+// ~/.claude are read-only to it, so `claude --bg --resume` started by the
+// service itself exits 1 (owner, 2026-12-03: Resume on "AI Flare"). The relay
+// already runs `claude attach` in the tmux server, outside that sandbox; the
+// wake must run there too, as argv (no shell string), with the pane kept so
+// the CLI's own words can be read back.
+func TestAWakeRunsInTheTmuxServerNotInTheService(t *testing.T) {
+	e := wakeEnv(t)
+	if _, err := e.col.WakeSession(context.Background(), wakeSession); err != nil {
+		t.Fatalf("wake: %v", err)
+	}
+	if n := e.runner.directBg; n != 0 {
+		t.Fatalf("the service ran claude --bg itself %d times; it must go through tmux", n)
+	}
+	var start []string
+	for _, c := range e.runner.callsTo("tmux") {
+		if c[0] == "new-session" && slices.Contains(c, "aiagent-wake-cccc3333") {
+			start = c
+		}
+	}
+	if start == nil {
+		t.Fatalf("no tmux session was started for the wake: %q", e.runner.callsTo("tmux"))
+	}
+	i := slices.Index(start, ";")
+	if i < 0 {
+		t.Fatalf("remain-on-exit is not set in the same tmux call as the start: %q", start)
+	}
+	if got, want := start[i-4:i], []string{"claude", "--bg", "--resume", wakeSession}; !slices.Equal(got, want) {
+		t.Fatalf("wake command = %q, want the argv %q", got, want)
+	}
+	if j := slices.Index(start, "-c"); j < 0 || start[j+1] != "/root" {
+		t.Fatalf("wake not started in the transcript's folder: %q", start)
+	}
+	if !slices.Contains(start[i:], "remain-on-exit") {
+		t.Fatalf("remain-on-exit is not set: %q", start)
+	}
+	if !e.runner.wakeKilled {
+		t.Fatal("the finished wake pane was left behind")
+	}
+}
+
+// A wake that never ends is stopped at the same 30 s as before, and says so.
+func TestAWakeThatHangsInTmuxIsStoppedAndSaysSo(t *testing.T) {
+	e := wakeEnv(t)
+	e.runner.wakeHang = true
+	_, err := e.col.ResumeSession(context.Background(), wakeSession)
+	if err == nil || !strings.Contains(err.Error(), "30 วินาที") {
+		t.Fatalf("err = %v, want the 30 s timeout", err)
+	}
+	if !e.runner.wakeKilled {
+		t.Fatal("the hung wake pane was left behind")
+	}
+}
+
+// A resume that fails says what the CLI said, not "exit status 1".
 func TestAFailedResumeReportsTheCLIsOwnReason(t *testing.T) {
 	e := wakeEnv(t)
-	_, err := exec.Command("sh", "-c", "echo 'Error: EROFS: read-only file system, open /root/.claude/jobs/x' >&2; exit 1").Output()
-	if err == nil {
-		t.Fatal("the stand-in CLI did not fail")
-	}
-	e.runner.bgResumeErr = err
+	e.runner.bgResumeFail = "Error: EROFS: read-only file system, open /root/.claude/jobs/x"
 	_, rerr := e.col.ResumeSession(context.Background(), wakeSession)
 	if rerr == nil || !strings.Contains(rerr.Error(), "read-only file system") {
 		t.Fatalf("resume error = %v, want the CLI's stderr", rerr)

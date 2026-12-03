@@ -51,8 +51,16 @@ type fakeRunner struct {
 	// "backgrounded" line for the session's own id. The real CLI starts a copy
 	// under a new id, and prints that id, when another process has the session.
 	bgResumeOut string
-	// bgResumeErr, when set, is how `claude --bg --resume` fails.
-	bgResumeErr error
+	// bgResumeFail, when set, is what a failing `claude --bg --resume` prints
+	// before it exits 1.
+	bgResumeFail string
+	// directBg counts `claude --bg` runs the service made itself, not in tmux.
+	directBg int
+	// the wake's tmux session (aiagent-wake-<short>): up, what its pane shows,
+	// its exit status, whether it never ends, and whether it was killed
+	wakeUp, wakeHang, wakeKilled bool
+	wakeScreen                   string
+	wakeStatus                   int
 	// deadScreen is what a refused attach left on its pane, when it is not the
 	// "No job matching" line.
 	deadScreen string
@@ -104,6 +112,9 @@ func (f *fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, append([]string{name}, args...))
+	if name == "tmux" && isWake(args) {
+		return f.wakeTmux(args)
+	}
 	if name == "tmux" {
 		switch args[0] {
 		case "list-sessions":
@@ -232,19 +243,83 @@ func (f *fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte
 		return []byte(f.agentsJSON), nil
 	}
 	if name == "claude" && slices.Contains(args, "--bg") {
-		if f.onWake != nil {
-			f.onWake(f)
-		}
-		if f.bgResumeErr != nil {
-			return nil, f.bgResumeErr
-		}
-		if f.bgResumeOut != "" {
-			return []byte(f.bgResumeOut), nil
-		}
-		f.noJob = false
-		return []byte("backgrounded · " + shortID(args[len(args)-1]) + " (idle — send a prompt to start)\n"), nil
+		// the service itself ran it, outside tmux (the sandbox on ata-core)
+		f.directBg++
+		out, _ := f.bgRun(args)
+		return []byte(out), nil
 	}
 	return []byte(f.agcmdOut), nil
+}
+
+// bgRun is what `claude --bg --resume <id>` does: the woken session shows up
+// in the daemon's list, and it prints the job it started. A failure prints
+// bgResumeFail and exits 1.
+func (f *fakeRunner) bgRun(args []string) (string, int) {
+	if f.onWake != nil {
+		f.onWake(f)
+	}
+	if f.bgResumeFail != "" {
+		return f.bgResumeFail + "\n", 1
+	}
+	if f.bgResumeOut != "" {
+		return f.bgResumeOut, 0
+	}
+	f.noJob = false
+	return "backgrounded · " + shortID(args[len(args)-1]) + " (idle — send a prompt to start)\n", 0
+}
+
+// isWake: a tmux call about the wake's own session (aiagent-wake-<short>),
+// which is kept apart from the relay's.
+func isWake(args []string) bool {
+	for _, a := range args {
+		if strings.HasPrefix(strings.TrimPrefix(a, "="), "aiagent-wake-") {
+			return true
+		}
+	}
+	return false
+}
+
+// wakeTmux plays the tmux server running `claude --bg --resume` in a pane.
+func (f *fakeRunner) wakeTmux(args []string) ([]byte, error) {
+	switch args[0] {
+	case "new-session":
+		end := slices.Index(args, ";")
+		if end < 0 {
+			end = len(args)
+		}
+		cmd := args[end-4 : end]
+		dir := ""
+		if i := slices.Index(args, "-c"); i >= 0 && i+1 < end {
+			dir = args[i+1]
+		}
+		// recorded as the claude run it is, for claudeRuns and runDirs
+		f.calls = append(f.calls, slices.Clone(cmd))
+		if f.runDirs == nil {
+			f.runDirs = map[string]string{}
+		}
+		f.runDirs[strings.Join(cmd, " ")] = dir
+		f.wakeUp, f.wakeScreen, f.wakeStatus = true, "", 0
+		if !f.wakeHang {
+			f.wakeScreen, f.wakeStatus = f.bgRun(cmd[1:])
+		}
+		return nil, nil
+	case "display-message":
+		if !f.wakeUp {
+			return []byte("can't find session"), errors.New("exit status 1")
+		}
+		if f.wakeHang {
+			return []byte("0 0\n"), nil
+		}
+		return []byte(fmt.Sprintf("1 %d\n", f.wakeStatus)), nil
+	case "capture-pane":
+		if !f.wakeUp {
+			return []byte("can't find session"), errors.New("exit status 1")
+		}
+		return []byte(f.wakeScreen + "\n\nPane is dead (status " + fmt.Sprint(f.wakeStatus) + ")"), nil
+	case "kill-session":
+		f.wakeUp, f.wakeKilled = false, true
+	}
+	return nil, nil
 }
 
 func (f *fakeRunner) callsTo(name string) [][]string {
