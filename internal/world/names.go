@@ -17,6 +17,11 @@
 // what the session is called, and having the web silently ignore it is worse
 // than losing an alias nobody is attached to. Clearing the alias by hand also
 // works, and shows the CLI name again.
+//
+// An alias set on a Claude Code session that will take /rename later — one
+// that has finished and can be resumed, or one busy right now — is marked
+// Pending, and names_deferred.go types it in once the session is back, idle,
+// and in a pane this service may type into.
 package world
 
 import (
@@ -43,6 +48,10 @@ type nameAlias struct {
 	// is nothing to compare against, and dropping it would throw away a name
 	// the operator chose on no evidence at all.
 	Over string `json:"over,omitempty"`
+	// Pending: the CLI has not been told yet. The alias was set while nothing
+	// could type /rename into the session, and it is typed in once the session
+	// can safely take it (names_deferred.go). Cleared when that is done.
+	Pending bool `json:"pending,omitempty"`
 }
 
 // nameAliases maps sessionId → alias.
@@ -111,6 +120,12 @@ func cleanSessionName(name string) (string, error) {
 // session that later comes back should still apply, and a stale entry costs a
 // few bytes and shows up nowhere.
 func (s *Service) SetSessionName(sessionID, name, over string) (string, error) {
+	return s.setSessionName(sessionID, name, over, false)
+}
+
+// setSessionName is SetSessionName, and with pending the alias also waits to
+// be typed into the CLI (names_deferred.go).
+func (s *Service) setSessionName(sessionID, name, over string, pending bool) (string, error) {
 	if strings.TrimSpace(sessionID) == "" {
 		return "", ErrBadRequest("ต้องใส่รหัส session")
 	}
@@ -125,24 +140,29 @@ func (s *Service) SetSessionName(sessionID, name, over string) (string, error) {
 	if name == "" {
 		delete(names, sessionID)
 	} else {
-		names[sessionID] = nameAlias{Alias: name, Over: over}
+		names[sessionID] = nameAlias{Alias: name, Over: over, Pending: pending}
 	}
-	if err := os.MkdirAll(s.Store.dir, 0o700); err != nil {
-		return "", err
-	}
-	b, err := json.MarshalIndent(names, "", "  ")
-	if err != nil {
-		return "", err
-	}
-	tmp := s.namesPath() + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return "", err
-	}
-	if err := os.Rename(tmp, s.namesPath()); err != nil {
+	if err := s.saveNames(names); err != nil {
 		return "", err
 	}
 	s.Collector.invalidate()
 	return name, nil
+}
+
+// saveNames writes names.json whole. The caller holds namesMu.
+func (s *Service) saveNames(names nameAliases) error {
+	if err := os.MkdirAll(s.Store.dir, 0o700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(names, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := s.namesPath() + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.namesPath())
 }
 
 // cliName is the CLI's own name for a session, ignoring any alias.

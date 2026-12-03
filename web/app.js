@@ -5985,10 +5985,14 @@ async function renameSession (sess) {
     await poll()
     // Say which of the two happened. Saying nothing is what made the old
     // behaviour confusing: the name changed on screen and nowhere else.
+    // cliPending: the session is not running (or is busy), and the server
+    // types /rename in once it is back and idle.
     if (next.trim()) {
       toast(r && r.syncedToCli
-        ? tr('เปลี่ยนชื่อใน CLI แล้ว — ถ้า agent กำลังทำงานอยู่ จะมีผลเมื่อรอบนี้จบ')
-        : tr('เปลี่ยนเฉพาะในเว็บ — ส่งเข้า CLI ไม่ได้ (agent รับข้อความจากเว็บไม่ได้)'))
+        ? tr('เปลี่ยนชื่อใน Claude Code ด้วยแล้ว — ถ้า agent กำลังทำงานอยู่ จะมีผลเมื่อรอบนี้จบ')
+        : r && r.cliPending
+          ? tr('บันทึกชื่อในเว็บแล้ว — จะเปลี่ยนชื่อใน Claude Code ให้เมื่อ session กลับมาทำงานและว่าง')
+          : tr('เปลี่ยนเฉพาะในเว็บ — ส่งเข้า CLI ไม่ได้ (agent รับข้อความจากเว็บไม่ได้)'))
     }
   } catch (e) {
     if (e.message !== 'auth') toast(tr('เปลี่ยนชื่อไม่ได้: ') + e.message)
