@@ -535,6 +535,14 @@ func (s *Service) forRole(id Identity, snap Snapshot) Snapshot {
 		}
 	}
 	snap.Workspaces = ws
+	// an ended session's last screen is its workspace's work too
+	ended := []EndedSession{}
+	for _, x := range snap.EndedSessions {
+		if e, ok := s.Collector.lookupWorkspace(x.Workspace); !ok || !e.protected {
+			ended = append(ended, x)
+		}
+	}
+	snap.EndedSessions = ended
 	// a run's task and decisions are its workspace's work
 	runs := []Run{}
 	for _, r := range snap.Runs {

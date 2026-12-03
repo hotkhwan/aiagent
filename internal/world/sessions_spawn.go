@@ -236,9 +236,82 @@ func (c *Collector) resolveSpawnWorkspace(name, provider string) (workspaceEntry
 	return workspaceEntry{}, ErrConflict("ยังไม่มี workspace ที่พร้อมเปิด session บนเครื่องนี้")
 }
 
+// spawnSettle is how long a new session is given before it is checked: a CLI
+// that cannot start (not signed in, a flag it does not know, a question it
+// exits on) has gone by then.
+const spawnSettle = 3 * time.Second
+
 // CreateSession opens a new interactive agent session in tmux in auto mode,
-// optionally creating a dedicated git worktree first.
+// optionally creating a dedicated git worktree first. It returns only once
+// the agent has been seen running; one that exited at once is an error that
+// carries the last lines of its screen, and stays on the List as ended.
 func (c *Collector) CreateSession(ctx context.Context, req CreateSessionRequest) (CreateSessionResult, error) {
+	res, err := c.createSession(ctx, req)
+	if err != nil {
+		return res, err
+	}
+	c.sleep(spawnSettle)
+	if why := c.spawnDied(ctx, res.TmuxSession); why != "" {
+		c.invalidate()
+		return CreateSessionResult{}, &APIError{502, "AIAGENT_SPAWN_EXITED",
+			res.DisplayName + " ปิดตัวลงทันทีหลังเปิด: " + why + " (ดูได้ในรายการ Session ที่หยุดไปแล้ว)"}
+	}
+	return res, nil
+}
+
+// spawnDied says why a just-spawned session is not running an agent, or ""
+// when it is.
+func (c *Collector) spawnDied(ctx context.Context, tmuxName string) string {
+	out, err := c.tmux(ctx, "list-panes", "-t", "="+tmuxName+":", "-F", "#{pane_dead} #{pane_current_command} #{pane_dead_status} #{pane_pid}")
+	if err != nil {
+		return "session ใน tmux หายไปแล้ว"
+	}
+	f := strings.Fields(strings.SplitN(strings.TrimSpace(out), "\n", 2)[0])
+	dead := len(f) > 0 && f[0] == "1"
+	cmd := ""
+	if len(f) > 1 {
+		cmd = f[1]
+	}
+	if !dead {
+		if cmd == "node" && len(f) > 3 {
+			if pid, err := strconv.Atoi(f[3]); err == nil {
+				if cli := paneAgent(c.readProcTable(ctx), cmd, pid); cli != "" {
+					cmd = cli
+				}
+			}
+		}
+		if agentReady(cmd) {
+			return ""
+		}
+	}
+	why := "agent ไม่ได้รันอยู่"
+	if dead && len(f) > 2 && f[2] != "" {
+		why = "agent จบการทำงาน (exit " + f[2] + ")"
+	}
+	if lines := lastScreenLines(c.paneScreen(ctx, tmuxName), 6); len(lines) > 0 {
+		why += "\n" + strings.Join(lines, "\n")
+	}
+	return why
+}
+
+// lastScreenLines is the last n non-blank lines of a pane, without tmux's own
+// "Pane is dead" note, redacted and shortened for the web.
+func lastScreenLines(screen string, n int) []string {
+	var lines []string
+	for _, l := range strings.Split(screen, "\n") {
+		l = strings.TrimRight(l, " \r\t")
+		if strings.TrimSpace(l) == "" || strings.HasPrefix(strings.TrimSpace(l), "Pane is dead") {
+			continue
+		}
+		lines = append(lines, truncateRunes(Redact(l), 300))
+	}
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return lines
+}
+
+func (c *Collector) createSession(ctx context.Context, req CreateSessionRequest) (CreateSessionResult, error) {
 	prov, ok := normalizeSpawnProvider(req.Provider)
 	if !ok {
 		return CreateSessionResult{}, ErrBadRequest("provider ต้องเป็น claude, codex หรือ agy")
@@ -281,8 +354,8 @@ func (c *Collector) CreateSession(ctx context.Context, req CreateSessionRequest)
 	c.managedMu.Lock()
 	defer c.managedMu.Unlock()
 
-	live := c.pruneManaged(ctx)
-	if len(live) >= maxManagedSessions {
+	all, running := c.managedRunning(ctx)
+	if running >= maxManagedSessions {
 		return CreateSessionResult{}, ErrConflict("เปิด session ค้างไว้เต็มจำนวนแล้ว กรุณาปิดบางอันก่อน")
 	}
 
@@ -297,8 +370,11 @@ func (c *Collector) CreateSession(ctx context.Context, req CreateSessionRequest)
 		}
 		workDir, branch = wtDir, br
 	}
-	if prov == "claude" {
+	switch prov {
+	case "claude":
 		c.trustFolder(workDir)
+	case "codex":
+		c.trustCodexFolder(workDir)
 	}
 
 	tmuxName := managedTmuxPrefix + slug
@@ -312,6 +388,9 @@ func (c *Collector) CreateSession(ctx context.Context, req CreateSessionRequest)
 		}
 		return CreateSessionResult{}, &APIError{502, "AIAGENT_SPAWN_FAILED", "เปิด session ใน tmux ไม่สำเร็จ: " + trimErr(string(out))}
 	}
+	// Keep the pane when the agent exits, so the session stays on the List
+	// with its last words instead of vanishing (relays do the same).
+	_, _ = c.tmux(ctx, "set-option", "-w", "-t", "="+tmuxName+":", "remain-on-exit", "on")
 
 	if display == "" {
 		display = defaultManagedName(prov, repoID(w.dir), slug)
@@ -328,8 +407,8 @@ func (c *Collector) CreateSession(ctx context.Context, req CreateSessionRequest)
 		DisplayName: display,
 		CreatedAt:   c.now().UTC(),
 	}
-	live = append(live, rec)
-	_ = c.saveManaged(live)
+	all = append(all, rec)
+	_ = c.saveManaged(all)
 	c.invalidate()
 	if prov == "agy" {
 		c.enableAgyAutoAfterSpawn(tmuxName)
@@ -507,40 +586,110 @@ func defaultManagedName(provider, repo, slug string) string {
 	}
 }
 
-func (c *Collector) pruneManaged(ctx context.Context) []managedSession {
+// managedRunning returns every spawned-session record — an ended one is kept
+// until the user removes it — and how many of them still run an agent, which
+// is what the limit counts.
+func (c *Collector) managedRunning(ctx context.Context) ([]managedSession, int) {
 	all := c.loadManaged()
 	if len(all) == 0 {
-		return nil
+		return nil, 0
 	}
 	tm := c.readTmux(ctx)
-	var kept []managedSession
+	n := 0
 	for _, m := range all {
-		if _, alive := tm.sessions[m.TmuxSession]; alive {
-			kept = append(kept, m)
+		if managedAlive(tm, m.TmuxSession) {
+			n++
 		}
 	}
-	if len(kept) != len(all) {
-		_ = c.saveManaged(kept)
+	return all, n
+}
+
+// managedAlive: the session exists and its agent pane runs an agent CLI.
+func managedAlive(tm tmuxState, name string) bool {
+	_, up := tm.sessions[name]
+	return up && !tm.paneDead[name] && agentReady(tm.agentCmd[name])
+}
+
+// endedManaged describes a spawned session that no longer runs its agent.
+func (c *Collector) endedManaged(ctx context.Context, tm tmuxState, m managedSession) EndedSession {
+	e := EndedSession{
+		SessionID: m.ID, DisplayName: m.DisplayName, Provider: m.Provider, Model: m.Model,
+		Workspace: m.Workspace, WorkDir: m.WorkDir, Branch: m.Branch, TmuxSession: m.TmuxSession,
 	}
-	return kept
+	if !m.CreatedAt.IsZero() {
+		t := m.CreatedAt
+		e.StartedAt = &t
+	}
+	if _, up := tm.sessions[m.TmuxSession]; !up {
+		e.Gone = true
+		return e
+	}
+	if tm.paneDead[m.TmuxSession] {
+		if n, err := strconv.Atoi(tm.deadStatus[m.TmuxSession]); err == nil {
+			e.ExitStatus = &n
+		}
+	} else {
+		e.Command = tm.agentCmd[m.TmuxSession]
+	}
+	e.LastLines = lastScreenLines(c.paneScreen(ctx, m.TmuxSession), 8)
+	return e
+}
+
+// RemoveEnded closes one ended spawned session for good: it kills that
+// aiagent-ws-* tmux session (if it is still there) and drops the record. The
+// worktree and branch are left alone; they may hold the agent's work.
+func (c *Collector) RemoveEnded(ctx context.Context, id string) error {
+	c.managedMu.Lock()
+	defer c.managedMu.Unlock()
+	all := c.loadManaged()
+	idx := -1
+	for i, m := range all {
+		if m.ID == id {
+			idx = i
+		}
+	}
+	if idx < 0 {
+		return ErrNotFound("ไม่พบ session นี้ในรายการที่เปิดจากที่นี่")
+	}
+	m := all[idx]
+	if !strings.HasPrefix(m.TmuxSession, managedTmuxPrefix) {
+		return ErrBadRequest("session นี้ไม่ได้เปิดจากที่นี่")
+	}
+	tm := c.readTmux(ctx)
+	if managedAlive(tm, m.TmuxSession) {
+		return ErrConflict(m.DisplayName + " ยังทำงานอยู่ ใช้ปุ่มหยุดแทน")
+	}
+	if _, up := tm.sessions[m.TmuxSession]; up {
+		if out, err := c.tmux(ctx, "kill-session", "-t", "="+m.TmuxSession); err != nil {
+			return &APIError{502, "AIAGENT_REMOVE_FAILED", "ปิด session ใน tmux ไม่สำเร็จ: " + trimErr(out)}
+		}
+	}
+	kept := append(append([]managedSession(nil), all[:idx]...), all[idx+1:]...)
+	if err := c.saveManaged(kept); err != nil {
+		return err
+	}
+	c.invalidate()
+	return nil
 }
 
 // mergeManaged attaches managed tmux metadata to discovered Claude/Codex
 // sessions (so web/app can message, stop and answer them) and adds live entries
 // for managed sessions whose transcript is not listed separately (agy, or newly
-// spawned claude/codex sessions before their first transcript line).
-func (c *Collector) mergeManaged(ctx context.Context, sessions []Session, tm tmuxState, pt procTable) []Session {
+// spawned claude/codex sessions before their first transcript line). A
+// managed session whose agent is no longer running is returned as ended, and
+// its record is kept until the user removes it (RemoveEnded).
+func (c *Collector) mergeManaged(ctx context.Context, sessions []Session, tm tmuxState, pt procTable) ([]Session, []EndedSession) {
 	all := c.loadManaged()
 	if len(all) == 0 {
-		return sessions
+		return sessions, nil
 	}
 	home := c.serviceHome()
-	var alive []managedSession
+	var ended []EndedSession
 	for _, m := range all {
-		if _, up := tm.sessions[m.TmuxSession]; !up || !agentReady(tm.agentCmd[m.TmuxSession]) {
+		if !managedAlive(tm, m.TmuxSession) {
+			ended = append(ended, c.endedManaged(ctx, tm, m))
 			continue
 		}
-		alive = append(alive, m)
 		panePid := tm.agentPid[m.TmuxSession]
 		workClean := filepath.Clean(m.WorkDir)
 		workReal := canonicalDir(m.WorkDir)
@@ -630,12 +779,7 @@ func (c *Collector) mergeManaged(ctx context.Context, sessions []Session, tm tmu
 		}
 		sessions = append(sessions, s)
 	}
-	if len(alive) != len(all) {
-		c.managedMu.Lock()
-		_ = c.saveManaged(alive)
-		c.managedMu.Unlock()
-	}
-	return sessions
+	return sessions, ended
 }
 
 func managedMatchesRuntime(provider, runtimeType string) bool {

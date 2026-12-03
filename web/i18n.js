@@ -836,6 +836,27 @@ var EN = {
   'ล่าสุด': 'Latest',
   'งาน agcmd (': 'agcmd jobs (',
   'Session ที่จบแล้ววันนี้ (': 'Sessions finished today (',
+  // a spawned session that stopped, and a workspace with no agent running
+  'Session ที่หยุดไปแล้ว (': 'Sessions that stopped (',
+  'Workspace ที่ไม่ได้รัน (': 'Workspaces not running (',
+  'ปิดไปแล้ว ไม่มีหน้าจอให้อ่าน': 'Closed, no screen left to read',
+  'agent ไม่ได้รันอยู่ (': 'Agent not running (',
+  'หยุดผิดปกติ (exit ': 'Stopped with an error (exit ',
+  'จบการทำงานแล้ว': 'Finished',
+  'tmux ปิด session นี้ไปแล้ว (เช่น เครื่องรีสตาร์ต) จึงไม่มีข้อความสุดท้ายให้ดู': 'tmux has closed this session (after a restart, for example), so there are no last lines to show',
+  'ไม่มีข้อความบนหน้าจอ': 'Nothing on its screen',
+  'ลบออกจากรายการแล้ว worktree และ branch ยังอยู่ งานที่ agent ทำไว้ไม่หาย': 'Removing it from the list keeps its worktree and branch, so the agent\'s work is not lost',
+  'เปิดเมื่อ ': 'Opened ',
+  'ลบออกจากรายการ': 'Remove from list',
+  'ลบ ': 'Remove ',
+  ' ออกจากรายการ?': ' from the list?',
+  'จะปิดหน้าต่างที่ค้างไว้ของ session นี้และเอาออกจากรายการ worktree และ branch ยังอยู่': 'This closes the window this session left behind and removes it from the list. Its worktree and branch stay.',
+  ' ออกจากรายการแล้ว': ' removed from the list',
+  'ไม่ได้รัน': 'Not running',
+  'เปิดอยู่แต่ไม่มี agent': 'Open, but no agent in it',
+  'ไม่พบโฟลเดอร์ของ workspace นี้บนเครื่อง ให้ผู้ดูแลแก้ dir ใน workspaces.json': 'This workspace\'s folder is not on this machine; an admin should fix its dir in workspaces.json',
+  'งานที่ส่งมาที่ workspace นี้จะไม่ถึง agent: กด + New session แล้วเลือก workspace นี้เพื่อเปิด agent ใหม่ หรือให้ผู้ดูแลเครื่องเริ่ม agent ของ workspace นี้อีกครั้ง': 'Work sent to this workspace reaches no agent. Press + New session and pick this workspace to open a new agent, or ask the machine\'s admin to start this workspace\'s agent again',
+  'เปิดใหม่': 'Start again',
   'Session ที่เสร็จแล้ว (': 'Completed sessions (',
 
   // the detail panel
@@ -1489,6 +1510,16 @@ function tr (s) {
 // Service messages are Thai. One built with a name or a number in it is not a
 // whole key, so its fixed parts are replaced.
 var SERVER_PARTS = [
+  // a spawned session that exited at once, and removing an ended one
+  [' ปิดตัวลงทันทีหลังเปิด: ', ' closed right after it opened: '],
+  [' (ดูได้ในรายการ Session ที่หยุดไปแล้ว)', ' (see Sessions that stopped on the List)'],
+  ['agent จบการทำงาน (exit ', 'the agent exited (exit '],
+  ['session ใน tmux หายไปแล้ว', 'its tmux session is gone'],
+  ['agent ไม่ได้รันอยู่', 'no agent is running'],
+  ['ไม่พบ session นี้ในรายการที่เปิดจากที่นี่', 'this session is not among those opened from here'],
+  ['session นี้ไม่ได้เปิดจากที่นี่', 'this session was not opened from here'],
+  [' ยังทำงานอยู่ ใช้ปุ่มหยุดแทน', ' is still running; use Stop instead'],
+  ['ปิด session ใน tmux ไม่สำเร็จ: ', 'could not close the tmux session: '],
   // a tracked job by provider that could not open a new session (route + reason)
   [' — แก้ตามนี้ หรือเปิด session เองจากปุ่ม + New session', ' — fix that, or open one yourself with + New session'],
   [' และเปิด session ใหม่ให้ไม่ได้: ', ', and a new session could not be opened: '],
