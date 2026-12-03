@@ -120,8 +120,8 @@ func TestAWakeThatNeverBecomesReachableTimesOut(t *testing.T) {
 	admin, _ := e.store.Enable("test")
 
 	code, m, raw := e.do(t, "POST", apiPrefix+"/sessions/"+wakeSession+"/message", admin, `{"message":"ทำต่อ"}`)
-	if code != 504 || m["code"] != "AIAGENT_WAKE_TIMEOUT" {
-		t.Fatalf("timeout = %d %s, want 504 AIAGENT_WAKE_TIMEOUT", code, raw)
+	if code != statusShown || m["code"] != "AIAGENT_WAKE_TIMEOUT" {
+		t.Fatalf("timeout = %d %s, want %d AIAGENT_WAKE_TIMEOUT", code, raw, statusShown)
 	}
 	if timesTyped(e, "ทำต่อ") != 0 {
 		t.Fatal("the message was typed although the session never woke")
@@ -160,8 +160,8 @@ func TestWakesAreLimitedPerCaller(t *testing.T) {
 
 	for i := 0; i < 3; i++ {
 		e.svc.lastWrite = time.Time{} // the one-write-a-second limit is not under test
-		if code, _, raw := e.do(t, "POST", apiPrefix+"/sessions/"+wakeSession+"/message", admin, `{"message":"ทำต่อ"}`); code != 504 {
-			t.Fatalf("wake %d = %d %s, want 504 (timeout)", i+1, code, raw)
+		if code, _, raw := e.do(t, "POST", apiPrefix+"/sessions/"+wakeSession+"/message", admin, `{"message":"ทำต่อ"}`); code != statusShown {
+			t.Fatalf("wake %d = %d %s, want %d (timeout)", i+1, code, raw, statusShown)
 		}
 	}
 	e.svc.lastWrite = time.Time{}

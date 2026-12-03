@@ -24,6 +24,7 @@ package world
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -43,8 +44,13 @@ func (ss *Session) reachable() bool {
 
 func (c *Collector) decideMessage(ss *Session) {
 	// a finished session is not reachable, but a message wakes it (WakeSession)
-	ss.Resumable = c.wakeable(ss)
+	why := c.whyNotWakeable(ss)
+	ss.Resumable = why == ""
 	if !ss.reachable() {
+		// one that cannot be woken says why, for the composer to show
+		if !ss.Live && why != "" && ss.MessageBlocked == "" {
+			ss.MessageBlocked = why
+		}
 		return
 	}
 	switch {
@@ -175,9 +181,33 @@ func (c *Collector) RenameInCLI(ctx context.Context, id, name string) (string, e
 // may start again: the conditions ResumeSession checks, minus its admin-only
 // route. Protection is not known here; the message route checks it.
 func (c *Collector) wakeable(ss *Session) bool {
-	return !ss.Live && ss.RuntimeType == "claudeCode" && ss.home == c.serviceHome() &&
-		ss.Cwd != "" && !ss.ReadOnly && sessionUUIDRE.MatchString(ss.SessionID) &&
-		!sdkStarted(ss)
+	return c.whyNotWakeable(ss) == ""
+}
+
+// startNew is what a finished session that cannot be resumed points to instead.
+const startNew = " — กด + เปิด session เพื่อเริ่มงานใหม่"
+
+// whyNotWakeable is "" for a session wakeable names, and otherwise why not, in
+// words the operator can act on: it is shown in the composer of a finished
+// session (decideMessage). It never names the plumbing (tmux, agcmd).
+func (c *Collector) whyNotWakeable(ss *Session) string {
+	switch {
+	case ss.Live:
+		return "session นี้ยังทำงานอยู่"
+	case ss.RuntimeType != "claudeCode":
+		return "session นี้จบแล้ว และเปิดต่อจากเว็บได้เฉพาะ session ของ Claude Code" + startNew
+	case ss.ReadOnly:
+		return "session นี้ดูได้อย่างเดียว"
+	case ss.home != c.serviceHome():
+		return "session นี้จบแล้ว และเป็นของผู้ใช้อื่นในเครื่อง จึงเปิดต่อจากที่นี่ไม่ได้" + startNew
+	case ss.Cwd == "":
+		return "session นี้จบแล้ว และไม่รู้ว่าเคยทำงานในโฟลเดอร์ไหน จึงเปิดต่อไม่ได้" + startNew
+	case !sessionUUIDRE.MatchString(ss.SessionID):
+		return "session นี้จบแล้ว และรหัสของมันเปิดต่อไม่ได้" + startNew
+	case sdkStarted(ss):
+		return "session นี้จบแล้ว และโปรแกรมเปิดขึ้นเอง (Agent SDK) ไม่ใช่ agent ที่คนเปิด จึงเปิดต่อไม่ได้" + startNew
+	}
+	return ""
 }
 
 // sdkStarted: a program started this session with the Agent SDK (for example a
@@ -260,7 +290,7 @@ func (c *Collector) WakeSession(ctx context.Context, id string) (bool, error) {
 			break
 		}
 	}
-	return false, &APIError{504, "AIAGENT_WAKE_TIMEOUT", "ปลุก session ไม่ทันใน 20 วินาที ยังไม่ได้ส่งข้อความ ลองส่งอีกครั้ง"}
+	return false, &APIError{statusShown, "AIAGENT_WAKE_TIMEOUT", "ปลุก session ไม่ทันใน 20 วินาที ยังไม่ได้ส่งข้อความ ลองส่งอีกครั้ง"}
 }
 
 // waitRound waits one wake poll; false when the context ends first.
@@ -342,15 +372,22 @@ func (c *Collector) wakeInBackground(ctx context.Context, ss *Session, dir strin
 		return ErrConflict("Claude Code เปิดต่อ session รหัสนี้ไม่ได้")
 	}
 	c.trustFolder(dir)
-	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	cctx, cancel := context.WithTimeout(ctx, wakeTimeout)
 	defer cancel()
-	out, err := c.runIn(cctx, dir, "", c.ClaudeBin(), "--bg", "--resume", ss.SessionID)
-	if err != nil {
-		return &APIError{502, "AIAGENT_RESUME_FAILED", "เปิด session ต่อไม่สำเร็จ: " + attachReason(out+"\n"+err.Error())}
+	out, status, err := c.runInTmux(cctx, wakeName(shortID(ss.SessionID)), dir, c.ClaudeBin(), "--bg", "--resume", ss.SessionID)
+	if err != nil || status != 0 {
+		why := paneReason(out)
+		switch {
+		case errors.Is(err, errWakeTimeout):
+			why = "Claude Code ไม่ตอบภายใน 30 วินาที" + optional(" · ", paneReason(out))
+		case err != nil && strings.TrimSpace(out) == "":
+			why = err.Error()
+		}
+		return &APIError{statusShown, "AIAGENT_RESUME_FAILED", "เปิด session ต่อไม่สำเร็จ: " + why}
 	}
 	m := backgrounded.FindStringSubmatch(out)
 	if m == nil {
-		return &APIError{502, "AIAGENT_RESUME_FAILED", "เปิด session ต่อแล้วแต่ไม่รู้ว่าเป็นงานไหน: " + attachReason(out)}
+		return &APIError{statusShown, "AIAGENT_RESUME_FAILED", "เปิด session ต่อแล้วแต่ไม่รู้ว่าเป็นงานไหน: " + paneReason(out)}
 	}
 	if m[1] != ss.jobShort() {
 		_, _ = c.Runner.Run(cctx, c.ClaudeBin(), "stop", m[1])
@@ -358,6 +395,109 @@ func (c *Collector) wakeInBackground(ctx context.Context, ss *Session, dir strin
 		return ErrConflict("session นี้เปิดอยู่ใน Claude Code อีกที่ (เทอร์มินัลหรือ VS Code) จึงทำต่อจากที่นี่ไม่ได้ ให้ปิดที่นั่นก่อน หรือส่งจากที่นั่น")
 	}
 	return nil
+}
+
+// statusShown is the status of a failure whose message the operator must
+// read. Not 502 or 504: a proxy in front (Cloudflare on ata-core) may answer
+// those with a page of its own, and the web was left with "HTTP 502" (owner,
+// 2026-12-03: Resume failed and said nothing else).
+const statusShown = 500
+
+// wakeTimeout bounds one `claude --bg --resume`, as it did when the service
+// ran it itself.
+const wakeTimeout = 30 * time.Second
+
+var errWakeTimeout = errors.New("timeout")
+
+// wakeName is the private tmux session a wake runs in, apart from the relay's
+// (relayName), so a wake never replaces a relay pane or the other way round.
+func wakeName(short string) string { return "aiagent-wake-" + short }
+
+// runInTmux runs argv in a new pane of the tmux server and returns what the
+// pane showed and the command's exit status once it ends.
+//
+// Why tmux: a service under systemd's ProtectSystem=strict (ata-core) sees
+// /tmp and ~/.claude read-only, so `claude --bg --resume` started by the
+// service itself could neither write its job nor start the daemon, and exited
+// 1 (owner, 2026-12-03: Resume on "AI Flare"). The tmux server is the one the
+// relay already starts `claude attach` in: the same OS user as the service,
+// outside its sandbox. argv goes to tmux as separate arguments, which tmux runs
+// without a shell, so no id or path is ever parsed as shell.
+//
+// remain-on-exit is set in the same tmux call as the start: a CLI that fails
+// at once would otherwise take its pane, and its words, with it.
+func (c *Collector) runInTmux(ctx context.Context, name, dir string, argv ...string) (string, int, error) {
+	target := "=" + name + ":"
+	cleanup := context.WithoutCancel(ctx)
+	_, _ = c.tmux(cleanup, "kill-session", "-t", "="+name)
+	// the relay's size: a tall pane keeps the CLI's last lines on screen
+	start := []string{"new-session", "-d", "-s", name, "-x", strconv.Itoa(relayCols), "-y", strconv.Itoa(relayRows)}
+	if dir != "" {
+		start = append(start, "-c", dir)
+	}
+	start = append(start, argv...)
+	start = append(start, ";", "set-option", "-w", "-t", target, "remain-on-exit", "on")
+	if out, err := c.tmux(ctx, start...); err != nil {
+		return "", 0, errors.New("tmux: " + attachReason(out+"\n"+err.Error()))
+	}
+	defer func() { _, _ = c.tmux(cleanup, "kill-session", "-t", "="+name) }()
+	screen := func() string {
+		// -S -: the whole history. A CLI that prints and exits at once leaves
+		// its words above the visible screen (measured with tmux 3.8: without
+		// it only "Pane is dead" came back)
+		s, _ := c.tmux(cleanup, "capture-pane", "-p", "-J", "-S", "-", "-t", target)
+		return s
+	}
+	const round = 250 * time.Millisecond
+	for i := 0; i < int(wakeTimeout/round); i++ {
+		st, err := c.tmux(ctx, "display-message", "-p", "-t", target, "#{pane_dead} #{pane_dead_status}")
+		if err != nil {
+			if ctx.Err() != nil {
+				break
+			}
+			return "", 0, errors.New("tmux: " + attachReason(st+"\n"+err.Error()))
+		}
+		if f := strings.Fields(st); len(f) > 0 && f[0] == "1" {
+			code := 0
+			if len(f) > 1 {
+				code, _ = strconv.Atoi(f[1])
+			}
+			return screen(), code, nil
+		}
+		c.sleep(round)
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return screen(), 0, errWakeTimeout
+}
+
+// paneReason is the CLI's own last words on a pane: its last two lines that
+// are not tmux's "Pane is dead" note, redacted.
+func paneReason(screen string) string {
+	var keep []string
+	lines := strings.Split(screen, "\n")
+	for i := len(lines) - 1; i >= 0 && len(keep) < 2; i-- {
+		l := strings.TrimSpace(lines[i])
+		if l == "" || strings.HasPrefix(l, "Pane is dead") {
+			continue
+		}
+		keep = append([]string{l}, keep...)
+	}
+	if len(keep) == 0 {
+		return noReason
+	}
+	return truncateRunes(Redact(strings.Join(keep, " · ")), 240)
+}
+
+const noReason = "จบการทำงานโดยไม่บอกเหตุผล"
+
+// optional is sep+s, or nothing when s says nothing.
+func optional(sep, s string) string {
+	if s == "" || s == noReason {
+		return ""
+	}
+	return sep + s
 }
 
 // resumeDir is where --resume must run: the folder the transcript is filed

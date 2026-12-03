@@ -645,6 +645,7 @@ func (s *Service) handleSession(c fiber.Ctx) error {
 	}
 	// a protected session is never woken, so it is never reported resumable
 	if s.protections(c.Context()).covers(d.Session.SessionID) {
+		d.Session.ResumeFirst = d.Session.Resumable && identity(c).Role == RoleAdmin
 		d.Session.Resumable = false
 	}
 	if identity(c).Role == RoleAdmin {
@@ -764,7 +765,7 @@ func (s *Service) wakeForMessage(c fiber.Ctx, id string) (bool, error) {
 		return false, nil
 	}
 	if s.protections(ctx).covers(id) {
-		return false, ErrConflict("session นี้เป็นของผู้ดูแล ปลุกจากที่นี่ไม่ได้")
+		return false, ErrConflict("session นี้ปักหมุดเป็นของผู้ดูแล ข้อความจึงไม่เปิดมันต่อเอง — กด \"เปิดต่อ\" ก่อน แล้วส่งงานอีกครั้ง")
 	}
 	if !s.allowWake(identity(c), time.Now()) {
 		return false, &APIError{429, "AIAGENT_SLOW_DOWN", "ปลุก session ได้ 3 ครั้งต่อนาที รอสักครู่แล้วลองใหม่"}
