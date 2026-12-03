@@ -206,3 +206,28 @@ describe('control text size', () => {
     expect(s.closed).toBeNull();
   });
 });
+
+describe('concurrent device admission', () => {
+  it('12 device upgrades fired at once: exactly 8 are accepted, the rest 429, every connId unique', async () => {
+    const id = freshServerId();
+    const s = (await connectServer(id)).c!;
+    s.ws.send(JSON.stringify({ op: 'pair', until: nowSec() + 60 }));
+    const stub = env.RELAY.get(env.RELAY.idFromName(id));
+    await expect.poll(async () => (await runInDurableObject(stub, async (_r, st) => st.storage.get('pairUntil'))) !== undefined).toBe(true);
+
+    const results = await Promise.all(Array.from({ length: 12 }, (_, i) => connectDevice(id, dev(100 + i))));
+    const statuses = results.map((r) => r.res.status);
+    expect(statuses.filter((x) => x === 101).length).toBe(8);
+    expect(statuses.filter((x) => x === 429).length).toBe(4);
+
+    const opens: number[] = [];
+    for (let i = 0; i < 8; i++) opens.push((await s.nextJson()).conn as number);
+    expect(new Set(opens).size).toBe(8);
+    const attached = await runInDurableObject(stub, async (_r, st) =>
+      st.getWebSockets('device').map((w) => (w.deserializeAttachment() as { connId: number }).connId),
+    );
+    expect(attached.length).toBe(8);
+    expect(new Set(attached).size).toBe(8);
+    expect([...attached].sort((x, y) => x - y)).toEqual([...opens].sort((x, y) => x - y));
+  });
+});
