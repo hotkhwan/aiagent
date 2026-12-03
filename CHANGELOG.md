@@ -3,6 +3,11 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.11.1 (2026-12-03)
+
+- fix(relay): findings of an independent QA review of relay v0 (still test frames only, not end-to-end encrypted). The Worker now refuses (503) when its per-IP limiter is missing or fails, instead of letting the request through; a server socket that has been replaced can no longer change the allow list or pairing window or receive device frames; connection ids skip ids still in use after they wrap; control text over 8 KiB closes the socket before it is parsed. The relay client no longer reads a half-written key when two starts race.
+- feat(relaycrypto): a Go prototype of end-to-end encrypted pairing (Noise IKpsk2 with a 6-digit confirmation, IK reconnect, revoke), not used by anything yet and not independently reviewed. See `docs/RELAY_E2EE_PROTOTYPE.md`.
+
 ## v1.11.0 (2026-12-03)
 
 - feat(records): `aiagent records list | create | status | evidence | metrics` writes the task and evidence records behind the Evening Brief on the machine itself: no token and no network (the permission is write access to the state directory), JSON on stdin, the same checks as the admin API, every write audited. The service and the command share the records file under a lock, so the Brief shows a write at once and neither overwrites the other. Phones still only read the Brief.
