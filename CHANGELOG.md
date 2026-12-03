@@ -3,6 +3,12 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.11.2 (2026-12-03)
+
+- fix(phone): an admin's phone can open a new agent session (the app's New session screen) and a browser signed in by a phone can send "New job (tracked)"; both got "ทำจากโทรศัพท์ไม่ได้" (`AIAGENT_DEVICE_FORBIDDEN`). A user's phone is still refused.
+- fix(relay): the Worker closes a socket with 1013 when it floods (more than 256 frames or 4 MiB per 10 s for a device) or when more than 1 MiB waits unsent to it; a test guards that no more than 8 devices are admitted even when they connect at once. Worker tests now use `@cloudflare/vitest-plugin`.
+- docs: Noise Explorer / ProVerif results for the IK and IKpsk2 patterns of the E2EE prototype (`docs/RELAY_NOISE_EXPLORER.md`; pattern level, not a code audit).
+
 ## v1.11.1 (2026-12-03)
 
 - fix(relay): findings of an independent QA review of relay v0 (still test frames only, not end-to-end encrypted). The Worker now refuses (503) when its per-IP limiter is missing or fails, instead of letting the request through; a server socket that has been replaced can no longer change the allow list or pairing window or receive device frames; connection ids skip ids still in use after they wrap; control text over 8 KiB closes the socket before it is parsed. The relay client no longer reads a half-written key when two starts race.
