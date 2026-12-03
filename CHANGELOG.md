@@ -3,6 +3,11 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.15.0 (2026-12-03)
+
+- fix(sessions): a resumed background job is shown once, under the conversation it is really writing (Claude Code's own job record: resumeSessionId), whether or not the job has a running process. Before, a job whose process the daemon had parked showed its first, days-old transcript, and the live conversation appeared again as a finished "Claude · <repo>". The job's status line shows again after a resume.
+- feat(names): renaming a session on the web while it is not running is kept and typed into Claude Code with /rename once the session runs and is idle (never into a busy session, a question, or a terminal/VS Code session); the web says which happened. A web name stays with a background job when the job moves to a new session id.
+
 ## v1.14.0 (2026-12-03)
 
 - feat(web): an ended session is no longer a dead end in the composer. A done background job takes work directly (Send resumes it and types the message); a pinned finished session shows one "Resume to send work" button; a session that cannot be resumed says why in plain words and points to "+ New session". tmux and agcmd are no longer mentioned to users.
