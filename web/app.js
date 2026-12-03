@@ -768,7 +768,8 @@ function updateComposerHint () {
   }
   // A mission is an agcmd run and needs a workspace; a session can only be
   // messaged, so hide the mode picker rather than offer a choice that fails.
-  $('askMode').hidden = isUser() || !!picked || ws === 'pm'
+  // A provider target is routed only as a new job, so it has no choice either.
+  $('askMode').hidden = isUser() || !!picked || ws === 'pm' || ws.startsWith('provider:')
   // A provider target and the PM are sendable too. Send used to be disabled
   // for "by provider", which left a phone — no Enter-to-send — unable to use it.
   $('askGo').disabled = sendingIn.has($('askText')) || (!w && !picked && ws !== 'pm' && !ws.startsWith('provider:'))
@@ -5044,12 +5045,12 @@ async function sendFromComposer () {
   const picked = targetSession(ws)
   if (picked) return sendChat(picked, ta, $('askThumbs'))
   if (ws === 'pm') return sendToPM(ta)
-  const mode = $('askMode').value
   let text = expandPastes(ta.value).trim()
   const files = st.attach || []
   if (!ws || (!text && !files.length)) return
   const prov = ws.startsWith('provider:') ? ws.slice('provider:'.length) : ''
-  if (prov && mode !== 'mission') { toast(tr('ส่งตาม provider ได้เฉพาะงานใหม่ (mission)'), true); return }
+  // a provider can only take a new job; its mode picker is hidden
+  const mode = prov ? 'mission' : $('askMode').value
   const w = st.snap && st.snap.workspaces.find(x => x.name === ws)
   const where = prov ? (prov === 'auto' ? tr('agent ที่เหลือ quota มากกว่า') : prov) : ws + (w ? ' (tmux ' + w.tmuxSession + ', ' + w.agentCommand + ')' : '')
   const ok = await confirmBox(

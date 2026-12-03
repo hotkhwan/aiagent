@@ -17,12 +17,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -109,6 +111,23 @@ func (c *Collector) pickSpawnProvider(ctx context.Context, provider string) stri
 		}
 	}
 	return ""
+}
+
+// spawnForMission opens a new session for a tracked job that routing found
+// no running workspace for. A worktree keeps the job off the workspace's own
+// checkout; a folder that is not a git repository cannot have one, so the
+// session opens in the folder itself, where the workspace's own agent works.
+func (c *Collector) spawnForMission(ctx context.Context, provider, task string) (CreateSessionResult, error) {
+	prov := c.pickSpawnProvider(ctx, provider)
+	if prov == "" {
+		return CreateSessionResult{}, ErrConflict("ไม่พบ CLI ของ claude, codex หรือ agy บนเครื่องนี้")
+	}
+	w, err := c.resolveSpawnWorkspace("", prov)
+	if err != nil {
+		return CreateSessionResult{}, err
+	}
+	wt := c.isGitRepo(ctx, w.dir)
+	return c.CreateSession(ctx, CreateSessionRequest{Provider: prov, Worktree: &wt, Prompt: task})
 }
 
 func (c *Collector) stateDir() string {
@@ -446,14 +465,27 @@ func (c *Collector) spawnArgvForRole(provider, name, prompt, model, role string)
 	}
 }
 
-func (c *Collector) createWorktree(ctx context.Context, repoDir, slug string) (string, string, error) {
+// isGitRepo reports whether dir is inside a git work tree.
+func (c *Collector) isGitRepo(ctx context.Context, dir string) bool {
 	gctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	if out, err := c.Runner.Run(gctx, "git", "-C", repoDir, "rev-parse", "--is-inside-work-tree"); err != nil || strings.TrimSpace(string(out)) != "true" {
+	out, err := c.Runner.Run(gctx, "git", "-C", dir, "rev-parse", "--is-inside-work-tree")
+	return err == nil && strings.TrimSpace(string(out)) == "true"
+}
+
+func (c *Collector) createWorktree(ctx context.Context, repoDir, slug string) (string, string, error) {
+	if !c.isGitRepo(ctx, repoDir) {
 		return "", "", ErrConflict("โฟลเดอร์ " + filepath.Base(repoDir) + " ไม่ใช่ git repository จึงสร้าง worktree ไม่ได้ (เอาติ๊ก worktree ออกเพื่อเปิดตรงในโฟลเดอร์)")
 	}
+	gctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
 	wtRoot := filepath.Join(repoDir, ".worktrees")
 	if err := os.MkdirAll(wtRoot, 0o755); err != nil {
+		if errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EROFS) {
+			// systemd's ProtectSystem=strict or ProtectHome=read-only, or plain
+			// permissions: name the folder and what lets the service write it
+			return "", "", ErrConflict("service นี้เขียนโฟลเดอร์ " + repoDir + " ไม่ได้ จึงสร้าง worktree ไม่ได้: เพิ่ม ReadWritePaths=" + repoDir + " ใน systemd unit ของ aiagent (หรือให้สิทธิ์เขียน) แล้ว restart service")
+		}
 		return "", "", &APIError{500, "AIAGENT_WORKTREE_FAILED", "สร้างโฟลเดอร์ .worktrees ไม่ได้: " + err.Error()}
 	}
 	wtDir := filepath.Join(wtRoot, slug)

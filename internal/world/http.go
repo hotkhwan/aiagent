@@ -856,26 +856,33 @@ func (s *Service) handleMission(c fiber.Ctx) error {
 		runID, ws, err := s.Collector.Dispatch(c.Context(), body.Workspace, body.Provider, body.Task)
 		if err != nil && body.Workspace == "" && body.Provider != "" {
 			if ae, ok := err.(*APIError); ok && ae.Status == fiber.StatusConflict {
-				if prov := s.Collector.pickSpawnProvider(c.Context(), body.Provider); prov != "" {
-					wt := true
-					if res, serr := s.Collector.CreateSession(c.Context(), CreateSessionRequest{
-						Provider: prov,
-						Worktree: &wt,
-						Prompt:   body.Task,
-					}); serr == nil {
-						return fiber.Map{
-							"workspace": res.Workspace,
-							"sessionId": res.SessionID,
-							"workDir":   res.WorkDir,
-							"branch":    res.Branch,
-							"provider":  res.Provider,
-						}, nil
-					}
+				res, serr := s.Collector.spawnForMission(c.Context(), body.Provider, body.Task)
+				if serr == nil {
+					return fiber.Map{
+						"workspace": res.Workspace,
+						"sessionId": res.SessionID,
+						"workDir":   res.WorkDir,
+						"branch":    res.Branch,
+						"provider":  res.Provider,
+					}, nil
 				}
+				// the routing 409 alone hid why no session opened
+				return fiber.Map{"workspace": ws}, missionSpawnError(ae, serr)
 			}
 		}
 		return fiber.Map{"runId": runID, "workspace": ws}, err
 	})
+}
+
+// missionSpawnError joins the routing conflict with the reason the fallback
+// session could not open, and the next step, so neither is lost.
+func missionSpawnError(route *APIError, spawn error) error {
+	status, code, reason := fiber.StatusInternalServerError, "AIAGENT_SPAWN_FAILED", spawn.Error()
+	var ae *APIError
+	if errors.As(spawn, &ae) {
+		status, code, reason = ae.Status, ae.Code, ae.Msg
+	}
+	return &APIError{status, code, route.Msg + " และเปิด session ใหม่ให้ไม่ได้: " + reason + " — แก้ตามนี้ หรือเปิด session เองจากปุ่ม + New session"}
 }
 
 func (s *Service) handleMessage(c fiber.Ctx) error {
