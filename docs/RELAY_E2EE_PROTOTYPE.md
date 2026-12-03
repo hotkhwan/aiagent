@@ -24,10 +24,12 @@ Package `internal/relaycrypto` (Go, about 800 lines plus 850 lines of tests):
 Pairing (Noise `IKpsk2`):
 
 1. `srv.OpenPairing()` makes a 32-byte random P valid for 10 minutes and returns
-   a `PairingTicket` (`serverId`, server X25519 public key, P, expiry) for the QR
-   code or link fragment. A new ticket replaces any unused earlier one.
-2. `NewDevice(key, serverId, serverPub)` refuses a link whose `serverId` is not
-   `ServerID(serverPub)`. `dev.StartPairing(P)` writes message 1 (empty payload).
+   a `PairingTicket` (`serverId`, server X25519 **and** Ed25519 public keys, P,
+   expiry) for the QR code or link fragment. A new ticket replaces any unused
+   earlier one.
+2. `NewDevice(key, serverId, serverPub, serverSignPub)` pins both server keys and
+   refuses a link whose `serverId` is not `ServerID(serverPub, serverSignPub)`.
+   `dev.StartPairing(P)` writes message 1 (empty payload).
 3. `srv.AcceptPairing(msg1)` **consumes P on this call**, whether the handshake
    later succeeds or not, then writes message 2 (empty payload).
 4. `devicePairing.Finish(msg2)` returns the session, the 6-digit SAS to show on
@@ -83,12 +85,16 @@ replayed, reordered, dropped, reflected or tampered frame fails authentication.
   overwrite each other; the loser loads the winner's key), then the dir is
   fsynced. A file with any group/other permission bit is refused, not repaired.
   Plaintext at rest, like the v0 key; OS keychain storage is not done.
-- **`serverId`:** `lowercase(base32_nopad(SHA-256(x25519Pub)))[0:26]` (130 bits).
-  **`deviceHash`:** `hex(SHA-256(deviceX25519Pub))`.
+- **`serverId`** (PM decision on F1, 2026-12-03):
+  `lowercase(base32_nopad(SHA-256("aiagent-server-id-v1" || 0x00 || x25519Pub || ed25519Pub)))[0:26]`
+  (130 bits, domain-separated). Both keys are fixed 32 bytes, so the
+  concatenation is unambiguous. **`deviceHash`:** `hex(SHA-256(deviceX25519Pub))`.
 - **Relay challenge (spec 41 §5):** Ed25519 signature over
   `"aiagent-relay-challenge-v1" || 0x00 || serverId || x25519Pub || ed25519Pub || challenge`.
-  `VerifyRelayChallenge` checks that `serverId` derives from the X25519 key and
-  the signature. **See finding F1: this does not stop squatting.**
+  `VerifyRelayChallenge` checks that `serverId` derives from **both** presented
+  keys, then the signature under the Ed25519 key. The relay does not learn that the
+  signer also holds the X25519 private key and does not need to: the id commits to
+  both keys, and only the X25519 holder can complete Noise with devices.
 - **Allowlist is in memory only.** Persisting it (and binding it to the
   `X-Aiagent-Token` issued at pairing) is integration work, not done.
 
@@ -129,23 +135,27 @@ Closed by this prototype (in code, with tests):
 
 | Gap | How | Test |
 |---|---|---|
-| **A2** serverId squatting via TOFU (for the device) | self-certifying `serverId`; the device refuses a link whose id does not hash from the key; Noise pins the key, so an impostor cannot complete a handshake | `TestDeviceRejectsServerIDMismatch`, `TestServerIDIsSelfCertifying` |
+| **A2** serverId squatting via TOFU (device and relay) | self-certifying `serverId` over both public keys; the device refuses a link whose id does not hash from both keys; Noise pins the X25519 key, so an impostor cannot complete a handshake; the relay accepts a challenge only from the Ed25519 key the id commits to (F1, closed) | `TestDeviceRejectsServerIDMismatch`, `TestServerIDIsSelfCertifying`, `TestRelayChallenge`, `TestSquatterWithOwnSigningKeyIsRejected` |
 | **A3** stolen phone: revocation | `Revoke` removes from the allowlist and closes live sessions at once, no relay involved | `TestRevokedDeviceCannotIK`, `TestConcurrentTrafficAndRevoke` |
 | **A4** pairing link intercepted | P one-time and consumed on first use, 10-minute window, superseded by a new ticket; device must prove P; **owner must type the phone's 6-digit code** before the device is allowed | `TestPairingWrongSecretFails`, `TestPairingExpiredSecretFails`, `TestPairingSecretReusedFails`, `TestSASMismatchNeverAddsDevice`, `TestUnconfirmedDeviceCannotIK` |
 | **A6** homemade Noise in Dart/JS | `testdata/vectors.json` (fixed keys, P, prologue, ephemerals, messages, transport ciphertexts, handshake hash, SAS, ids) that a port must reproduce byte for byte | `TestVectors`, `TestVectorsIndependentCheck` |
 | Transport integrity | AEAD + counter nonces; tamper, replay, reorder, reflect, oversize all rejected; fail closed | `TestTamperedFrameRejected`, `TestReplayedFrameRejected`, `TestReorderedFrameRejected`, `TestReflectedFrameRejected`, `TestFrameOver64KiBRejected` |
 
+**F1, closed.** Spec 41's `serverId = base32(SHA-256(x25519Pub))[:26]` did not
+bind the Ed25519 key. The X25519 public key is in every pairing link, so anyone
+could present the victim's X25519 key with their own Ed25519 key and pass the
+relay challenge: confidentiality held (the squatter cannot complete Noise), but
+the relay slot could be squatted, the availability half of A2. Fixed by the PM's
+decision: the id now hashes both public keys under the label
+`aiagent-server-id-v1`, the pairing link and the device's pinned identity carry
+both keys, the device rejects an id that does not match both, and the relay
+challenge verifies the Ed25519 key against that same id.
+`TestSquatterWithOwnSigningKeyIsRejected` shows the squatter now fails at the
+relay (`ErrServerIDMismatch`), fails to sign for the victim's Ed25519 key, and is
+refused by the device.
+
 Partly closed or open:
 
-- **F1 (spec issue, A2 at the relay): `serverId = H(x25519Pub)` does not bind the
-  Ed25519 key.** The X25519 public key is in every pairing link, so anyone can
-  present the victim's X25519 key with their own Ed25519 key and pass the relay
-  challenge (`TestKnownGapServerIDDoesNotBindSigningKey` shows it). Confidentiality
-  still holds (the squatter cannot complete Noise with devices), but the relay
-  slot can be squatted, which is the availability half of A2. Options for the
-  reviewer: derive `serverId` from both keys (`H(x25519Pub || ed25519Pub)`, and
-  put both in the link), or have the relay challenge prove possession of the
-  X25519 private key. Not implemented: changing the id is a spec decision.
 - **A3, token half:** revoking the transport key does not revoke the
   `X-Aiagent-Token` issued at pairing. Integration must bind the token to the
   `deviceHash` (one token per device) and revoke both together.
@@ -164,9 +174,9 @@ Partly closed or open:
 - **`deviceHash` in the URL (v0 `?device=`):** should not carry over. The relay
   needs `deviceHash` only to filter; it should arrive in the first WebSocket frame
   after upgrade (or a header for native clients), never in the query string, which
-  ends up in edge/access logs. Note that the relay can also read the device's
-  static key only if it is sent in clear: in IK the device static is encrypted in
-  message 1, so `deviceHash` is a separate, deliberate disclosure for filtering.
+  ends up in edge/access logs. In IK the device static key is encrypted inside
+  message 1, so the relay cannot derive `deviceHash` itself; sending it is a
+  separate, deliberate disclosure for filtering.
 - **IK message 1 replay (reviewer question 7.1):** IK's first message is 0-RTT
   and has no server freshness, so a relay that recorded it can replay it and the
   server **will** answer with a fresh message 2 (`TestReplayedFirstIKMessage`).
@@ -185,12 +195,34 @@ Partly closed or open:
 - **Rekeying:** not done; `ErrMaxNonce` would surface after 2^64-1 frames.
 - **Key storage on the server** is plaintext 0600; on devices it is not built.
 
+## Proposed changes to spec 41
+
+Found while building this prototype. The prototype already behaves this way;
+spec 41 should say so.
+
+1. **§3 identity: `serverId` hashes both public keys** (F1, PM decision):
+   `lowercase(base32_nopad(SHA-256("aiagent-server-id-v1" || 0x00 || x25519Pub || ed25519Pub)))[:26]`.
+   §4.2's pairing link must carry the Ed25519 public key as well as the X25519 one.
+2. **§4 pairing: add an explicit key-confirmation step.** With `IKpsk2` the PSK
+   enters only in message 2, so the server cannot tell a wrong P from message 1.
+   It learns that the device knew P only when the device's first transport frame
+   decrypts. The spec should require that frame (here the encryption of
+   `aiagent-pair-confirm-v1`) and the owner's SAS confirmation **before** §4.4
+   records the device or issues any `X-Aiagent-Token`.
+3. **§4 reconnect: IK message 1 is 0-RTT and replayable.** The spec should forbid
+   any payload in handshake messages and require that the server acts on nothing
+   until the device's first transport frame authenticates.
+4. **§5 frame size: "≤ 64 KiB" cannot be exact.** Noise caps a message at 65535
+   bytes, not 65536. The encrypted frame is at most 65535 bytes, so a frame carries
+   at most 65519 bytes of payload (16-byte tag). The HTTP-over-frames layer (§6)
+   must chunk to that.
+
 ## Questions for the external reviewer
 
 1. Is `IKpsk2` (pair) + `IK` (reconnect) right for this threat model, or should
    reconnect use `XK`/`XX` with a server-issued nonce to remove 0-RTT replay?
-2. F1: which fix for `serverId` squatting, H(both keys) or proof of X25519
-   possession in the relay challenge?
+2. F1 was closed by hashing both public keys into `serverId`. Is that enough, or
+   should the relay challenge also prove possession of the X25519 private key?
 3. Is the SAS derivation (SHA-256 over a label and `h`, 6 digits, one attempt,
    owner types the phone's code) sound? Should it use HKDF, or Noise's
    `GetHandshakeHash` through a split-derived key instead?

@@ -44,6 +44,7 @@ type vectorFile struct {
 	DeviceStaticPublic   string          `json:"deviceStaticPublic"`
 	DeviceHash           string          `json:"deviceHash"`
 	Prologue             string          `json:"prologue"`
+	ServerIDLabel        string          `json:"serverIdLabel"`
 	SasLabel             string          `json:"sasLabel"`
 	PairConfirmPlaintext string          `json:"pairConfirmPlaintext"`
 	Pairing              handshakeVector `json:"pairing"`
@@ -84,7 +85,7 @@ func buildVectors(t *testing.T) vectorFile {
 	if !bytes.Equal(ticket.Secret, psk) {
 		t.Fatal("deterministic P not used")
 	}
-	dev, err := NewDevice(dKey, ticket.ServerID, ticket.ServerPublic, bytes.NewReader(append(clone(pairIE), recIE...)))
+	dev, err := NewDevice(dKey, ticket.ServerID, ticket.ServerPublic, ticket.ServerSigningPublic, bytes.NewReader(append(clone(pairIE), recIE...)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,14 +144,15 @@ func buildVectors(t *testing.T) vectorFile {
 		Comment: "aiagent relay E2EE PROTOTYPE vectors (NOT reviewed). All byte fields are lowercase hex. " +
 			"Noise per noiseprotocol.org rev 34; psk placement 2; empty handshake payloads; transport AD empty. " +
 			"sas = decimal(uint64_be(SHA-256(sasLabel || handshakeHash)[0:8]) mod 1000000), zero-padded to 6. " +
-			"serverId = lowercase(base32_nopad(SHA-256(serverStaticPublic)))[0:26]; deviceHash = hex(SHA-256(deviceStaticPublic)). " +
+			"serverId = lowercase(base32_nopad(SHA-256(serverIdLabel || serverStaticPublic || serverEd25519Public)))[0:26]; deviceHash = hex(SHA-256(deviceStaticPublic)). " +
 			"prologue = 'aiagent-relay-v1' || 0x00 || serverId. Regenerate: go test ./internal/relaycrypto -run TestVectors -update",
 		ServerStaticPrivate: hex.EncodeToString(sPriv), ServerStaticPublic: hex.EncodeToString(id.StaticPublic()),
 		ServerEd25519Seed: hex.EncodeToString(sSeed), ServerEd25519Public: hex.EncodeToString(id.SigningPublic()),
 		ServerID:            id.ServerID(),
 		DeviceStaticPrivate: hex.EncodeToString(dPriv), DeviceStaticPublic: hex.EncodeToString(dKey.Public),
 		DeviceHash: dev.Hash(), Prologue: hex.EncodeToString(Prologue(id.ServerID())),
-		SasLabel: hex.EncodeToString([]byte(sasLabel)), PairConfirmPlaintext: hex.EncodeToString([]byte(pairConfirmLabel)),
+		ServerIDLabel: hex.EncodeToString([]byte(serverIDLabel)),
+		SasLabel:      hex.EncodeToString([]byte(sasLabel)), PairConfirmPlaintext: hex.EncodeToString([]byte(pairConfirmLabel)),
 		Pairing: pairing, Reconnect: reconnectV,
 	}
 }
@@ -223,7 +225,8 @@ func TestVectorsIndependentCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	pub, _ := hex.DecodeString(v.ServerStaticPublic)
-	if ServerID(pub) != v.ServerID {
+	edPub, _ := hex.DecodeString(v.ServerEd25519Public)
+	if ServerID(pub, edPub) != v.ServerID {
 		t.Fatal("serverId in file does not match its public key")
 	}
 	dpub, _ := hex.DecodeString(v.DeviceStaticPublic)

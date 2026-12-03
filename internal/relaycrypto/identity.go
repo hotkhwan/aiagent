@@ -31,12 +31,22 @@ const keyLen = 32
 
 var b32 = base32.StdEncoding.WithPadding(base32.NoPadding)
 
-// ServerID is lowercase base32(SHA-256(x25519Pub)) cut to 26 characters
-// (130 bits). Anyone holding the X25519 public key can recompute it, so a
-// relay cannot hand a device a different key under the same id.
-func ServerID(x25519Pub []byte) string {
-	sum := sha256.Sum256(x25519Pub)
-	return strings.ToLower(b32.EncodeToString(sum[:]))[:26]
+// serverIDLabel domain-separates the serverId hash.
+const serverIDLabel = "aiagent-server-id-v1\x00"
+
+// ServerID is lowercase base32_nopad(SHA-256(serverIDLabel || x25519Pub ||
+// ed25519Pub)) cut to 26 characters (130 bits). It commits to BOTH public
+// keys: the device checks it against the X25519 key it pins for Noise, and
+// the relay checks it against the Ed25519 key that answers its challenge, so
+// nobody can present the victim's (public) X25519 key with their own Ed25519
+// key under the victim's id. Both keys are fixed 32 bytes, so the plain
+// concatenation is unambiguous.
+func ServerID(x25519Pub, ed25519Pub []byte) string {
+	h := sha256.New()
+	h.Write([]byte(serverIDLabel))
+	h.Write(x25519Pub)
+	h.Write(ed25519Pub)
+	return strings.ToLower(b32.EncodeToString(h.Sum(nil)))[:26]
 }
 
 // DeviceHash is lowercase hex SHA-256 of a device's X25519 public key.
@@ -86,8 +96,10 @@ func (id *ServerIdentity) SigningPublic() ed25519.PublicKey {
 	return clone(id.sign.Public().(ed25519.PublicKey))
 }
 
-// ServerID is ServerID(StaticPublic()).
-func (id *ServerIdentity) ServerID() string { return ServerID(id.dh.Public) }
+// ServerID is ServerID(StaticPublic(), SigningPublic()).
+func (id *ServerIdentity) ServerID() string {
+	return ServerID(id.dh.Public, id.sign.Public().(ed25519.PublicKey))
+}
 
 // DeviceKeyFromPrivate derives an X25519 key pair from a 32-byte private key.
 func DeviceKeyFromPrivate(priv []byte) (noise.DHKey, error) {
@@ -233,14 +245,15 @@ func (id *ServerIdentity) SignRelayChallenge(challenge []byte) []byte {
 }
 
 // VerifyRelayChallenge is what the relay runs: serverID must be derived from
-// x25519Pub and sig must verify under edPub. NOTE: nothing here proves that
-// whoever holds edPub also holds the X25519 private key; see
-// TestKnownGapServerIDDoesNotBindSigningKey.
+// both x25519Pub and edPub, and sig must verify under edPub. Because the id
+// commits to edPub, a squatter cannot swap in its own Ed25519 key. (The relay
+// still does not learn that the signer holds the X25519 private key; it does
+// not need to, since only that holder can complete Noise with devices.)
 func VerifyRelayChallenge(serverID string, x25519Pub []byte, edPub ed25519.PublicKey, challenge, sig []byte) error {
 	if len(x25519Pub) != keyLen || len(edPub) != ed25519.PublicKeySize {
 		return errors.New("relaycrypto: bad key length")
 	}
-	if ServerID(x25519Pub) != serverID {
+	if ServerID(x25519Pub, edPub) != serverID {
 		return ErrServerIDMismatch
 	}
 	if !ed25519.Verify(edPub, relayChallengeMessage(serverID, x25519Pub, edPub, challenge), sig) {
