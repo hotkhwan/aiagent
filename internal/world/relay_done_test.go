@@ -27,7 +27,8 @@ func doneJobEnv(t *testing.T) *env {
 func relayStarts(e *env) []string {
 	var got []string
 	for _, c := range e.runner.callsTo("tmux") {
-		if c[0] == "new-session" {
+		// relay panes only: the wake's pane runs `claude --bg` and ends
+		if c[0] == "new-session" && !isWake(c) {
 			got = append(got, strings.Join(c, " "))
 		}
 	}

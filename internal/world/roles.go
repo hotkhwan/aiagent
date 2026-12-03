@@ -502,8 +502,10 @@ func (s *Service) forRole(id Identity, snap Snapshot) Snapshot {
 	out := make([]Session, 0, len(snap.Sessions))
 	for _, ss := range snap.Sessions {
 		ss.Look = looks[ss.SessionID]
-		// a protected session is never woken by a message (wake.go)
+		// a protected session is never woken by a message (wake.go); the
+		// admin resumes it first
 		if p.covers(ss.SessionID) {
+			ss.ResumeFirst = ss.Resumable && id.Role == RoleAdmin
 			ss.Resumable = false
 		}
 		if id.Role != RoleAdmin && p.covers(ss.SessionID) {
