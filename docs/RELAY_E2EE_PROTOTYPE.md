@@ -8,6 +8,9 @@ module imports `internal/relaycrypto`. Nothing is deployed.
 Inputs: spec draft 41 (relay protocol), threat model 43 (abuse cases A1-A8,
 reviewer questions in §7), v0 transport contract 42 (no E2EE, TOFU; not copied).
 
+Pattern-level Noise Explorer / ProVerif results for `IK` and `IKpsk2` (not a code
+audit): `docs/RELAY_NOISE_EXPLORER.md`.
+
 ## What is built
 
 Package `internal/relaycrypto` (Go, about 800 lines plus 850 lines of tests):
