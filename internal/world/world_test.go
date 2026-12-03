@@ -51,6 +51,8 @@ type fakeRunner struct {
 	// "backgrounded" line for the session's own id. The real CLI starts a copy
 	// under a new id, and prints that id, when another process has the session.
 	bgResumeOut string
+	// bgResumeErr, when set, is how `claude --bg --resume` fails.
+	bgResumeErr error
 	// deadScreen is what a refused attach left on its pane, when it is not the
 	// "No job matching" line.
 	deadScreen string
@@ -232,6 +234,9 @@ func (f *fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte
 	if name == "claude" && slices.Contains(args, "--bg") {
 		if f.onWake != nil {
 			f.onWake(f)
+		}
+		if f.bgResumeErr != nil {
+			return nil, f.bgResumeErr
 		}
 		if f.bgResumeOut != "" {
 			return []byte(f.bgResumeOut), nil

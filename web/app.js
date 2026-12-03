@@ -106,8 +106,14 @@ function cliDone (sess) { return !sess.live && !sess.resumable && sess.kind === 
 function resumable (sess) { return !sess.live && !!sess.resumable }
 // usable: live, or asleep but wakeable by a message
 function usable (sess) { return !!sess.live || resumable(sess) }
-// canMessage: a live session that can take a message, or a resumable one (the server wakes it on send)
-function canMessage (sess) { return !!((sess.live && sess.messageVia) || resumable(sess)) }
+// canMessage: a session the server routes a message to — live, or a finished
+// background job it attaches to (messageVia without live) — or a resumable one
+// (the server wakes it on send). The server sets messageVia only when it has a
+// route, so a finished job with one is not read-only (owner, 2026-12-03).
+function canMessage (sess) { return !!(sess.messageVia || resumable(sess)) }
+// resumeFirst: a finished session the admin pinned. A message never wakes it,
+// so the composer offers Resume (resumeToSend) instead of a dead end.
+function resumeFirst (sess) { return !!sess && !sess.live && !!sess.resumeFirst }
 // routeName is the short route shown beside an agent: how a message reaches it
 function routeName (x) {
   if (resumable(x) && !x.messageVia) return tr('ปลุกเมื่อส่ง')
@@ -255,7 +261,8 @@ async function api (path, opts) {
     throw new Error('auth')
   }
   if (!res.ok) {
-    const err = new Error((body && serverText(body.message)) || ('HTTP ' + res.status))
+    // no JSON reason: a proxy in front (Cloudflare) answered for the server
+    const err = new Error((body && serverText(body.message)) || (tr('ไม่ได้รับเหตุผลจากเซิร์ฟเวอร์ (HTTP ') + res.status + tr(') — proxy ที่อยู่ข้างหน้าอาจตอบแทน ดูเหตุผลจริงใน audit log ของเครื่อง')))
     err.code = body && body.code
     err.status = res.status
     throw err
@@ -741,10 +748,25 @@ function updateComposerHint () {
   chip.hidden = !sess
   if (sess) {
     chip.replaceChildren(h('span', null, tr('ส่งถึง: ') + sess.displayName), h('small', null, routeName(sess)), h('button', { type: 'button', class: 'ghost', title: tr('เปลี่ยนเป็นส่งตาม workspace'), onclick: () => { back() } }, '×'))
-    // a resumable session has no live route yet: say the send wakes it
-    $('askText').placeholder = resumable(sess) ? tr('จะปลุก agent นี้เมื่อส่ง') + hint(tr('… (Enter ส่ง · Shift+Enter ขึ้นบรรทัด)'), '…') : tr('พิมพ์ถึง ') + sess.displayName +
+    // a finished session has no live route yet: say the send resumes it first
+    $('askText').placeholder = !sess.live ? hint(tr('ส่งแล้วจะเปิด session นี้ต่อ (Resume) ก่อน แล้วส่งงานให้'), tr('ส่งแล้วจะเปิดต่อก่อน…')) : tr('พิมพ์ถึง ') + sess.displayName +
       hint(tr('… (Enter ส่ง · Shift+Enter ขึ้นบรรทัด · วาง/ลากรูปได้)'), '…')
     $('askGo').disabled = sendingIn.has($('askText'))
+    return
+  }
+  const rf = st.sel && st.sel.kind === 'session' && st.snap && st.snap.sessions.find(x => x.sessionId === st.sel.id)
+  if (resumeFirst(rf)) {
+    // pinned by the admin: a message never wakes it, so one prominent Resume;
+    // once it runs, the composer above takes the work
+    const busy = st.resuming === rf.sessionId
+    $('askWs').hidden = true
+    $('askMode').hidden = true
+    chip.hidden = false
+    chip.replaceChildren(h('span', null, tr('ส่งถึง: ') + rf.displayName),
+      h('button', { type: 'button', class: 'pri', disabled: busy, onclick: () => resumeToSend(rf) }, busy ? tr('กำลังเปิดต่อ…') : tr('เปิดต่อเพื่อส่งงาน')),
+      h('button', { type: 'button', class: 'ghost', title: tr('เปลี่ยนเป็นส่งตาม workspace'), onclick: () => { back() } }, '×'))
+    $('askText').placeholder = hint(tr('session นี้จบแล้ว — กด "เปิดต่อเพื่อส่งงาน" ก่อน แล้วพิมพ์งานได้เลย'), tr('กด เปิดต่อ ก่อน'))
+    $('askGo').disabled = true
     return
   }
   const ws = $('askWs').value
@@ -1876,10 +1898,19 @@ function drawPopComposer (want) {
 function drawSheetComposer () {
   const foot = $('panelPopFoot')
   const sess = composerSession()
-  const sig = sess ? sess.sessionId : ''
+  const rf = !sess && st.sel && st.sel.kind === 'session' && st.snap && st.snap.sessions.find(x => x.sessionId === st.sel.id)
+  const busy = !!rf && st.resuming === rf.sessionId
+  const sig = sess ? sess.sessionId : resumeFirst(rf) ? 'resume:' + rf.sessionId + (busy ? ':busy' : '') : ''
   if (foot.dataset.sig === sig) return
   foot.dataset.sig = sig
   foot.replaceChildren()
+  if (resumeFirst(rf)) {
+    // the phone's composer offers the same Resume as the desktop one
+    foot.hidden = false
+    foot.append(h('div', { class: 'spAsk' },
+      h('button', { type: 'button', class: 'pri', disabled: busy, onclick: () => resumeToSend(rf) }, busy ? tr('กำลังเปิดต่อ…') : tr('เปิดต่อเพื่อส่งงาน'))))
+    return
+  }
   foot.hidden = !sess
   if (!sess) return
   const ta = h('textarea', { rows: 1, maxlength: 4000, placeholder: tr('พิมพ์ถึง ') + sess.displayName + '…', 'aria-label': tr('ข้อความ') })
@@ -2249,10 +2280,12 @@ function targetFor (kind, id) {
   if (kind === 'session') {
     const sess = st.snap.sessions.find(x => x.sessionId === id)
     if (sess && sess.dispatchVia) return sess.dispatchVia
-    // a resumable session is a message target of its own (targetSession), not a workspace
-    if (sess && resumable(sess)) return ''
-    if (sess && (sess.readOnly || sess.protected) && sess.messageBlocked) { st.blockReason = sess.messageBlocked; return '' }
-    st.blockReason = (sess ? sess.displayName : tr('agent นี้')) + tr(' ไม่ได้รันใน tmux ของ agcmd — รับงานจากเว็บไม่ได้ (ดูได้อย่างเดียว)')
+    // a session the server routes to, or wakes, is a message target of its own
+    // (composerSession), not a workspace; one to resume first offers Resume
+    if (sess && (canMessage(sess) || resumeFirst(sess))) return ''
+    // the server says why in plain words; it never names the plumbing
+    if (sess && sess.messageBlocked) { st.blockReason = serverText(sess.messageBlocked); return '' }
+    st.blockReason = (sess ? sess.displayName : tr('agent นี้')) + tr(' รับงานจากเว็บไม่ได้ — กด + เปิด session เพื่อเริ่มงานใหม่')
     return ''
   }
   const run = st.snap.runs.find(x => x.id === id)
@@ -3007,7 +3040,7 @@ async function sendChat (sess, ta, thumbs) {
   }
   const withPics = files.length ? tr(' พร้อมรูป ') + files.length + tr(' รูป') : ''
   // a resumable agent is woken first (up to ~20 s), so the bubble says so until the send returns
-  const mine = st.sending = { sid: sess.sessionId, text, sent: false, at: Date.now(), waking: resumable(sess) }
+  const mine = st.sending = { sid: sess.sessionId, text, sent: false, at: Date.now(), waking: !sess.live }
   drawSending()
   const ok = await act('/sessions/' + encodeURIComponent(sess.sessionId) + '/message', { message: text, sendId: draftSendId(ta, sess.sessionId + '\n' + text) }, r => r.queued
     ? sess.displayName + tr(' กำลังทำงานอยู่ — เก็บข้อความไว้ให้แล้ว จะส่งเองเมื่อว่าง') + withPics
@@ -5362,6 +5395,20 @@ async function doStop (sess) {
     : tr('จะรัน agcmd restart ') + sess.dispatchVia + tr(' — ส่ง Escape ขัดงานรอบนี้ โปรแกรม agent ยังเปิดอยู่และสั่งต่อได้')
   if (!await confirmBox(tr('หยุด ') + sess.displayName + '?', how, sess.title || '', tr('หยุด agent'))) return
   act('/sessions/' + encodeURIComponent(sess.sessionId) + '/stop', null, r => tr('หยุด ') + sess.displayName + tr(' แล้ว (') + (r.via || '') + ')')
+}
+
+// resumeToSend: the composer's Resume for a session a message does not wake.
+// No confirm box: the button says what it does. act() shows the server's reason
+// if the resume fails; once the session runs, the composer takes the work.
+async function resumeToSend (sess) {
+  if (st.resuming === sess.sessionId) return
+  st.resuming = sess.sessionId
+  updateComposerHint()
+  const ok = await act('/sessions/' + encodeURIComponent(sess.sessionId) + '/resume', null, r => (r.state === 'running' ? tr('ทำงานอยู่แล้ว') : tr('เปิดต่อแล้ว')) + ' · ' + sess.displayName + tr(' — พิมพ์งานได้เลย'))
+  const done = () => { if (st.resuming === sess.sessionId) { st.resuming = ''; updateComposerHint() } }
+  if (!ok) return done()
+  // the daemon lists the session a few seconds later; poll() redraws then
+  setTimeout(done, 30000)
 }
 
 async function doResume (sess) {
