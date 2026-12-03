@@ -861,8 +861,6 @@ var EN = {
 
   // the detail panel
   'agent นี้': 'this agent',
-  ' ไม่ได้รันใน tmux ของ agcmd — รับงานจากเว็บไม่ได้ (ดูได้อย่างเดียว)':
-    ' is not running in an agcmd tmux window — it cannot take work from the web (read only)',
   'Sub-agent · ดูได้อย่างเดียว': 'Sub-agent · read only',
   'กำลังทำ · ': 'Working · ',
   'เครื่องมือล่าสุด': 'Latest tool',
@@ -1463,7 +1461,25 @@ var EN = {
   'เวลาของคน': 'Human time',
   'แสดงเฉพาะเวลาที่บันทึกไว้จริง': 'Only time that was actually recorded is shown',
   'งานถัดไป': 'Next planned work',
-  'ยังไม่มีงานที่วางแผนไว้': 'Nothing planned yet'
+  'ยังไม่มีงานที่วางแผนไว้': 'Nothing planned yet',
+  // an ended session's composer (owner, 2026-12-03)
+  ' รับงานจากเว็บไม่ได้ — กด + เปิด session เพื่อเริ่มงานใหม่': ' cannot take work from the web — press + New session to start new work',
+  'ส่งแล้วจะเปิด session นี้ต่อ (Resume) ก่อน แล้วส่งงานให้': 'Sending resumes this session first, then gives it the work',
+  'ส่งแล้วจะเปิดต่อก่อน…': 'Send resumes it first…',
+  'กำลังเปิดต่อ…': 'Resuming…',
+  'เปิดต่อเพื่อส่งงาน': 'Resume to send work',
+  'session นี้จบแล้ว — กด "เปิดต่อเพื่อส่งงาน" ก่อน แล้วพิมพ์งานได้เลย': 'This session has ended — press "Resume to send work" first, then type the work',
+  'กด เปิดต่อ ก่อน': 'Press Resume first',
+  ' — พิมพ์งานได้เลย': ' — type the work now',
+  'ไม่ได้รับเหตุผลจากเซิร์ฟเวอร์ (HTTP ': 'No reason came back from the server (HTTP ',
+  ') — proxy ที่อยู่ข้างหน้าอาจตอบแทน ดูเหตุผลจริงใน audit log ของเครื่อง': ') — a proxy in front may have answered instead; the real reason is in the host\'s audit log',
+  'session นี้จบแล้ว และเปิดต่อจากเว็บได้เฉพาะ session ของ Claude Code — กด + เปิด session เพื่อเริ่มงานใหม่': 'This session has ended, and only Claude Code sessions can be resumed from the web — press + New session to start new work',
+  'session นี้ดูได้อย่างเดียว': 'This session is read only',
+  'session นี้จบแล้ว และเป็นของผู้ใช้อื่นในเครื่อง จึงเปิดต่อจากที่นี่ไม่ได้ — กด + เปิด session เพื่อเริ่มงานใหม่': 'This session has ended and belongs to another user on this machine, so it cannot be resumed from here — press + New session to start new work',
+  'session นี้จบแล้ว และไม่รู้ว่าเคยทำงานในโฟลเดอร์ไหน จึงเปิดต่อไม่ได้ — กด + เปิด session เพื่อเริ่มงานใหม่': 'This session has ended and its folder is unknown, so it cannot be resumed — press + New session to start new work',
+  'session นี้จบแล้ว และรหัสของมันเปิดต่อไม่ได้ — กด + เปิด session เพื่อเริ่มงานใหม่': 'This session has ended and its id cannot be resumed — press + New session to start new work',
+  'session นี้จบแล้ว และโปรแกรมเปิดขึ้นเอง (Agent SDK) ไม่ใช่ agent ที่คนเปิด จึงเปิดต่อไม่ได้ — กด + เปิด session เพื่อเริ่มงานใหม่': 'This session has ended and was started by a program (Agent SDK), not by a person, so it cannot be resumed — press + New session to start new work',
+  'session นี้ปักหมุดเป็นของผู้ดูแล ข้อความจึงไม่เปิดมันต่อเอง — กด "เปิดต่อ" ก่อน แล้วส่งงานอีกครั้ง': 'This session is pinned to the admin, so a message does not resume it — press "Resume" first, then send the work again'
 }
 
 // English first; a Thai, Japanese or Russian browser gets its own language. A
@@ -1510,6 +1526,7 @@ function tr (s) {
 // Service messages are Thai. One built with a name or a number in it is not a
 // whole key, so its fixed parts are replaced.
 var SERVER_PARTS = [
+  ['Claude Code ไม่ตอบภายใน 30 วินาที', 'Claude Code did not answer within 30 seconds'],
   // a spawned session that exited at once, and removing an ended one
   [' ปิดตัวลงทันทีหลังเปิด: ', ' closed right after it opened: '],
   [' (ดูได้ในรายการ Session ที่หยุดไปแล้ว)', ' (see Sessions that stopped on the List)'],
@@ -1545,7 +1562,7 @@ var SERVER_PARTS = [
   ['ไม่มี diff ที่อ่านได้ให้รีวิว: ', 'there is no readable diff to review: '],
   [') ให้ยืนยันหรือปัดขั้นนั้นก่อน', '): confirm or dismiss that one first'],
   ['CLI ของ agent ไม่ยอมให้ต่อ: ', 'the agent CLI refused to attach: '],
-  ['เปิด session ต่อไม่สำเร็จ: ', 'claude --bg --resume failed: '],
+  ['เปิด session ต่อไม่สำเร็จ: ', 'could not resume the session: '],
   ['เพดาน quota ต้องเป็น 5–95%', 'quota limit must be 5–95%'],
   ['ต้องบอกว่าให้แก้อะไรในข้อ ', 'say what to change in item '],
   ['จบการทำงานโดยไม่บอกเหตุผล', 'it exited without saying why'],

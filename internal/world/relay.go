@@ -24,7 +24,9 @@ package world
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -43,8 +45,13 @@ func (ss *Session) reachable() bool {
 
 func (c *Collector) decideMessage(ss *Session) {
 	// a finished session is not reachable, but a message wakes it (WakeSession)
-	ss.Resumable = c.wakeable(ss)
+	why := c.whyNotWakeable(ss)
+	ss.Resumable = why == ""
 	if !ss.reachable() {
+		// one that cannot be woken says why, for the composer to show
+		if !ss.Live && why != "" && ss.MessageBlocked == "" {
+			ss.MessageBlocked = why
+		}
 		return
 	}
 	switch {
@@ -175,9 +182,33 @@ func (c *Collector) RenameInCLI(ctx context.Context, id, name string) (string, e
 // may start again: the conditions ResumeSession checks, minus its admin-only
 // route. Protection is not known here; the message route checks it.
 func (c *Collector) wakeable(ss *Session) bool {
-	return !ss.Live && ss.RuntimeType == "claudeCode" && ss.home == c.serviceHome() &&
-		ss.Cwd != "" && !ss.ReadOnly && sessionUUIDRE.MatchString(ss.SessionID) &&
-		!sdkStarted(ss)
+	return c.whyNotWakeable(ss) == ""
+}
+
+// startNew is what a finished session that cannot be resumed points to instead.
+const startNew = " — กด + เปิด session เพื่อเริ่มงานใหม่"
+
+// whyNotWakeable is "" for a session wakeable names, and otherwise why not, in
+// words the operator can act on: it is shown in the composer of a finished
+// session (decideMessage). It never names the plumbing (tmux, agcmd).
+func (c *Collector) whyNotWakeable(ss *Session) string {
+	switch {
+	case ss.Live:
+		return "session นี้ยังทำงานอยู่"
+	case ss.RuntimeType != "claudeCode":
+		return "session นี้จบแล้ว และเปิดต่อจากเว็บได้เฉพาะ session ของ Claude Code" + startNew
+	case ss.ReadOnly:
+		return "session นี้ดูได้อย่างเดียว"
+	case ss.home != c.serviceHome():
+		return "session นี้จบแล้ว และเป็นของผู้ใช้อื่นในเครื่อง จึงเปิดต่อจากที่นี่ไม่ได้" + startNew
+	case ss.Cwd == "":
+		return "session นี้จบแล้ว และไม่รู้ว่าเคยทำงานในโฟลเดอร์ไหน จึงเปิดต่อไม่ได้" + startNew
+	case !sessionUUIDRE.MatchString(ss.SessionID):
+		return "session นี้จบแล้ว และรหัสของมันเปิดต่อไม่ได้" + startNew
+	case sdkStarted(ss):
+		return "session นี้จบแล้ว และโปรแกรมเปิดขึ้นเอง (Agent SDK) ไม่ใช่ agent ที่คนเปิด จึงเปิดต่อไม่ได้" + startNew
+	}
+	return ""
 }
 
 // sdkStarted: a program started this session with the Agent SDK (for example a
@@ -260,7 +291,7 @@ func (c *Collector) WakeSession(ctx context.Context, id string) (bool, error) {
 			break
 		}
 	}
-	return false, &APIError{504, "AIAGENT_WAKE_TIMEOUT", "ปลุก session ไม่ทันใน 20 วินาที ยังไม่ได้ส่งข้อความ ลองส่งอีกครั้ง"}
+	return false, &APIError{statusShown, "AIAGENT_WAKE_TIMEOUT", "ปลุก session ไม่ทันใน 20 วินาที ยังไม่ได้ส่งข้อความ ลองส่งอีกครั้ง"}
 }
 
 // waitRound waits one wake poll; false when the context ends first.
@@ -346,11 +377,15 @@ func (c *Collector) wakeInBackground(ctx context.Context, ss *Session, dir strin
 	defer cancel()
 	out, err := c.runIn(cctx, dir, "", c.ClaudeBin(), "--bg", "--resume", ss.SessionID)
 	if err != nil {
-		return &APIError{502, "AIAGENT_RESUME_FAILED", "เปิด session ต่อไม่สำเร็จ: " + attachReason(out+"\n"+err.Error())}
+		why := attachReason(cliStderr(err) + "\n" + out + "\n" + err.Error())
+		if cctx.Err() == context.DeadlineExceeded {
+			why = "Claude Code ไม่ตอบภายใน 30 วินาที"
+		}
+		return &APIError{statusShown, "AIAGENT_RESUME_FAILED", "เปิด session ต่อไม่สำเร็จ: " + why}
 	}
 	m := backgrounded.FindStringSubmatch(out)
 	if m == nil {
-		return &APIError{502, "AIAGENT_RESUME_FAILED", "เปิด session ต่อแล้วแต่ไม่รู้ว่าเป็นงานไหน: " + attachReason(out)}
+		return &APIError{statusShown, "AIAGENT_RESUME_FAILED", "เปิด session ต่อแล้วแต่ไม่รู้ว่าเป็นงานไหน: " + attachReason(out)}
 	}
 	if m[1] != ss.jobShort() {
 		_, _ = c.Runner.Run(cctx, c.ClaudeBin(), "stop", m[1])
@@ -358,6 +393,23 @@ func (c *Collector) wakeInBackground(ctx context.Context, ss *Session, dir strin
 		return ErrConflict("session นี้เปิดอยู่ใน Claude Code อีกที่ (เทอร์มินัลหรือ VS Code) จึงทำต่อจากที่นี่ไม่ได้ ให้ปิดที่นั่นก่อน หรือส่งจากที่นั่น")
 	}
 	return nil
+}
+
+// statusShown is the status of a failure whose message the operator must
+// read. Not 502 or 504: a proxy in front (Cloudflare on ata-core) may answer
+// those with a page of its own, and the web was left with "HTTP 502" (owner,
+// 2026-12-03: Resume failed and said nothing else).
+const statusShown = 500
+
+// cliStderr is what a failed command wrote on stderr. exec's Output keeps it
+// on the error, whose message is only "exit status 1": without this a resume
+// that the CLI refused said nothing about why.
+func cliStderr(err error) string {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return string(ee.Stderr)
+	}
+	return ""
 }
 
 // resumeDir is where --resume must run: the folder the transcript is filed

@@ -122,6 +122,10 @@ type Session struct {
 	// wakes first (relay.go WakeSession). True only while the session is not
 	// Live and the message route may start it; omitted otherwise.
 	Resumable bool `json:"resumable,omitempty"`
+	// ResumeFirst: for the admin only, a finished session that would be
+	// Resumable but is protected. A message never wakes it; POST
+	// /sessions/:id/resume does, and then it takes messages.
+	ResumeFirst bool `json:"resumeFirst,omitempty"`
 	// entrypoint is how a Claude Code session was started ("cli", "sdk-ts", ...),
 	// read from its transcript; empty when the transcript does not say.
 	entrypoint string
