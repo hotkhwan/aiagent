@@ -136,7 +136,9 @@ func (c *Collector) jobDoing(s *Session) *JobDoing {
 	if s.Kind != "bg" || s.home == "" || len(s.SessionID) < 8 {
 		return nil
 	}
-	path := filepath.Join(s.home, ".claude", "jobs", shortID(s.SessionID), "timeline.jsonl")
+	// by the job id: a job whose conversation moved on writes a session id
+	// whose first eight characters name no job
+	path := filepath.Join(s.home, ".claude", "jobs", s.jobShort(), "timeline.jsonl")
 	fi, err := os.Stat(path)
 	if err != nil || c.now().Sub(fi.ModTime()) > jobDoingFresh {
 		return nil
