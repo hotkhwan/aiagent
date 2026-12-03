@@ -3,6 +3,14 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.12.0 (2026-12-03)
+
+- fix(jobs): "New job (tracked)" with a provider and no running agent of it now opens a new session, also in a workspace folder that is not a git repository (then without a worktree). When it still cannot, the message says the real reason and the next step instead of only "no configured … workspace has a running agent". A folder the service may not write (e.g. systemd ProtectSystem) is named with the setting to add.
+- fix(web): choosing a provider in the composer always sends a new job, so the "Provider routing is for new jobs (mission) only" dead end is gone.
+- fix(web): Evening Brief "Changed today" shows the task cards instead of "[object HTMLDivElement]".
+- feat(usage): Claude Code sub-agents' tokens are counted in the usage ledger, once, under the sub-agent's own model and never twice with the parent session.
+- test: a browser regression test for the web Evening Brief (`go test -tags browser -run TestBriefInBrowser ./internal/world/`, needs Chrome).
+
 ## v1.11.2 (2026-12-03)
 
 - fix(phone): an admin's phone can open a new agent session (the app's New session screen) and a browser signed in by a phone can send "New job (tracked)"; both got "ทำจากโทรศัพท์ไม่ได้" (`AIAGENT_DEVICE_FORBIDDEN`). A user's phone is still refused.
