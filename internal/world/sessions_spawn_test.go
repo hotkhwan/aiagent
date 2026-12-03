@@ -243,8 +243,11 @@ func TestCreateSessionSecurityGates(t *testing.T) {
 	if code, _, _ := e.do(t, "POST", apiPrefix+"/sessions", user, `{"provider":"codex"}`); code != 403 {
 		t.Fatalf("user token = %d, want 403", code)
 	}
-	if code, _, _ := e.do(t, "POST", apiPrefix+"/sessions", phone, `{"provider":"codex"}`); code != 403 {
-		t.Fatalf("phone token = %d, want 403", code)
+	// an admin's phone may open a session (owner, 2026-12-03: the app's New
+	// session screen); the gate must not refuse it. A user's phone is still
+	// refused (TestAdminPhoneMayOpenSessionsAndJobs).
+	if _, _, raw := e.do(t, "POST", apiPrefix+"/sessions", phone, `{"provider":"codex"}`); strings.Contains(raw, "AIAGENT_DEVICE_FORBIDDEN") {
+		t.Fatalf("admin phone token refused by the device gate: %s", raw)
 	}
 	e.svc.lastWrite = time.Time{}
 	if code, _, _ := e.do(t, "POST", apiPrefix+"/sessions", admin, `{"provider":"llama"}`); code != 400 {
