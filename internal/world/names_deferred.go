@@ -117,13 +117,12 @@ func (s *Service) applyDeferredRename(ctx context.Context, id string) {
 func (s *Service) applyDeferred(ctx context.Context, only string) {
 	s.renames.mu.Lock()
 	defer s.renames.mu.Unlock()
-	waiting := map[string]nameAlias{}
-	for id, a := range s.loadNames() {
-		if a.Pending && (only == "" || id == only) {
-			waiting[id] = a
-		}
+	names := s.loadNames()
+	waiting := false
+	for _, a := range names {
+		waiting = waiting || a.Pending
 	}
-	if len(waiting) == 0 {
+	if !waiting {
 		return
 	}
 	if only != "" {
@@ -133,18 +132,22 @@ func (s *Service) applyDeferred(ctx context.Context, only string) {
 	now := s.Collector.now()
 	for i := range sessions {
 		ss := &sessions[i]
-		a, ok := waiting[ss.SessionID]
-		if !ok {
+		if only != "" && ss.SessionID != only {
+			continue
+		}
+		// under its own id, or under the job it belongs to (names.go lookup)
+		key, a, ok := names.lookup(ss)
+		if !ok || !a.Pending {
 			continue
 		}
 		cli := ss.DisplayName // the CLI's own name: no alias is applied here
 		switch {
 		case a.Over != "" && a.Over != cli:
 			// renamed in the CLI since: that is newer, and it wins
-			s.settleRename(ss.SessionID, a.Alias, a.Over)
+			s.settleRename(key, a.Alias, a.Over)
 			continue
 		case cli == a.Alias:
-			s.settleRename(ss.SessionID, a.Alias, cli)
+			s.settleRename(key, a.Alias, cli)
 			continue
 		case !readyForRename(ss):
 			continue
@@ -159,7 +162,7 @@ func (s *Service) applyDeferred(ctx context.Context, only string) {
 			continue
 		}
 		delete(s.renames.retry, ss.SessionID)
-		s.settleRename(ss.SessionID, a.Alias, cli)
+		s.settleRename(key, a.Alias, cli)
 	}
 }
 
@@ -202,7 +205,7 @@ func (s *Service) settleRename(id, alias, over string) {
 	if !ok || !a.Pending || a.Alias != alias {
 		return
 	}
-	names[id] = nameAlias{Alias: alias, Over: over}
+	names[id] = nameAlias{Alias: alias, Over: over, Job: a.Job}
 	if s.saveNames(names) == nil {
 		s.Collector.invalidate()
 	}
