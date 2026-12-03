@@ -82,6 +82,13 @@ export const BUDGET_BYTES = 4 * 1024 * 1024;
 export const SERVER_BUDGET_FRAMES = BUDGET_FRAMES * MAX_DEVICES;
 export const SERVER_BUDGET_BYTES = BUDGET_BYTES * MAX_DEVICES;
 export const CLOSE_OVER_BUDGET = 1013;
+/**
+ * Bytes allowed to wait unsent for one device (16 full frames, the Go client's per-connection
+ * queue). The window budget alone lets a peer that never reads collect 4 MiB every window, so
+ * when the runtime reports `bufferedAmount` the relay also closes a socket whose queue is over this.
+ */
+export const MAX_QUEUED = 16 * MAX_FRAME;
+export const SERVER_MAX_QUEUED = MAX_QUEUED * MAX_DEVICES;
 
 export type Window = { start: number; frames: number; bytes: number };
 

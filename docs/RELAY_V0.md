@@ -78,19 +78,27 @@ inserting a 5 ms timer there: 12 of 12 were accepted.
 
 ### Flood budget
 
-The relay cannot ask the runtime how much a slow peer has queued: the type
-`WebSocket.bufferedAmount` exists in `@cloudflare/workers-types`, but on a
-socket accepted by the Durable Object it is `undefined` in the local workerd
-used by the tests (compatibility date 2026-08-01), and Cloudflare documents
-no per-socket send buffer limit. So the relay counts what it forwards instead,
-per socket and direction, in a fixed 10 s window kept in the socket
-attachment (it survives hibernation):
+Two bounds, because the runtime cannot be relied on to report a slow peer.
+`WebSocket.bufferedAmount` is in `@cloudflare/workers-types`, but on a socket
+accepted by the Durable Object it was `undefined` in the workerd under
+`@cloudflare/vitest-pool-workers` 0.22.0 (miniflare 5.20260815.0-alpha) and is a climbing number
+in workerd 1.20261129.1 (under `@cloudflare/vitest-plugin` 1.10.2), both at
+compatibility date 2026-08-01. Cloudflare documents no per-socket send buffer
+limit, and what production reports was not measured.
+
+1. Always: the relay counts what it forwards, per socket and direction, in a
+   fixed 10 s window kept in the socket attachment (it survives hibernation):
 
 | Socket, direction | Budget per 10 s | Over budget |
 | --- | --- | --- |
 | Device to relay (`up`) | 256 frames or 4 MiB | that device closes with 1013 |
 | Relay to device, from the server (`down`) | 256 frames or 4 MiB | that device closes with 1013 |
 | Server to relay (`up`, binary and control text) | 2048 frames or 32 MiB (8 devices x the device budget) | the server closes with 1013 |
+
+2. When `bufferedAmount` is a number: before forwarding, a device with more
+   than 1 MiB (`MAX_QUEUED`, 16 full frames) waiting, or the server with more
+   than 8 MiB, is closed with 1013 and the frame dropped. The window alone
+   would let a peer that never reads collect 4 MiB every 10 s without end.
 
 The frame that goes over, and every later frame in the same window, is
 dropped, not forwarded. The server is told `{"op":"closed"}` for a device
@@ -104,9 +112,9 @@ is about 25 frames per second per device, far above an interactive echo; 4 MiB
 per 10 s is 64 full 64 KiB frames, about 400 KiB/s per device. The server
 budget is the sum of 8 devices: it trips only if the server sends more than
 all 8 devices could each take (control text and frames for unknown connIds
-count too). The Go client queue (16 frames per connection) stays
-the first limit on the home server side. Raise the numbers only with a
-measurement from a real relay.
+count too). The 1 MiB queue cap matches the Go client's own queue of 16
+frames per connection, which stays the first limit on the home server side.
+Raise the numbers only with a measurement from a real relay.
 
 ## Local echo test
 

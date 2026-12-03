@@ -3,7 +3,7 @@
 // every other socket in the same Durable Object keeps working.
 import { describe, expect, it } from 'vitest';
 import { env, runInDurableObject } from 'cloudflare:test';
-import { BUDGET_BYTES, BUDGET_FRAMES, MAX_FRAME, SERVER_BUDGET_FRAMES } from '../src/proto';
+import { BUDGET_BYTES, BUDGET_FRAMES, MAX_FRAME, MAX_QUEUED, SERVER_BUDGET_FRAMES } from '../src/proto';
 import { Client, bytes, connectDevice, connectServer, dev, frameToServer, freshServerId } from './helpers';
 
 const nowSec = () => Math.floor(Date.now() / 1000);
@@ -68,6 +68,37 @@ describe('relay flood budget', () => {
     for (let i = 0; i < BUDGET_FRAMES + 50; i++) s.ws.send(frameToServer(c1, new Uint8Array([1])));
     expect((await d1.waitClosed()).code).toBe(1013);
     expect(d1.inbox.length).toBeLessThanOrEqual(BUDGET_FRAMES);
+    await secondDeviceWorks(s, d2, c2);
+  });
+
+  it('a device that does not read is closed with 1013 once MAX_QUEUED bytes wait for it, inside the window budget', async () => {
+    const { id, s, c1, d2, c2 } = await room();
+    // A third device whose end is never read while the server sends to it.
+    s.ws.send(JSON.stringify({ op: 'allow', devices: [dev(1), dev(2), dev(3)] }));
+    let d3: Client | undefined;
+    await expect.poll(async () => {
+      const r = await connectDevice(id, dev(3));
+      d3 = r.c;
+      return r.res.status;
+    }).toBe(101);
+    const c3 = (await s.nextJson()).conn as number;
+    expect(c3).not.toBe(c1);
+    const stub = env.RELAY.get(env.RELAY.idFromName(id));
+    // Stall the reader: the DO side queues while the test does not yield to the client.
+    const frames = Math.floor(BUDGET_BYTES / MAX_FRAME) - 1; // inside the 4 MiB window budget
+    const state = await runInDurableObject(stub, async (room, st) => {
+      const server = st.getWebSockets('server').find((w) => (w.deserializeAttachment() as { gen: number }).gen > 0)!;
+      for (let i = 0; i < frames; i++) await room.webSocketMessage(server, frameToServer(c3, new Uint8Array(MAX_FRAME)));
+      const w = st.getWebSockets(`c${c3}`)[0];
+      return { readyState: w.readyState, queued: (w as unknown as { bufferedAmount?: number }).bufferedAmount };
+    });
+    // This check needs a runtime that reports bufferedAmount (workerd 1.20261129.1 does; the one
+    // under vitest-pool-workers 0.22.0 did not). Elsewhere only the window budget applies.
+    expect(typeof state.queued).toBe('number');
+    expect(MAX_QUEUED).toBeLessThan(frames * MAX_FRAME);
+    expect(state.readyState).not.toBe(WebSocket.OPEN);
+    expect((await d3!.waitClosed()).code).toBe(1013);
+    expect(d3!.inbox.length).toBeLessThan(frames);
     await secondDeviceWorks(s, d2, c2);
   });
 

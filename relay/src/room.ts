@@ -9,9 +9,11 @@ import {
   MAX_CONTROL,
   MAX_DEVICES,
   MAX_FRAME,
+  MAX_QUEUED,
   NOSERVER,
   SERVER_BUDGET_BYTES,
   SERVER_BUDGET_FRAMES,
+  SERVER_MAX_QUEUED,
   type Attachment,
   charge,
   isHash,
@@ -52,11 +54,21 @@ const SERVER_LIMITS = { frames: SERVER_BUDGET_FRAMES, bytes: SERVER_BUDGET_BYTES
  * Returns true when the frame may be forwarded.
  */
 function withinBudget(ws: WebSocket, a: Attachment, dir: 'up' | 'down', bytes: number): boolean {
-  const r = charge(dir === 'up' ? a.up : a.role === 'device' ? a.down : undefined, Date.now(), bytes,
-    a.role === 'server' ? SERVER_LIMITS : DEVICE_LIMITS);
+  const limits = a.role === 'server' ? SERVER_LIMITS : DEVICE_LIMITS;
+  const r = charge(dir === 'up' ? a.up : a.role === 'device' ? a.down : undefined, Date.now(), bytes, limits);
   ws.serializeAttachment({ ...a, [dir]: r.w } satisfies Attachment);
   if (!r.ok) safeClose(ws, CLOSE_OVER_BUDGET, 'over budget');
   return r.ok;
+}
+
+/**
+ * Sends to a peer unless more than `cap` bytes already wait for it; then the peer is closed with
+ * 1013 and the frame dropped. Runtimes that do not report `bufferedAmount` rely on the window only.
+ */
+function relayTo(ws: WebSocket, data: ArrayBuffer, cap: number) {
+  const queued: unknown = ws.bufferedAmount;
+  if (typeof queued === 'number' && queued + data.byteLength > cap) return safeClose(ws, CLOSE_OVER_BUDGET, 'peer too slow');
+  safeSend(ws, data);
 }
 
 const sizeOf = (m: string | ArrayBuffer) => (typeof m === 'string' ? m.length : m.byteLength);
@@ -169,7 +181,7 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
     if (message.byteLength > MAX_FRAME) return safeClose(ws, 1009, 'frame too big');
     const server = await this.server();
     if (!server) return safeSend(ws, NOSERVER);
-    safeSend(server, prefixFrame(connId, message));
+    relayTo(server, prefixFrame(connId, message), SERVER_MAX_QUEUED);
   }
 
   private async fromServer(ws: WebSocket, message: string | ArrayBuffer) {
@@ -192,7 +204,7 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
     // A slow or flooded device is closed on its own; the server and other devices are untouched.
     const ta = attachmentOf(target);
     if (ta && !withinBudget(target, ta, 'down', f.payload.byteLength)) return;
-    safeSend(target, f.payload);
+    relayTo(target, f.payload, MAX_QUEUED);
   }
 
   async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
