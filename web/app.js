@@ -6044,7 +6044,7 @@ function briefBody (d) {
       missions.length ? missions.map(m => h('div', { class: 'card briefRow' }, h('b', null, m.missionId || '—'),
         h('small', { class: 'note' }, Object.keys(m.counts).map(k => (briefStatusLabel[k] || k) + ' ' + m.counts[k]).join(' · '))))
         : none(tr('ไม่มีภารกิจ')),
-      (d.changedToday || []).length ? [h('small', { class: 'note' }, tr('เปลี่ยนวันนี้')), d.changedToday.map(t => briefTaskRow(t, false))] : null),
+      (d.changedToday || []).length ? [h('small', { class: 'note' }, tr('เปลี่ยนวันนี้')), ...d.changedToday.map(t => briefTaskRow(t, false))] : null),
     h('section', { class: 'briefSec' }, h('h3', null, tr('งานที่ยืนยันหลักฐานแล้ว')),
       (d.verified || []).length ? d.verified.map(t => briefTaskRow(t, true)) : none(tr('ยังไม่มีงานที่ยืนยันหลักฐาน'))),
     h('section', { class: 'briefSec' }, h('h3', null, tr('รอตัดสินใจ / ติดขัด / ไม่สำเร็จ')),
