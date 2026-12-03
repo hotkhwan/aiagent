@@ -740,7 +740,7 @@ func (c *Collector) relaySend(ctx context.Context, ss *Session, message string) 
 				}
 				woken = true
 			}
-			argv := []string{"new-session", "-d", "-s", name, "-x", "220", "-y", "50"}
+			argv := []string{"new-session", "-d", "-s", name, "-x", strconv.Itoa(relayCols), "-y", strconv.Itoa(relayRows)}
 			if dir != "" {
 				argv = append(argv, "-c", dir)
 				c.trustFolder(dir)
@@ -758,13 +758,9 @@ func (c *Collector) relaySend(ctx context.Context, ss *Session, message string) 
 			// something it was never doing.
 			_, _ = c.tmux(ctx, "set-option", "-w", "-t", "="+name+":", "remain-on-exit", "on")
 		}
-		// pin the pane size: with tmux's default window-size a smaller client
-		// (or a resize) can shrink the pane until Claude's input box is no
-		// longer drawn, and the relay then never sees the prompt
-		// window-size is a window option: target the session's window ("=name:"),
-		// a bare "=name" is rejected as "no such window" and the size reverts
-		_, _ = c.tmux(ctx, "set-option", "-w", "-t", "="+name+":", "window-size", "manual")
-		_, _ = c.tmux(ctx, "resize-window", "-t", "="+name+":", "-x", "220", "-y", "50")
+		// pin the pane size: a pane shorter than the job's screen loses the
+		// input box at its bottom, and the relay then never sees the prompt
+		c.pinRelaySize(ctx, "="+name+":")
 		ready, why := c.relayWait(ctx, name, dir)
 		if ready {
 			reason = ""
