@@ -259,7 +259,7 @@ func (s *Service) auditTrust(dir string, changed []string, err error) {
 	if err != nil {
 		log.Printf("trusted roots: could not mark %s trusted: %v", dir, err)
 	} else {
-		log.Printf("trusted roots: marked trusted for Claude Code: %s", strings.Join(changed, ", "))
+		log.Printf("trusted roots: marked trusted for the agent CLI: %s", strings.Join(changed, ", "))
 	}
 	if s.Auditor == nil {
 		return

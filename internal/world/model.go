@@ -190,6 +190,31 @@ type Workspace struct {
 	LastActivity *time.Time `json:"lastActivity,omitempty"`
 }
 
+// EndedSession is a session this service opened (+ New session, or a
+// mission's fallback) whose agent is no longer running. It stays listed, with
+// what the user knows it by and how it ended, until the user removes it: a
+// session that simply vanished left the owner nothing to go on.
+type EndedSession struct {
+	SessionID   string `json:"sessionId"`
+	DisplayName string `json:"displayName"`
+	Provider    string `json:"provider"` // claude | codex | agy
+	Model       string `json:"model,omitempty"`
+	Workspace   string `json:"workspace"`
+	WorkDir     string `json:"workDir"`
+	Branch      string `json:"branch,omitempty"`
+	TmuxSession string `json:"tmuxSession"` // for Details only, never the label
+	// ExitStatus is tmux's #{pane_dead_status}; nil when tmux did not say.
+	ExitStatus *int `json:"exitStatus,omitempty"`
+	// Gone: the tmux session itself no longer exists (a reboot, a tmux
+	// server restart, or a session opened before panes were kept), so
+	// there is no screen to read.
+	Gone bool `json:"gone"`
+	// Command is what the pane runs when it is alive but not an agent.
+	Command   string     `json:"command,omitempty"`
+	LastLines []string   `json:"lastLines,omitempty"`
+	StartedAt *time.Time `json:"startedAt,omitempty"`
+}
+
 // Quota is one provider allowance reading. Confidence is "actual" only when
 // the provider itself reported it; otherwise "unknown" or "stale" and the
 // percent fields stay nil — never estimated.
@@ -229,8 +254,10 @@ type Snapshot struct {
 	Sessions    []Session   `json:"sessions"`
 	Runs        []Run       `json:"runs"`
 	Workspaces  []Workspace `json:"workspaces"`
-	Quotas      []Quota     `json:"quotas"`
-	Warnings    []string    `json:"warnings"`
+	// EndedSessions are spawned sessions whose agent has stopped.
+	EndedSessions []EndedSession `json:"endedSessions"`
+	Quotas        []Quota        `json:"quotas"`
+	Warnings      []string       `json:"warnings"`
 	// Pending is what the web asked to send to an agent that was busy; the
 	// service types each one in as soon as its session is free (outbox.go).
 	Pending []Pending `json:"pending,omitempty"`

@@ -68,6 +68,10 @@ type tmuxState struct {
 	agentCmd map[string]string
 	agentPid map[string]int
 	agentCwd map[string]string
+	// paneDead: the agent's pane outlived its process (remain-on-exit);
+	// deadStatus is how it exited, when tmux says.
+	paneDead   map[string]bool
+	deadStatus map[string]string
 }
 
 // agentCommands are the pane commands text may be typed into. It is an
@@ -146,7 +150,7 @@ func PaneAgent(ctx context.Context, r Runner, procRoot, cmd string, panePid int)
 }
 
 func (c *Collector) readTmux(ctx context.Context) tmuxState {
-	st := tmuxState{sessions: map[string]time.Time{}, agentCmd: map[string]string{}, agentPid: map[string]int{}, agentCwd: map[string]string{}}
+	st := tmuxState{sessions: map[string]time.Time{}, agentCmd: map[string]string{}, agentPid: map[string]int{}, agentCwd: map[string]string{}, paneDead: map[string]bool{}, deadStatus: map[string]string{}}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	out, err := c.Runner.Run(ctx, c.TmuxPath, "list-sessions", "-F", "#{session_name}\t#{session_activity}")
@@ -164,7 +168,7 @@ func (c *Collector) readTmux(ctx context.Context) tmuxState {
 		}
 		st.sessions[parts[0]] = at
 	}
-	out, err = c.Runner.Run(ctx, c.TmuxPath, "list-panes", "-a", "-F", "#{session_name}\t#{window_name}\t#{pane_active}\t#{pane_current_command}\t#{pane_pid}\t#{pane_current_path}")
+	out, err = c.Runner.Run(ctx, c.TmuxPath, "list-panes", "-a", "-F", "#{session_name}\t#{window_name}\t#{pane_active}\t#{pane_current_command}\t#{pane_pid}\t#{pane_current_path}\t#{pane_dead}\t#{pane_dead_status}")
 	if err != nil {
 		return st
 	}
@@ -185,6 +189,12 @@ func (c *Collector) readTmux(ctx context.Context) tmuxState {
 		}
 		if len(p) > 5 && p[5] != "" {
 			st.agentCwd[key] = p[5]
+		}
+		if len(p) > 6 && p[6] == "1" {
+			st.paneDead[key] = true
+			if len(p) > 7 {
+				st.deadStatus[key] = strings.TrimSpace(p[7])
+			}
 		}
 	}
 	// A node pane is named by what it runs, so everything that asks whether a
