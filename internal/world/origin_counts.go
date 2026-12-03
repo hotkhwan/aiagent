@@ -15,6 +15,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -152,6 +153,9 @@ func (c *originCounts) Add(id, origin string) {
 	if c == nil || id == "" || (origin != originHuman && origin != originPM) {
 		return
 	}
+	// The id may be fiber's c.Params("id"), a string over the request buffer
+	// that the next request overwrites. A map key must own its bytes.
+	id = strings.Clone(id)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e := c.entries[id]
@@ -202,7 +206,7 @@ func (c *originCounts) saveLoop() {
 		}
 		c.dirty = false
 		c.pruneLocked(originNow())
-		b, err := json.MarshalIndent(originFile{Sessions: c.entries, DispatchOffset: c.offset, DispatchLastT: c.lastT}, "", "  ")
+		b, err := marshalOriginFile(originFile{Sessions: c.entries, DispatchOffset: c.offset, DispatchLastT: c.lastT})
 		c.mu.Unlock()
 		if err == nil {
 			err = writeAtomicFile(c.path, b)
@@ -211,6 +215,21 @@ func (c *originCounts) saveLoop() {
 			log.Printf("origin counts: write: %v", err)
 		}
 	}
+}
+
+// originMarshal encodes origin-counts.json. Tests replace it.
+var originMarshal = func(v any) ([]byte, error) { return json.MarshalIndent(v, "", "  ") }
+
+// marshalOriginFile encodes the file and turns a panic in the encoder into an
+// error: a save runs on its own goroutine, where a panic would end the whole
+// service, and the counts are not worth that.
+func marshalOriginFile(f originFile) (b []byte, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			b, err = nil, fmt.Errorf("encode panicked: %v", r)
+		}
+	}()
+	return originMarshal(f)
 }
 
 // writeAtomicFile replaces the file through a temp file in the same directory,
