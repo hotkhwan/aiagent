@@ -82,6 +82,9 @@ func (c *Collector) mergeDaemon(ctx context.Context, sessions []Session) []Sessi
 		if e.Kind != "background" || e.SessionID == "" {
 			continue
 		}
+		// a job with no process is reported under its first session id
+		// (jobsession.go); it is the session it writes now
+		e.SessionID = currentJobSession(home, e.ID, e.SessionID)
 		i, ok := index[e.SessionID]
 		// a running process behind it: the registry found it alive
 		hasProcess := ok && sessions[i].Live && sessions[i].LiveEvidence != "claudeDaemon"
