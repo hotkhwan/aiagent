@@ -9,7 +9,8 @@ import (
 func resumeCalls(e *env) []string {
 	var got []string
 	for _, c := range e.runner.callsTo("tmux") {
-		if c[0] == "new-session" {
+		// the wake's own pane runs `claude --bg` and ends; it holds nothing
+		if c[0] == "new-session" && !isWake(c) {
 			got = append(got, strings.Join(c, " "))
 		}
 	}
