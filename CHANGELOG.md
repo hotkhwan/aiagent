@@ -3,6 +3,11 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.12.2 (2026-12-03)
+
+- fix(service): the service no longer crashes while saving the per-session command counts. A session id taken from a request kept pointing into a reused request buffer, so a later request could change a map key under the encoder ("reflect.Value.Set on zero Value"). Ids are copied, request strings are immutable for every handler, and a failed save is logged instead of taking the process down.
+- fix(sessions): programs that drive Claude Code through the Agent SDK (for example claude-mem's observers, names like "563-68") are no longer listed as live agents; the web could neither talk to nor stop them.
+
 ## v1.12.1 (2026-12-03)
 
 - fix(phone): a browser signed in with the admin's phone can now choose an answer in an agent's menu, Set as admin, Make PM and use the PM chat, the Job board and run actions, and see the header token count; they all said "ทำจากโทรศัพท์ไม่ได้". Machine settings (vault, updates, policy, accounts, environments, CLIs, rooms), pairing new phones and deleting tasks still need the admin's own token on the web.
