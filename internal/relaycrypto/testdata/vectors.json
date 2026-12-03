@@ -1,0 +1,71 @@
+{
+  "comment": "aiagent relay E2EE PROTOTYPE vectors (NOT reviewed). All byte fields are lowercase hex. Noise per noiseprotocol.org rev 34; psk placement 2; empty handshake payloads; transport AD empty. sas = decimal(uint64_be(SHA-256(sasLabel || handshakeHash)[0:8]) mod 1000000), zero-padded to 6. serverId = lowercase(base32_nopad(SHA-256(serverStaticPublic)))[0:26]; deviceHash = hex(SHA-256(deviceStaticPublic)). prologue = 'aiagent-relay-v1' || 0x00 || serverId. Regenerate: go test ./internal/relaycrypto -run TestVectors -update",
+  "serverStaticPrivate": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+  "serverStaticPublic": "07a37cbc142093c8b755dc1b10e86cb426374ad16aa853ed0bdfc0b2b86d1c7c",
+  "serverEd25519Seed": "2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40",
+  "serverEd25519Public": "e7f162a10bec559afea195e4dce84b69568d5d2cb0963eb446c0685e2b17f2f0",
+  "serverId": "vkup75ydwufsff7u63qtkchxeq",
+  "deviceStaticPrivate": "4142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f60",
+  "deviceStaticPublic": "64b101b1d0be5a8704bd078f9895001fc03e8e9f9522f188dd128d9846d48466",
+  "deviceHash": "bc841db8fea3efd84555a7f8eeb925033c90c9d5034b1a4c48a6c87de3c0ebde",
+  "prologue": "61696167656e742d72656c61792d763100766b7570373579647775667366663775363371746b6368786571",
+  "sasLabel": "61696167656e742d72656c61792d7361732d763100",
+  "pairConfirmPlaintext": "61696167656e742d706169722d636f6e6669726d2d7631",
+  "pairing": {
+    "protocol": "Noise_IKpsk2_25519_ChaChaPoly_SHA256",
+    "psk": "6162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f80",
+    "initiatorEphemeralPrivate": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    "responderEphemeralPrivate": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+    "message1": "c306fb0ef2bf8b7f93bad98155fa37daec74db0c4cbeda6c6f1dba9d36558252e354f7ca5de4f24f4297a8d1a9c65327ef79b31315b0e217345524c21e99557c57e9a46c56dbaddf6ecc83ed2dc53e66895a8c3c20c034c0a5e4f004a5e97997",
+    "message2": "db48257e1237976a74ad8cfedca00213408fe89ac6251f1b930245f242b5c31adb58d8eafe583f0d26b081f814454d5c",
+    "handshakeHash": "d7f113f790ba4aaffa94992740d2863f1958ebd1a95b1194e1e8802f558c0909",
+    "sas": "784806",
+    "transport": [
+      {
+        "direction": "deviceToServer",
+        "plaintext": "61696167656e742d706169722d636f6e6669726d2d7631",
+        "ciphertext": "a48637ee296881a0003d835578425edde454af73c1f4e8713baa81dfbce23f3c56fefb7c3282ab"
+      },
+      {
+        "direction": "deviceToServer",
+        "plaintext": "7b226964223a312c226d6574686f64223a22474554222c2270617468223a222f6170692f6865616c7468227d",
+        "ciphertext": "7a9d46344973ec48034e728d64240d5a2080e3cd35014ef221ec2071ff99847ef7ae1b3c5083c0e7b71c0c80bffb484741544b45a7735634a024eb50"
+      },
+      {
+        "direction": "serverToDevice",
+        "plaintext": "7b226964223a312c22737461747573223a3230302c22626f6479223a226f6b227d",
+        "ciphertext": "81aa74a8e681063881ad3529f7d2f292ab8148ebe6f80e67e93c422a4fd7aae77368c41ffb3fd0f05d7af94d4f0fec9e87"
+      },
+      {
+        "direction": "deviceToServer",
+        "plaintext": "7365636f6e64206672616d65",
+        "ciphertext": "50cd7010d9609589f97046039735e82078885a00c6d34b4412b85d7b"
+      }
+    ]
+  },
+  "reconnect": {
+    "protocol": "Noise_IK_25519_ChaChaPoly_SHA256",
+    "initiatorEphemeralPrivate": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+    "responderEphemeralPrivate": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+    "message1": "bfda3768f927db529fe9f0f6ee4ba469e432c93bb6fbb8ed5d04e87ed0a45d7b5c170cc96141099ba8b168e93ee4ff4feee4e221dc287227966fd3ee7a22d1813de6b371494dc4cde764663ae8e90c1894b7aadff49d2abbdd8337a660c40207",
+    "message2": "c687135f1e118c6f85eaefea7e4a840fc1f73614d16a39b2b02674ab022cc1314bcab8fe306894536441c3bd91e32876",
+    "handshakeHash": "a8b9a9ef304e5d66afef8eeca241187f05978099e8ffe6da4bb0e94f45c5c691",
+    "transport": [
+      {
+        "direction": "deviceToServer",
+        "plaintext": "7b226964223a312c226d6574686f64223a22474554222c2270617468223a222f6170692f6865616c7468227d",
+        "ciphertext": "7f15d72a5a874f073eb0c08a34ee710cfe94bf906d1f78448d68a569c6e852143a438aefecb9b9ea0f5f2553b414f8114dcf8549850ab9ef3647b47f"
+      },
+      {
+        "direction": "serverToDevice",
+        "plaintext": "7b226964223a312c22737461747573223a3230302c22626f6479223a226f6b227d",
+        "ciphertext": "3e56ad4df0a09060792f9d1f611af7ee5ae1b53d20051eda69375ed870ac2950035f29492ec826e74de1b0c578146a79fc"
+      },
+      {
+        "direction": "deviceToServer",
+        "plaintext": "7365636f6e64206672616d65",
+        "ciphertext": "7e7a0eedf9f430aa82bdb1ce59064ff6762efb968d53fd89363d3363"
+      }
+    ]
+  }
+}
