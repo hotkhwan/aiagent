@@ -3,7 +3,13 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
-## v1.12.2 (2026-12-03)
+## v1.13.0 (2026-12-03)
+
+- feat(sessions): no agent session disappears silently any more. A session started from the web keeps its last screen when the agent ends and shows under "Session ที่หยุดไปแล้ว" with its name, whether it ended normally or with an exit code and its last lines, until an admin removes it. A configured workspace with no running agent shows under "Workspace ที่ไม่ได้รัน" with a hint to start it; tmux names appear only in Details.
+- fix(sessions): opening a session (also from "New job (tracked)") waits about 3 seconds and reports an error with the agent's last lines if it ended at once, instead of "ok". Codex gets its folder marked trusted in ~/.codex/config.toml first (only folders under the trusted roots, appended once, audited).
+- Includes v1.12.2, which was tagged but not published.
+
+## v1.12.2 (2026-12-03, tagged, not published)
 
 - fix(service): the service no longer crashes while saving the per-session command counts. A session id taken from a request kept pointing into a reused request buffer, so a later request could change a map key under the encoder ("reflect.Value.Set on zero Value"). Ids are copied, request strings are immutable for every handler, and a failed save is logged instead of taking the process down.
 - fix(sessions): programs that drive Claude Code through the Agent SDK (for example claude-mem's observers, names like "563-68") are no longer listed as live agents; the web could neither talk to nor stop them.
