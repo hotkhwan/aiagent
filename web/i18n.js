@@ -1220,6 +1220,7 @@ var EN = {
   'PM ยังตอบไม่เสร็จ ให้เริ่มใหม่หลังตอบเสร็จ': 'the PM is still answering; reset when it is done',
   'agent กำลังแสดงคำถามอยู่ ถ้าพิมพ์จะกลายเป็นคำตอบ — ตอบคำถามนั้นก่อนแล้วส่งใหม่': 'the agent is showing a question, and typing would answer it — answer it first, then send again',
   'agent ไม่ได้แสดงคำถามแล้ว': 'the agent is not showing a question any more',
+  'คำถามยังเปิดอยู่ แต่ส่วนล่างของคำถามล้นขอบล่างของหน้าต่าง relay จึงตอบจากเว็บไม่ได้ ให้ตอบในเทอร์มินัลที่เปิด session นี้': 'the question is still open, but its bottom runs past the relay window, so it cannot be answered from the web; answer it in the terminal that has this session open',
   'branch หลักเปลี่ยนไปหลังการตรวจ จะตรวจซ้ำก่อนปิดงาน': 'the base moved since this work was reviewed; it is verified again before it can complete',
   'provider ต้องเป็น claude หรือ agy': 'provider must be claude or agy',
   'provider ต้องเป็น claude, codex หรือ agy': 'provider must be claude, codex or agy',

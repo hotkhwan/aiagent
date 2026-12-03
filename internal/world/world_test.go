@@ -871,12 +871,12 @@ func TestSessionMessageRelayAndConversation(t *testing.T) {
 	want := []string{
 		// -c is the session's own cwd: `claude --resume`, the fallback for a
 		// finished session, reads the transcript of the project it runs in.
-		"new-session -d -s aiagent-aaaa1111 -x 220 -y 50 -c /root claude attach aaaa1111",
+		"new-session -d -s aiagent-aaaa1111 -x 220 -y 150 -c /root claude attach aaaa1111",
 		// the pane is kept after the client exits, so an attach the CLI
 		// refuses can be read back instead of looking like a busy agent
 		"set-option -w -t =aiagent-aaaa1111: remain-on-exit on",
 		"set-option -w -t =aiagent-aaaa1111: window-size manual",
-		"resize-window -t =aiagent-aaaa1111: -x 220 -y 50",
+		"resize-window -t =aiagent-aaaa1111: -x 220 -y 150",
 		"send-keys -t =aiagent-aaaa1111: -l -- สวัสดีจากเว็บ",
 		"send-keys -t =aiagent-aaaa1111: Enter",
 	}
