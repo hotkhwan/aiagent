@@ -30,8 +30,11 @@ type claudeRegistry struct {
 	ProcStart string `json:"procStart"`
 	Name      string `json:"name"`
 	Kind      string `json:"kind"`
-	Status    string `json:"status"`
-	UpdatedAt int64  `json:"updatedAt"`
+	// Entrypoint is how the process was started: "cli" for a terminal,
+	// "sdk-cli" / "sdk-ts" for a program driving Claude Code (Agent SDK).
+	Entrypoint string `json:"entrypoint"`
+	Status     string `json:"status"`
+	UpdatedAt  int64  `json:"updatedAt"`
 	// Parked is set on a terminal whose own conversation moved to the
 	// background: it now only shows other sessions.
 	Parked string `json:"parkedJobId"`
@@ -325,6 +328,12 @@ func (c *Collector) collectClaude(home, owner string, since time.Time, pt procTa
 			continue // stale registry entry: the process is gone
 		}
 		liveIDs[reg.SessionID] = true
+		// A program driving Claude Code through the Agent SDK (claude-mem's
+		// observers, for one) is not one of the owner's agents: the web cannot
+		// talk to it or stop it, and dozens of them would fill the list.
+		if strings.HasPrefix(reg.Entrypoint, "sdk") {
+			continue
+		}
 		s := Session{
 			SessionID:    reg.SessionID,
 			RuntimeType:  "claudeCode",
