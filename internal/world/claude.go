@@ -371,9 +371,10 @@ func (c *Collector) collectClaude(home, owner string, since time.Time, pt procTa
 	}
 	// history: transcripts touched since `since` that no live process owns
 	files, _ := filepath.Glob(filepath.Join(home, ".claude", "projects", "*", "*.jsonl"))
+	past := movedFrom(home)
 	for _, p := range files {
 		id := strings.TrimSuffix(filepath.Base(p), ".jsonl")
-		if liveIDs[id] {
+		if liveIDs[id] || past[strings.ToLower(id)] != "" {
 			continue
 		}
 		fi, err := os.Stat(p)
