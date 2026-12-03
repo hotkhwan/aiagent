@@ -262,7 +262,7 @@ describe('heartbeat and hibernation-safe state', () => {
       next: await state.storage.get<number>('nextConnId'),
       pair: await state.storage.get<number>('pairUntil'),
     }));
-    expect(info.server).toEqual([{ role: 'server' }]);
+    expect(info.server).toEqual([{ role: 'server', gen: 1 }]);
     expect(info.device).toEqual([{ role: 'device', connId: expect.any(Number), device: dev(1) }]);
     expect(info.next).toBeGreaterThan(info.device[0].connId);
     expect(info.pair).toBeGreaterThan(nowSec());

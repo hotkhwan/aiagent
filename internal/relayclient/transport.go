@@ -33,18 +33,24 @@ func LoadOrCreateKey(path string) (string, error) {
 		return "", fmt.Errorf("relay key: %w", err)
 	}
 	key := hex.EncodeToString(raw)
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if errors.Is(err, os.ErrExist) { // another start won the race
-		return readKey(path)
-	}
+	// Write the whole key to a temp file (0600), then hard-link it into place.
+	// The link appears complete or not at all and never replaces an existing
+	// file, so a concurrent start never reads a half-written key.
+	f, err := os.CreateTemp(filepath.Dir(path), ".relay-key-*")
 	if err != nil {
 		return "", fmt.Errorf("relay key: %w", err)
 	}
+	defer os.Remove(f.Name())
 	if _, err := f.WriteString(key + "\n"); err != nil {
 		f.Close()
 		return "", fmt.Errorf("relay key: %w", err)
 	}
 	if err := f.Close(); err != nil {
+		return "", fmt.Errorf("relay key: %w", err)
+	}
+	if err := os.Link(f.Name(), path); errors.Is(err, os.ErrExist) { // another start won the race
+		return readKey(path)
+	} else if err != nil {
 		return "", fmt.Errorf("relay key: %w", err)
 	}
 	return key, nil

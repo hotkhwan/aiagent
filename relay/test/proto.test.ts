@@ -97,7 +97,12 @@ describe('attachment (hibernation-safe state)', () => {
   it('round-trips through structured clone', () => {
     const a = { role: 'device', connId: 7, device: HASH } as const;
     expect(parseAttachment(structuredClone(a))).toEqual(a);
-    expect(parseAttachment(structuredClone({ role: 'server' }))).toEqual({ role: 'server' });
+    expect(parseAttachment(structuredClone({ role: 'server', gen: 3 }))).toEqual({ role: 'server', gen: 3 });
+  });
+  it('a server attachment without a valid generation is refused (cannot act)', () => {
+    expect(parseAttachment({ role: 'server' })).toBeNull();
+    expect(parseAttachment({ role: 'server', gen: 0 })).toBeNull();
+    expect(parseAttachment({ role: 'server', gen: 1.5 })).toBeNull();
   });
   it('rejects malformed attachments', () => {
     expect(parseAttachment(null)).toBeNull();

@@ -12,6 +12,7 @@ export interface RateLimiter {
 
 export interface Env {
   RELAY: DurableObjectNamespace<RelayRoom>;
+  /** Required. Typed optional only so a missing binding is handled (503), not crashed on. */
   CONNECT_LIMIT?: RateLimiter;
 }
 
@@ -22,16 +23,17 @@ export default {
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
       return new Response('websocket upgrade required', { status: 426 });
     }
-    if (env.CONNECT_LIMIT) {
-      const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
-      let ok = true;
-      try {
-        ok = (await env.CONNECT_LIMIT.limit({ key: ip })).success;
-      } catch {
-        ok = true; // a failing limiter must not take the relay down
-      }
-      if (!ok) return new Response('too many connections', { status: 429, headers: { 'Retry-After': '60' } });
+    // Fails closed: no per-IP limit, no Durable Object. A missing binding or a
+    // limiter error refuses the upgrade; clients retry with backoff.
+    const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+    let ok: boolean;
+    try {
+      if (!env.CONNECT_LIMIT) throw new Error('no CONNECT_LIMIT binding');
+      ok = (await env.CONNECT_LIMIT.limit({ key: ip })).success === true;
+    } catch {
+      return new Response('connection limit unavailable', { status: 503, headers: { 'Retry-After': '30' } });
     }
+    if (!ok) return new Response('too many connections', { status: 429, headers: { 'Retry-After': '60' } });
     return env.RELAY.get(env.RELAY.idFromName(route.serverId)).fetch(request);
   },
 } satisfies ExportedHandler<Env>;

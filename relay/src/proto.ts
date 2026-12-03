@@ -5,6 +5,8 @@ export const MAX_FRAME = 64 * 1024;
 export const MAX_ALLOW = 100;
 export const MAX_DEVICES = 8;
 export const MAX_PAIR_SECONDS = 600;
+/** Server control text cap, checked before JSON.parse. A full 100-entry allow list is about 6.8 KB. */
+export const MAX_CONTROL = 8 * 1024;
 
 const SERVER_ID_RE = /^[a-z2-7]{26}$/;
 const HASH_RE = /^[0-9a-f]{64}$/;
@@ -69,13 +71,16 @@ export function parseControl(text: string, nowSeconds: number): Control | null {
   }
 }
 
-export type Attachment = { role: 'server' } | { role: 'device'; connId: number; device: string };
+/** `gen` is the server generation: only the socket whose gen matches storage `serverGen` may act. */
+export type Attachment = { role: 'server'; gen: number } | { role: 'device'; connId: number; device: string };
 
 /** Validates what deserializeAttachment() returned after hibernation. */
 export function parseAttachment(raw: unknown): Attachment | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const o = raw as Record<string, unknown>;
-  if (o.role === 'server') return { role: 'server' };
+  if (o.role === 'server') {
+    return Number.isSafeInteger(o.gen) && (o.gen as number) > 0 ? { role: 'server', gen: o.gen as number } : null;
+  }
   if (o.role === 'device' && isUint32(o.connId) && isHash(o.device)) {
     return { role: 'device', connId: o.connId, device: o.device };
   }

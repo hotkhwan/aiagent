@@ -10,3 +10,10 @@ class_name = "RelayRoom"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["RelayRoom"]
+
+# The Worker refuses every upgrade without this binding (it fails closed), so the
+# tests go through a real local limiter. The limit is high so the suite never trips it.
+[[ratelimits]]
+name = "CONNECT_LIMIT"
+namespace_id = "4301"
+simple = { limit = 100000, period = 60 }
