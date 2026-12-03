@@ -3,6 +3,12 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.14.0 (2026-12-03)
+
+- feat(web): an ended session is no longer a dead end in the composer. A done background job takes work directly (Send resumes it and types the message); a pinned finished session shows one "Resume to send work" button; a session that cannot be resumed says why in plain words and points to "+ New session". tmux and agcmd are no longer mentioned to users.
+- fix(resume): Resume and wake run `claude --bg --resume` in the tmux server instead of inside the service, so they work where the service is sandboxed (systemd ProtectSystem=strict made ~/.claude and /tmp read-only and every resume failed with "exit status 1"). A failure shows the CLI's own last lines; resume and wake failures answer 500, not 502, so a proxy does not replace the reason.
+- fix(answer): answering an agent's question from the web works when its screen is taller than 50 rows; relay windows are 220x150, an open relay is resized before answering, and a question that still does not fit says so instead of "the agent is not showing a question any more".
+
 ## v1.13.0 (2026-12-03)
 
 - feat(sessions): no agent session disappears silently any more. A session started from the web keeps its last screen when the agent ends and shows under "Session ที่หยุดไปแล้ว" with its name, whether it ended normally or with an exit code and its last lines, until an admin removes it. A configured workspace with no running agent shows under "Workspace ที่ไม่ได้รัน" with a hint to start it; tmux names appear only in Details.
