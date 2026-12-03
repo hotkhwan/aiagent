@@ -21,6 +21,7 @@ package world
 import (
 	"context"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -85,7 +86,7 @@ func (c *Collector) sessionTranscript(ss *Session) string {
 // never owns the session.
 func (c *Collector) openRelay(ctx context.Context, ss *Session, name, dir string) error {
 	pane := "=" + name + ":"
-	argv := []string{"new-session", "-d", "-s", name, "-x", "220", "-y", "50"}
+	argv := []string{"new-session", "-d", "-s", name, "-x", strconv.Itoa(relayCols), "-y", strconv.Itoa(relayRows)}
 	if dir != "" {
 		argv = append(argv, "-c", dir)
 		c.trustFolder(dir)
@@ -95,9 +96,30 @@ func (c *Collector) openRelay(ctx context.Context, ss *Session, name, dir string
 		return err
 	}
 	_, _ = c.tmux(ctx, "set-option", "-w", "-t", pane, "remain-on-exit", "on")
-	_, _ = c.tmux(ctx, "set-option", "-w", "-t", pane, "window-size", "manual")
-	_, _ = c.tmux(ctx, "resize-window", "-t", pane, "-x", "220", "-y", "50")
+	c.pinRelaySize(ctx, pane)
 	return nil
+}
+
+// The relay pane's size. `claude attach` does not redraw the job at the size
+// of its own terminal: the daemon draws the screen at the size of the terminal
+// the job was started from (209x53 on ata-core, 2026-12-03) and the attach
+// client shows its top rows. A pane shorter than that screen loses the bottom
+// of it, where a dialog's key hints are, and the dialog is never seen
+// (relay_tall_test.go). The pane is made taller than any terminal a person
+// works in; the rows the daemon does not use stay blank, which every reader
+// here skips.
+const (
+	relayCols = 220
+	relayRows = 150
+)
+
+// pinRelaySize sets the relay window to relayCols x relayRows and keeps it
+// there: with tmux's default window-size a smaller client (or a resize) can
+// shrink it. window-size is a window option: the target is the session's
+// window ("=name:"); a bare "=name" is rejected and the size reverts.
+func (c *Collector) pinRelaySize(ctx context.Context, pane string) {
+	_, _ = c.tmux(ctx, "set-option", "-w", "-t", pane, "window-size", "manual")
+	_, _ = c.tmux(ctx, "resize-window", "-t", pane, "-x", strconv.Itoa(relayCols), "-y", strconv.Itoa(relayRows))
 }
 
 // relayLookBackoff is how long the snapshot leaves a job alone after opening
@@ -183,7 +205,11 @@ func (c *Collector) relayForAnswer(ctx context.Context, ss *Session, name string
 		if err := c.openRelay(ctx, ss, name, dir); err != nil {
 			return "", &APIError{502, "AIAGENT_RELAY_FAILED", "เปิด relay ไม่สำเร็จ: " + err.Error()}
 		}
+	} else {
+		// a relay opened by a send, or by an older build, may be shorter
+		c.pinRelaySize(ctx, pane)
 	}
+	cut := false
 	for i := 0; i < 40; i++ {
 		if dead, why := c.relayDead(ctx, name); dead {
 			if why == "" {
@@ -201,8 +227,24 @@ func (c *Collector) relayForAnswer(ctx context.Context, ss *Session, name string
 			return "", ErrConflict("relay อยู่ที่หน้ารายการ agent ไม่ใช่ในบทสนทนา ให้ลองตอบใหม่อีกครั้ง")
 		case onDialog(plain):
 			return pane, nil
+		case dialogCutOff(plain):
+			cut = true
 		}
 		c.sleep(400 * time.Millisecond)
 	}
+	if cut {
+		return "", ErrConflict(relayCutReason)
+	}
 	return "", ErrConflict("agent ไม่ได้แสดงคำถามแล้ว")
+}
+
+// relayCutReason: the dialog is on the relay pane but its bottom rows (the
+// key hints, "Chat about this") are not, so no key can be checked against it.
+const relayCutReason = "คำถามยังเปิดอยู่ แต่ส่วนล่างของคำถามล้นขอบล่างของหน้าต่าง relay จึงตอบจากเว็บไม่ได้ ให้ตอบในเทอร์มินัลที่เปิด session นี้"
+
+// dialogCutOff reports an AskUserQuestion dialog whose bottom is missing from
+// the screen: it reads as one once the key hints are put back under it. Only
+// an error message depends on it; no key is pressed on its word.
+func dialogCutOff(plain string) bool {
+	return parseAsk(strings.TrimRight(plain, "\n")+"\nEnter to select · ↑/↓ to navigate · Esc to cancel") != nil
 }

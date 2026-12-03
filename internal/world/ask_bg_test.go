@@ -172,7 +172,7 @@ func TestBackgroundSessionQuestionIsAnsweredThroughTheRelay(t *testing.T) {
 				}
 			}
 			want := []string{
-				"new-session -d -s aiagent-aaaa1111 -x 220 -y 50 -c /root claude attach aaaa1111",
+				"new-session -d -s aiagent-aaaa1111 -x 220 -y 150 -c /root claude attach aaaa1111",
 				"send-keys -t =aiagent-aaaa1111: Down",
 				"send-keys -t =aiagent-aaaa1111: Enter",
 			}
