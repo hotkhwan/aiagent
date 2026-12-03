@@ -36,6 +36,9 @@
 //	POST /aiagent/api/sessions/:id/stop token — claude stop <id> (own bg session)
 //	                                   or agcmd restart <ws> (CLI in a agcmd pane);
 //	                                   interactive/foreign sessions are refused
+//	POST /aiagent/api/sessions/:id/remove token (admin) — dismiss an ended
+//	                                   spawned session: kill its aiagent-ws-*
+//	                                   tmux session, drop its record
 //	POST /aiagent/api/sessions/:id/resume token — start a stopped session on its
 //	                                   own conversation, in the background
 //	                                   (claude --bg --resume); nothing typed
@@ -511,6 +514,8 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Get("/runs/:id/log", s.handleRunLog)
 	api.Post("/missions", s.handleMission)
 	api.Post("/sessions/:id/stop", s.handleStop)
+	// admin only (not in userRoutes)
+	api.Post("/sessions/:id/remove", s.handleRemoveEnded)
 	api.Post("/sessions/:id/resume", s.handleResume)
 	api.Get("/sessions/:id/messages", s.handleMessages)
 	api.Get("/sessions/:id/suggest", s.handleSuggest)
@@ -1067,6 +1072,14 @@ func (s *Service) handleStop(c fiber.Ctx) error {
 	return s.mutate(c, "aiagent.stop", []string{id}, func() (any, error) {
 		how, err := s.Collector.Stop(c.Context(), id)
 		return fiber.Map{"sessionId": id, "via": how}, err
+	})
+}
+
+// handleRemoveEnded dismisses an ended spawned session from the List.
+func (s *Service) handleRemoveEnded(c fiber.Ctx) error {
+	id := c.Params("id")
+	return s.mutate(c, "aiagent.removeEnded", []string{id}, func() (any, error) {
+		return fiber.Map{"sessionId": id}, s.Collector.RemoveEnded(c.Context(), id)
 	})
 }
 

@@ -36,6 +36,9 @@ type fakeRunner struct {
 	relayUp   bool
 	relayBusy bool // the pane shows no prompt: the agent is mid-task
 	paneDead  bool // `claude attach` refused and the pane exited
+	// deadPaneScreen is what a pane that exited (paneDead) shows when it is
+	// not a refused attach: a spawned CLI's last words.
+	deadPaneScreen string
 	// A pane left dead by an earlier attach, which the next send should replace
 	// rather than report: dead until the relay is started again.
 	paneDeadStale bool
@@ -182,6 +185,9 @@ func (f *fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte
 			}
 			if f.deadScreen != "" && f.attachRefused() {
 				return []byte(f.deadScreen + "\nPane is dead"), nil
+			}
+			if f.paneDead && f.deadPaneScreen != "" {
+				return []byte(f.deadPaneScreen + "\n\nPane is dead (status 1)"), nil
 			}
 			if f.paneDead || f.paneDeadStale || f.attachRefused() {
 				return []byte("No job matching 'aaaa1111'. Run 'claude agents' to list running sessions.\nPane is dead"), nil
