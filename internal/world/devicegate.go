@@ -31,13 +31,26 @@ var deviceRoutes = map[string][]string{
 		// the Evening Brief is read-only and admin only (userRoutes leaves it
 		// out); the task records behind it are written on the web
 		`/brief`,
+		// working with agents from a browser the phone signed in (owner,
+		// 2026-12-03): the PM chat, the Job board, run logs and the header's
+		// token count. Reading only; machine settings stay off phones.
+		`/pm`, `/tasks`, `/tasks/[A-Za-z0-9._-]+`, `/tasks/[A-Za-z0-9._-]+/review`,
+		`/runs/[A-Za-z0-9._-]+/log`, `/usage`,
 	},
 	"PUT":    {`/faces/(account|settings)`, `/faces/sessions/[A-Za-z0-9-]+`},
 	"DELETE": {`/faces/account`, `/faces/sessions/[A-Za-z0-9-]+`},
 	"POST": {
 		`/events/ticket`, `/messages`, `/uploads`, `/preview/ticket`, `/push/devices`, `/push/devices/remove`,
 		`/connect/pair/cancel`, `/connect/devices/[0-9a-f]{12}/revoke`,
-		`/sessions/[A-Za-z0-9-]+/(message|stop|name|look|answer|model|mode|resume|pending/cancel)`,
+		// keys: choosing an answer in an agent's menu; admin: the per-session
+		// admin toggle (audited, a session setting, not a machine one)
+		`/sessions/[A-Za-z0-9-]+/(message|stop|name|look|answer|model|mode|resume|pending/cancel|keys|admin)`,
+		// the PM chat and its proposals, the Job board (not deleting tasks) and
+		// agcmd runs: all of it is directing agents, which a phone already does
+		`/pm/(messages|session|reset)`, `/pm/proposals/[A-Za-z0-9._-]+/(confirm|dismiss)`,
+		`/tasks`, `/tasks/[A-Za-z0-9._-]+/(transition|dispatch|advisory)`,
+		`/tasks/[A-Za-z0-9._-]+/attempts/[A-Za-z0-9._-]+/confirm`,
+		`/runs/[A-Za-z0-9._-]+/(answer|approve|abort)`,
 		// opening a new agent session or a tracked job: the app's New session
 		// screen and the web composer of a browser the phone signed in. A
 		// phone can already type into any session, so this adds no power;
