@@ -234,6 +234,11 @@ func serve(args []string) {
 
 	app := fiber.New(fiber.Config{
 		AppName: "aiagent",
+		// Params, queries and headers are copies, not views of the request
+		// buffer that the next request reuses: handlers keep ids in maps and
+		// goroutines (a reused buffer under a map key crashed the service,
+		// origin_counts.go, 2026-12-03).
+		Immutable: true,
 		// fiber's default is 4 MB; an attached zip may be larger
 		BodyLimit:    world.MaxUploadBody,
 		ReadTimeout:  30 * time.Second,
