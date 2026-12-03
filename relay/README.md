@@ -43,11 +43,12 @@ Not encrypted (the relay can read frames), no accounts, no push, no production r
 ```
 cd relay
 npm install
-npm test          # vitest inside workerd (vitest-pool-workers), no account, no network
+npm test          # vitest inside workerd (@cloudflare/vitest-plugin), no account, no network
 npm run typecheck
 ```
 
-Pinned versions: wrangler 4.135.0, @cloudflare/vitest-pool-workers 0.22.0, vitest 4.1.11, typescript 5.9.3,
+Pinned versions: wrangler 4.135.0, @cloudflare/vitest-plugin 1.10.2 (the renamed
+`@cloudflare/vitest-pool-workers`), vitest 4.1.11, typescript 5.9.3,
 @cloudflare/workers-types 5.20261201.1 (wrangler 4.135.0 requires workers-types 5.x as optional peer).
 `compatibility_date` is `2026-08-01` because the bundled workerd supports dates only up to 2026-08-22.
 
