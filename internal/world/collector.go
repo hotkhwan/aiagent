@@ -233,6 +233,9 @@ func (s *Snapshot) nonNil() {
 	if s.Workspaces == nil {
 		s.Workspaces = []Workspace{}
 	}
+	if s.EndedSessions == nil {
+		s.EndedSessions = []EndedSession{}
+	}
 	if s.Quotas == nil {
 		s.Quotas = []Quota{}
 	}
@@ -299,7 +302,7 @@ func (c *Collector) collectLocked(ctx context.Context) Snapshot {
 
 	snap.Workspaces = c.workspaces(tm)
 	snap.Sessions = append(snap.Sessions, c.agySessions(ctx, tm)...)
-	snap.Sessions = c.mergeManaged(ctx, snap.Sessions, tm, pt)
+	snap.Sessions, snap.EndedSessions = c.mergeManaged(ctx, snap.Sessions, tm, pt)
 	for i := range snap.Sessions {
 		snap.Sessions[i].Commands = c.commandCounts(snap.Sessions[i].SessionID)
 	}

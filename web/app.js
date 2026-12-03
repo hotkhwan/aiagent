@@ -2137,6 +2137,83 @@ function sessionCard (sess) {
       ago(sess.lastEventAt))))
 }
 
+// A session opened from here (+ New session, or a job's fallback) whose agent
+// has stopped stays on the List, by the name the user gave it, with how it
+// ended and its last lines, until an admin removes it. One that simply
+// vanished left the owner nothing to go on (2026-12-03). The tmux name is
+// only in Details: users do not know tmux.
+const cliName = { claude: 'Claude Code', codex: 'Codex CLI', agy: 'Antigravity' }
+function endedState (e) {
+  if (e.gone) return tr('ปิดไปแล้ว ไม่มีหน้าจอให้อ่าน')
+  if (e.command) return tr('agent ไม่ได้รันอยู่ (') + e.command + ')'
+  if (typeof e.exitStatus === 'number' && e.exitStatus !== 0) return tr('หยุดผิดปกติ (exit ') + e.exitStatus + ')'
+  return tr('จบการทำงานแล้ว')
+}
+
+function endedCard (e) {
+  const lines = e.lastLines && e.lastLines.length
+    ? h('pre', { class: 'endedLines' }, e.lastLines.join('\n'))
+    : h('small', { class: 'note' }, e.gone ? tr('tmux ปิด session นี้ไปแล้ว (เช่น เครื่องรีสตาร์ต) จึงไม่มีข้อความสุดท้ายให้ดู') : tr('ไม่มีข้อความบนหน้าจอ'))
+  return h('div', { class: 'sCard static endedCard', 'data-sid': e.sessionId },
+    h('div', { class: 'sMain' },
+      h('b', null, e.displayName),
+      h('span', { class: 'sMeta' }, (cliName[e.provider] || e.provider) + ' · ' + (e.workspace || '—') + (e.branch ? ' · ' + e.branch : '')),
+      lines,
+      h('details', { class: 'endedMore' }, h('summary', null, tr('รายละเอียด')),
+        h('dl', { class: 'kv' },
+          h('dt', null, tr('โฟลเดอร์')), h('dd', { class: 'mono' }, e.workDir || '—'),
+          e.branch ? h('dt', null, 'branch') : '', e.branch ? h('dd', { class: 'mono' }, e.branch) : '',
+          h('dt', null, 'tmux'), h('dd', { class: 'mono' }, e.tmuxSession)),
+        h('small', { class: 'note' }, tr('ลบออกจากรายการแล้ว worktree และ branch ยังอยู่ งานที่ agent ทำไว้ไม่หาย')))),
+    h('div', { class: 'sRight' },
+      h('em', { class: 'pill ' + (e.exitStatus > 0 ? 'ask' : 'off') }, endedState(e)),
+      e.startedAt ? h('span', { class: 'sNums' }, tr('เปิดเมื่อ ') + ago(e.startedAt)) : '',
+      isUser() ? '' : h('button', { type: 'button', class: 'ghost', onclick: () => doRemoveEnded(e) }, tr('ลบออกจากรายการ'))))
+}
+
+async function doRemoveEnded (e) {
+  if (!await confirmBox(tr('ลบ ') + e.displayName + tr(' ออกจากรายการ?'), tr('จะปิดหน้าต่างที่ค้างไว้ของ session นี้และเอาออกจากรายการ worktree และ branch ยังอยู่'), (e.lastLines || []).join('\n'), tr('ลบออกจากรายการ'))) return
+  act('/sessions/' + encodeURIComponent(e.sessionId) + '/remove', null, () => tr('ลบ ') + e.displayName + tr(' ออกจากรายการแล้ว'))
+}
+
+// restartCommand is what starts a workspace's agent again on this machine,
+// for an admin's Details; "session:window" names a window of a session.
+function restartCommand (w) {
+  const q = s => "'" + String(s).replace(/'/g, "'\\''") + "'"
+  const i = w.tmuxSession.indexOf(':')
+  return (i < 0
+    ? 'tmux new-session -d -s ' + w.tmuxSession + ' -n agent -c ' + q(w.dir)
+    : 'tmux new-window -t ' + w.tmuxSession.slice(0, i) + ' -n ' + w.tmuxSession.slice(i + 1) + ' -c ' + q(w.dir)) + ' <claude|codex|agy>'
+}
+
+// A configured workspace whose agent is not running is listed, not left out:
+// work sent to it would reach no one.
+function notRunningWorkspaces (list) {
+  return (list || []).filter(w => !w.tmuxAlive || !w.agentReady).map(w => ({
+    name: w.name,
+    tmuxSession: w.tmuxSession,
+    dir: w.dir,
+    state: !w.tmuxAlive ? tr('ไม่ได้รัน') : tr('เปิดอยู่แต่ไม่มี agent'),
+    hint: !w.dirExists
+      ? tr('ไม่พบโฟลเดอร์ของ workspace นี้บนเครื่อง ให้ผู้ดูแลแก้ dir ใน workspaces.json')
+      : tr('งานที่ส่งมาที่ workspace นี้จะไม่ถึง agent: กด + New session แล้วเลือก workspace นี้เพื่อเปิด agent ใหม่ หรือให้ผู้ดูแลเครื่องเริ่ม agent ของ workspace นี้อีกครั้ง'),
+    command: restartCommand(w)
+  }))
+}
+
+function workspaceOffCard (x) {
+  return h('div', { class: 'sCard static wsOff' },
+    h('div', { class: 'sMain' },
+      h('b', null, x.name),
+      h('small', { class: 'note' }, x.hint),
+      isUser() ? '' : h('details', { class: 'endedMore' }, h('summary', null, tr('รายละเอียด')),
+        h('dl', { class: 'kv' },
+          h('dt', null, tr('โฟลเดอร์')), h('dd', { class: 'mono' }, x.dir),
+          h('dt', null, 'tmux'), h('dd', { class: 'mono' }, x.tmuxSession),
+          h('dt', null, tr('เปิดใหม่')), h('dd', { class: 'mono' }, x.command)))),
+    h('div', { class: 'sRight' }, h('em', { class: 'pill off' }, x.state)))
+}
+
 function renderList () {
   const box = $('list')
   const rowR = run => h('tr', { tabindex: 0, onclick: () => select('run', run.id), onkeydown: e => { if (e.key === 'Enter') select('run', run.id) } },
@@ -2148,9 +2225,15 @@ function renderList () {
   const live = st.snap.sessions.filter(usable)
   const done = st.snap.sessions.filter(cliDone)
   const ended = st.snap.sessions.filter(x => !usable(x) && !cliDone(x))
+  const stopped = st.snap.endedSessions || []
+  const offWs = notRunningWorkspaces(st.snap.workspaces)
   patch(box,
     h('h3', null, tr('Agent ที่ออนไลน์ (') + live.length + ')'),
     live.length ? h('div', { class: 'sCards' }, live.map(sessionCard)) : h('p', { class: 'note' }, tr('ยังไม่มี agent ที่ออนไลน์')),
+    stopped.length ? h('h3', null, tr('Session ที่หยุดไปแล้ว (') + stopped.length + ')') : '',
+    stopped.length ? h('div', { class: 'sCards' }, stopped.map(endedCard)) : '',
+    offWs.length ? h('h3', null, tr('Workspace ที่ไม่ได้รัน (') + offWs.length + ')') : '',
+    offWs.length ? h('div', { class: 'sCards' }, offWs.map(workspaceOffCard)) : '',
     done.length ? h('h3', null, tr('Session ที่เสร็จแล้ว (') + done.length + ')') : '',
     done.length ? h('div', { class: 'sCards' }, done.map(sessionCard)) : '',
     isUser() ? '' : h('h3', null, tr('งาน agcmd (') + st.snap.runs.length + ')'),
