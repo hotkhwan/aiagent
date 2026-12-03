@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.12.1 (2026-12-03)
+
+- fix(phone): a browser signed in with the admin's phone can now choose an answer in an agent's menu, Set as admin, Make PM and use the PM chat, the Job board and run actions, and see the header token count; they all said "ทำจากโทรศัพท์ไม่ได้". Machine settings (vault, updates, policy, accounts, environments, CLIs, rooms), pairing new phones and deleting tasks still need the admin's own token on the web.
+
 ## v1.12.0 (2026-12-03)
 
 - fix(jobs): "New job (tracked)" with a provider and no running agent of it now opens a new session, also in a workspace folder that is not a git repository (then without a worktree). When it still cannot, the message says the real reason and the next step instead of only "no configured … workspace has a running agent". A folder the service may not write (e.g. systemd ProtectSystem) is named with the setting to add.
