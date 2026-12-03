@@ -45,6 +45,9 @@ type usageRecord struct {
 	In    int64  `json:"in"`
 	Out   int64  `json:"out"`
 	Cache int64  `json:"cache"`
+	// Parent is set on a sub-agent's line: the session that launched it.
+	// SID is then "<parent>/agent-<id>" and Model is the sub-agent's own.
+	Parent string `json:"parent,omitempty"`
 }
 
 func usageLedgerPath(stateDir string) string {
@@ -60,10 +63,13 @@ type usageLedger struct {
 	mu   sync.Mutex
 	path string
 	last map[string]Usage
+	// subs reads the sub-agent transcripts of counted Claude sessions
+	// (usage_subagents.go); their use is in no session's counters.
+	subs *subUsageTracker
 }
 
 func newUsageLedger(stateDir string) *usageLedger {
-	return &usageLedger{path: usageLedgerPath(stateDir), last: map[string]Usage{}}
+	return &usageLedger{path: usageLedgerPath(stateDir), last: map[string]Usage{}, subs: newSubUsageTracker()}
 }
 
 // record compares every counted session with its baseline and appends one
@@ -80,6 +86,7 @@ func (l *usageLedger) record(now time.Time, sessions []Session) error {
 		cur := ss.Usage
 		prev, seen := l.last[ss.SessionID]
 		l.last[ss.SessionID] = cur
+		recs = append(recs, l.subAgentRecords(at, ss, !seen)...)
 		if !seen || cur.InputTokens < prev.InputTokens || cur.OutputTokens < prev.OutputTokens || cur.CachedTokens < prev.CachedTokens {
 			continue
 		}
@@ -360,7 +367,7 @@ func (s *Service) usageSummary(days int, visible func(usageRecord) bool) UsageSu
 func (s *Service) usageVisibleTo(ctx context.Context, who Identity) func(usageRecord) bool {
 	p := s.protectionsFor(s.Collector.Snapshot(ctx).Sessions)
 	return func(r usageRecord) bool {
-		if p.covers(r.SID) {
+		if usageRecordProtected(p, r) {
 			return false
 		}
 		if who.OSUser == "" {
@@ -368,6 +375,12 @@ func (s *Service) usageVisibleTo(ctx context.Context, who Identity) func(usageRe
 		}
 		return r.Owner == who.OSUser || r.Room == who.OSUser
 	}
+}
+
+// usageRecordProtected hides a protected session's rows and the rows of the
+// sub-agents it launched.
+func usageRecordProtected(p protections, r usageRecord) bool {
+	return p.covers(r.SID) || (r.Parent != "" && p.covers(r.Parent))
 }
 
 // handleUsage answers GET /aiagent/api/usage?days=N. An admin sees every
