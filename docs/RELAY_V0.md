@@ -17,8 +17,12 @@ reconnect and cost on a real network.
 - Reconnects with exponential backoff and jitter, uniform in
   `[1 s, min(1 s * 2^n, 60 s)]`; the count resets after a connection lasted
   more than 60 s.
-- Sends text `ping` every 30 s; no `pong` or any traffic for 90 s drops the
-  connection and reconnects.
+- Sends text `ping` every 30 s and drops the connection (then reconnects)
+  after 90 s without any frame from the relay, `pong` or data. The contract
+  says "no pong in 90 s"; any frame counts here on purpose: a frame that
+  arrives proves the relay and the path are alive just as well as a `pong`,
+  and a `pong` can queue behind data on a busy socket, so counting only
+  `pong` would drop healthy, busy connections.
 - On connect sends `{"op":"allow","devices":[...]}` (empty in v0).
 - Binary frames are `connId` (4 bytes, big endian) + payload, payload at most
   64 KiB both ways. An oversize inbound frame drops the relay connection; an
@@ -39,11 +43,25 @@ waits for it. The echo handler never blocks.
 
 | Flag | Meaning |
 | --- | --- |
-| `--relay-url` | `wss://host` (or `ws://127.0.0.1` / `ws://localhost` for tests). Empty = relay off. |
+| `--relay-url` | `wss://host` (or `ws://127.0.0.1` / `ws://localhost` for tests). Empty = relay off. See "URL rules" below. |
 | `--relay-server-id` | 26 characters of `[a-z2-7]`; required with `--relay-url`. |
 | `--relay-echo` | Echo every relayed payload back (test only). |
 
 Invalid values stop start-up with a clear message.
+
+### URL rules
+
+The contract says "outbound WSS 443 only". The client does not pin the port:
+`wss://` on any port is accepted (443 when none is given), because TLS is what
+protects the key header and a self-hosted relay may sit on another HTTPS port.
+Plain `ws://` is accepted only for a loopback host (`127.0.0.1`, `localhost`,
+`::1`) and exists for local tests such as `wrangler dev`; it is never a
+production setting.
+
+### Server key file
+
+Created once, with a temp file (0600) that is hard-linked into place, so two
+starts racing on a fresh state dir both read the same complete key.
 
 ## Local echo test
 

@@ -3,6 +3,7 @@
 // Payloads are forwarded as opaque bytes: never inspected, logged or stored.
 import { DurableObject } from 'cloudflare:workers';
 import {
+  MAX_CONTROL,
   MAX_DEVICES,
   MAX_FRAME,
   NOSERVER,
@@ -60,8 +61,15 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
     return route.kind === 'server' ? this.acceptServer(request) : this.acceptDevice(route.device);
   }
 
-  private server(): WebSocket | undefined {
-    return this.ctx.getWebSockets('server')[0];
+  /** Generation of the current server socket (0 = never connected). Kept in storage so it survives hibernation. */
+  private async serverGen(): Promise<number> {
+    return (await this.ctx.storage.get<number>('serverGen')) ?? 0;
+  }
+
+  /** The socket of the current generation only; a replaced socket that is still listed is never returned. */
+  private async server(): Promise<WebSocket | undefined> {
+    const gen = await this.serverGen();
+    return gen > 0 ? this.ctx.getWebSockets(`s${gen}`)[0] : undefined;
   }
 
   private async acceptServer(request: Request): Promise<Response> {
@@ -72,12 +80,15 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
     if (stored === undefined) await this.ctx.storage.put('serverKeyHash', hash);
     else if (stored !== hash) return new Response('unauthorized', { status: 401 });
 
+    // Bump the generation before closing the old socket: from here on nothing it sends has any effect.
+    const gen = (await this.serverGen()) + 1;
+    await this.ctx.storage.put('serverGen', gen);
     for (const old of this.ctx.getWebSockets('server')) safeClose(old, 4000, 'replaced');
 
     const pair = new WebSocketPair();
     const [client, ws] = [pair[0], pair[1]];
-    this.ctx.acceptWebSocket(ws, ['server']);
-    ws.serializeAttachment({ role: 'server' } satisfies Attachment);
+    this.ctx.acceptWebSocket(ws, ['server', `s${gen}`]);
+    ws.serializeAttachment({ role: 'server', gen } satisfies Attachment);
 
     // Tell the new server about devices that are still connected (after a server reconnect).
     for (const d of this.ctx.getWebSockets('device')) {
@@ -96,15 +107,18 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
     if (this.ctx.getWebSockets('device').length >= MAX_DEVICES) {
       return new Response('too many devices', { status: 429 });
     }
-    const connId = ((await this.ctx.storage.get<number>('nextConnId')) ?? 1) >>> 0;
-    await this.ctx.storage.put('nextConnId', connId + 1);
+    // connId is uint32 on the wire, so it wraps; it never goes to an id a listed device socket
+    // still holds. At most MAX_DEVICES ids are held, so the loop is short.
+    let connId = ((await this.ctx.storage.get<number>('nextConnId')) ?? 1) >>> 0;
+    while (this.ctx.getWebSockets(`c${connId}`).length > 0) connId = (connId + 1) >>> 0;
+    await this.ctx.storage.put('nextConnId', (connId + 1) >>> 0);
 
     const pair = new WebSocketPair();
     const [client, ws] = [pair[0], pair[1]];
     this.ctx.acceptWebSocket(ws, ['device', `c${connId}`]);
     ws.serializeAttachment({ role: 'device', connId, device } satisfies Attachment);
 
-    const server = this.server();
+    const server = await this.server();
     if (server) safeSend(server, JSON.stringify({ op: 'open', conn: connId, device }));
     else safeSend(ws, NOSERVER);
     return new Response(null, { status: 101, webSocket: client });
@@ -114,19 +128,22 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
     const a = attachmentOf(ws);
     if (!a) return;
     if (a.role === 'device') return this.fromDevice(ws, a.connId, message);
+    // A replaced server socket may still deliver events; none of them may act.
+    if (a.gen !== (await this.serverGen())) return safeClose(ws, 4000, 'replaced');
     return this.fromServer(ws, message);
   }
 
-  private fromDevice(ws: WebSocket, connId: number, message: string | ArrayBuffer) {
+  private async fromDevice(ws: WebSocket, connId: number, message: string | ArrayBuffer) {
     if (typeof message === 'string') return; // devices speak binary only
     if (message.byteLength > MAX_FRAME) return safeClose(ws, 1009, 'frame too big');
-    const server = this.server();
+    const server = await this.server();
     if (!server) return safeSend(ws, NOSERVER);
     safeSend(server, prefixFrame(connId, message));
   }
 
   private async fromServer(ws: WebSocket, message: string | ArrayBuffer) {
     if (typeof message === 'string') {
+      if (message.length > MAX_CONTROL) return safeClose(ws, 1009, 'control too big');
       const c = parseControl(message, Math.floor(Date.now() / 1000));
       if (!c) return;
       if (c.op === 'allow') await this.ctx.storage.put('allow', c.devices);
@@ -147,7 +164,7 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
     const a = attachmentOf(ws);
     safeClose(ws, code >= 1000 && code !== 1005 && code !== 1006 && code !== 1015 ? code : 1000, reason);
     if (a?.role === 'device') {
-      const server = this.server();
+      const server = await this.server();
       if (server) safeSend(server, JSON.stringify({ op: 'closed', conn: a.connId }));
     }
   }
