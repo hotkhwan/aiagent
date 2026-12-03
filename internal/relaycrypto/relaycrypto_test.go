@@ -3,10 +3,13 @@ package relaycrypto
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/base32"
 	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -46,7 +49,7 @@ func newTestDevice(t *testing.T, ticket PairingTicket) *Device {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := NewDevice(key, ticket.ServerID, ticket.ServerPublic, nil)
+	d, err := NewDevice(key, ticket.ServerID, ticket.ServerPublic, ticket.ServerSigningPublic, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,11 +136,24 @@ func TestServerIDIsSelfCertifying(t *testing.T) {
 	if !re.MatchString(a.ServerID()) {
 		t.Fatalf("serverId %q does not match %s", a.ServerID(), re)
 	}
-	if a.ServerID() != ServerID(a.StaticPublic()) {
-		t.Fatal("ServerID is not derived from the X25519 public key")
+	// Recompute from the definition, independently of ServerID().
+	h := sha256.New()
+	h.Write([]byte("aiagent-server-id-v1\x00"))
+	h.Write(a.StaticPublic())
+	h.Write(a.SigningPublic())
+	want := strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(h.Sum(nil)))[:26]
+	if a.ServerID() != want {
+		t.Fatalf("serverId %q, want %q = base32(SHA-256(label || x25519Pub || ed25519Pub))[:26]", a.ServerID(), want)
+	}
+	if a.ServerID() != ServerID(a.StaticPublic(), a.SigningPublic()) {
+		t.Fatal("ServerID() and ServerID(x, ed) disagree")
 	}
 	if a.ServerID() == b.ServerID() {
 		t.Fatal("two identities share a serverId")
+	}
+	// Each key changes the id on its own.
+	if ServerID(a.StaticPublic(), b.SigningPublic()) == a.ServerID() || ServerID(b.StaticPublic(), a.SigningPublic()) == a.ServerID() {
+		t.Fatal("serverId does not depend on both public keys")
 	}
 }
 
@@ -188,32 +204,41 @@ func TestRelayChallenge(t *testing.T) {
 		t.Fatalf("valid challenge rejected: %v", err)
 	}
 	other, _ := GenerateServerIdentity(nil)
-	if err := VerifyRelayChallenge(other.ServerID(), id.StaticPublic(), id.SigningPublic(), challenge, sig); err == nil {
-		t.Fatal("serverId that does not match the X25519 key was accepted")
+	if err := VerifyRelayChallenge(other.ServerID(), id.StaticPublic(), id.SigningPublic(), challenge, sig); !errors.Is(err, ErrServerIDMismatch) {
+		t.Fatalf("serverId that does not match the keys: got %v, want ErrServerIDMismatch", err)
 	}
 	if err := VerifyRelayChallenge(id.ServerID(), id.StaticPublic(), id.SigningPublic(), []byte("other"), sig); err == nil {
 		t.Fatal("signature over a different challenge was accepted")
 	}
 }
 
-// TestKnownGapServerIDDoesNotBindSigningKey documents, without fixing, a gap
-// in the spec's serverId: it hashes only the X25519 key, which is public (it
-// is in every pairing link). Anyone can present the victim's X25519 key with
-// THEIR OWN Ed25519 key and pass the challenge. Confidentiality still holds
-// (Noise pins the X25519 key, the squatter cannot decrypt), but the relay
-// slot can be squatted. See docs/RELAY_E2EE_PROTOTYPE.md.
-func TestKnownGapServerIDDoesNotBindSigningKey(t *testing.T) {
+// TestSquatterWithOwnSigningKeyIsRejected: the victim's X25519 key is public
+// (it is in every pairing link). A squatter that pairs it with ITS OWN
+// Ed25519 key must fail both the relay challenge and the device's check,
+// because serverId hashes both public keys.
+func TestSquatterWithOwnSigningKeyIsRejected(t *testing.T) {
 	victim, _ := GenerateServerIdentity(nil)
 	squatter, _ := GenerateServerIdentity(nil)
 	challenge := []byte("relay-nonce")
-	// The squatter signs the victim's serverId and X25519 key with its own Ed25519 key.
+	// Best effort for the squatter: sign the victim's serverId and X25519 key
+	// with its own Ed25519 key, and present that Ed25519 key.
 	msg := relayChallengeMessage(victim.ServerID(), victim.StaticPublic(), squatter.SigningPublic(), challenge)
 	sig := ed25519.Sign(squatter.sign, msg)
-	err := VerifyRelayChallenge(victim.ServerID(), victim.StaticPublic(), squatter.SigningPublic(), challenge, sig)
-	if err != nil {
-		t.Fatalf("the gap appears closed (err=%v); update the doc and this test", err)
+	if err := VerifyRelayChallenge(victim.ServerID(), victim.StaticPublic(), squatter.SigningPublic(), challenge, sig); !errors.Is(err, ErrServerIDMismatch) {
+		t.Fatalf("squatter at relay: got %v, want ErrServerIDMismatch", err)
 	}
-	t.Log("KNOWN GAP: serverId = H(x25519) does not bind the Ed25519 key; a relay-side squatter passes the challenge")
+	// Claiming the victim's Ed25519 key instead needs the victim's private key.
+	msg = relayChallengeMessage(victim.ServerID(), victim.StaticPublic(), victim.SigningPublic(), challenge)
+	sig = ed25519.Sign(squatter.sign, msg)
+	if err := VerifyRelayChallenge(victim.ServerID(), victim.StaticPublic(), victim.SigningPublic(), challenge, sig); err == nil {
+		t.Fatal("signature by the squatter's key accepted for the victim's Ed25519 key")
+	}
+	// A pairing link carrying the victim's id and X25519 key with the
+	// squatter's Ed25519 key is refused by the device.
+	key, _ := GenerateDeviceKey(nil)
+	if _, err := NewDevice(key, victim.ServerID(), victim.StaticPublic(), squatter.SigningPublic(), nil); !errors.Is(err, ErrServerIDMismatch) {
+		t.Fatalf("squatter link at device: got %v, want ErrServerIDMismatch", err)
+	}
 }
 
 // --- positive paths -------------------------------------------------------
@@ -425,11 +450,24 @@ func TestDeviceRejectsServerIDMismatch(t *testing.T) {
 	real, _ := GenerateServerIdentity(nil)
 	other, _ := GenerateServerIdentity(nil)
 	key, _ := GenerateDeviceKey(nil)
-	if _, err := NewDevice(key, other.ServerID(), real.StaticPublic(), nil); !errors.Is(err, ErrServerIDMismatch) {
+	if _, err := NewDevice(key, other.ServerID(), real.StaticPublic(), real.SigningPublic(), nil); !errors.Is(err, ErrServerIDMismatch) {
 		t.Fatalf("mismatched serverId: got %v, want ErrServerIDMismatch", err)
 	}
-	if _, err := NewDevice(key, real.ServerID(), real.StaticPublic()[:31], nil); err == nil {
+	if _, err := NewDevice(key, real.ServerID(), other.StaticPublic(), real.SigningPublic(), nil); !errors.Is(err, ErrServerIDMismatch) {
+		t.Fatalf("swapped X25519 key: got %v, want ErrServerIDMismatch", err)
+	}
+	if _, err := NewDevice(key, real.ServerID(), real.StaticPublic()[:31], real.SigningPublic(), nil); err == nil {
 		t.Fatal("short server key accepted")
+	}
+	if _, err := NewDevice(key, real.ServerID(), real.StaticPublic(), real.SigningPublic()[:31], nil); err == nil {
+		t.Fatal("short signing key accepted")
+	}
+	d, err := NewDevice(key, real.ServerID(), real.StaticPublic(), real.SigningPublic(), nil)
+	if err != nil {
+		t.Fatalf("matching link refused: %v", err)
+	}
+	if !bytes.Equal(d.ServerSigningPublic(), real.SigningPublic()) {
+		t.Fatal("device does not pin the server's Ed25519 key")
 	}
 }
 

@@ -1,6 +1,7 @@
 package relaycrypto
 
 import (
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -69,10 +70,11 @@ type Options struct {
 
 // PairingTicket is what goes into the QR code / link fragment.
 type PairingTicket struct {
-	ServerID     string
-	ServerPublic []byte
-	Secret       []byte // P, 32 bytes
-	ExpiresAt    time.Time
+	ServerID            string
+	ServerPublic        []byte            // X25519, pinned for Noise
+	ServerSigningPublic ed25519.PublicKey // Ed25519, part of serverId
+	Secret              []byte            // P, 32 bytes
+	ExpiresAt           time.Time
 }
 
 type pairWindow struct {
@@ -132,7 +134,10 @@ func (s *Server) OpenPairing() (PairingTicket, error) {
 	}
 	exp := s.now().Add(PairingWindow)
 	s.window = &pairWindow{secret: clone(p), expires: exp}
-	return PairingTicket{ServerID: s.id.ServerID(), ServerPublic: s.id.StaticPublic(), Secret: p, ExpiresAt: exp}, nil
+	return PairingTicket{
+		ServerID: s.id.ServerID(), ServerPublic: s.id.StaticPublic(), ServerSigningPublic: s.id.SigningPublic(),
+		Secret: p, ExpiresAt: exp,
+	}, nil
 }
 
 // takeWindow consumes the open P, whatever happens next.
@@ -347,29 +352,41 @@ func (s *Server) Revoke(deviceHash string) bool {
 
 // --- device ---------------------------------------------------------------
 
-// Device is the phone/web side: its static key and the pinned server key.
+// Device is the phone/web side: its static key and the pinned server
+// identity (both public keys and the serverId derived from them).
 type Device struct {
-	static    noise.DHKey
-	serverPub []byte
-	serverID  string
-	rand      io.Reader
+	static        noise.DHKey
+	serverPub     []byte
+	serverSignPub ed25519.PublicKey
+	serverID      string
+	rand          io.Reader
 }
 
-// NewDevice pins the server key from the pairing link. The serverId must be
-// derived from that key, so a link (or relay) cannot pair a key under
+// NewDevice pins the server identity from the pairing link. The serverId
+// must be derived from BOTH public keys, so a link (or relay) cannot pair
+// the victim's X25519 key with a different Ed25519 key, or either key under
 // someone else's id. rng nil means crypto/rand.
-func NewDevice(static noise.DHKey, serverID string, serverPub []byte, rng io.Reader) (*Device, error) {
+func NewDevice(static noise.DHKey, serverID string, serverPub []byte, serverSignPub ed25519.PublicKey, rng io.Reader) (*Device, error) {
 	if len(serverPub) != keyLen || len(static.Private) != keyLen || len(static.Public) != keyLen {
 		return nil, errors.New("relaycrypto: keys must be 32 bytes")
 	}
-	if ServerID(serverPub) != serverID {
+	if len(serverSignPub) != ed25519.PublicKeySize {
+		return nil, errors.New("relaycrypto: server signing key must be 32 bytes")
+	}
+	if ServerID(serverPub, serverSignPub) != serverID {
 		return nil, ErrServerIDMismatch
 	}
 	if rng == nil {
 		rng = rand.Reader
 	}
-	return &Device{static: static, serverPub: clone(serverPub), serverID: serverID, rand: rng}, nil
+	return &Device{
+		static: static, serverPub: clone(serverPub), serverSignPub: clone(serverSignPub),
+		serverID: serverID, rand: rng,
+	}, nil
 }
+
+// ServerSigningPublic is the pinned server Ed25519 key.
+func (d *Device) ServerSigningPublic() ed25519.PublicKey { return clone(d.serverSignPub) }
 
 // Hash is this device's deviceHash.
 func (d *Device) Hash() string { return DeviceHash(d.static.Public) }
