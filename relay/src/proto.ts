@@ -71,18 +71,74 @@ export function parseControl(text: string, nowSeconds: number): Control | null {
   }
 }
 
-/** `gen` is the server generation: only the socket whose gen matches storage `serverGen` may act. */
-export type Attachment = { role: 'server'; gen: number } | { role: 'device'; connId: number; device: string };
+// Flood budget (see docs/RELAY_V0.md "Flood budget"). The relay cannot rely on the runtime to say
+// how much a slow peer has queued, so it counts what it forwards instead: per socket and
+// direction, in a fixed window. Going over closes that one socket with 1013 (try again later).
+export const BUDGET_WINDOW_MS = 10_000;
+/** Per device socket and direction, per window. */
+export const BUDGET_FRAMES = 256;
+export const BUDGET_BYTES = 4 * 1024 * 1024;
+/** The server socket carries every device, so its own budget is the sum of theirs. */
+export const SERVER_BUDGET_FRAMES = BUDGET_FRAMES * MAX_DEVICES;
+export const SERVER_BUDGET_BYTES = BUDGET_BYTES * MAX_DEVICES;
+export const CLOSE_OVER_BUDGET = 1013;
+/**
+ * Bytes allowed to wait unsent for one device (16 full frames, the Go client's per-connection
+ * queue). The window budget alone lets a peer that never reads collect 4 MiB every window, so
+ * when the runtime reports `bufferedAmount` the relay also closes a socket whose queue is over this.
+ */
+export const MAX_QUEUED = 16 * MAX_FRAME;
+export const SERVER_MAX_QUEUED = MAX_QUEUED * MAX_DEVICES;
 
-/** Validates what deserializeAttachment() returned after hibernation. */
+export type Window = { start: number; frames: number; bytes: number };
+
+/**
+ * Adds one frame of `bytes` to the window. A window older than BUDGET_WINDOW_MS (or one that
+ * starts in the future, after a clock step) restarts. Once over, the socket stays over until the
+ * window ends, so frames still in flight after the close are dropped too.
+ */
+export function charge(
+  w: Window | undefined,
+  now: number,
+  bytes: number,
+  limits: { frames: number; bytes: number },
+): { ok: boolean; w: Window } {
+  const fresh = !w || now < w.start || now - w.start >= BUDGET_WINDOW_MS;
+  const next = fresh ? { start: now, frames: 1, bytes } : { start: w.start, frames: w.frames + 1, bytes: w.bytes + bytes };
+  return { ok: next.frames <= limits.frames && next.bytes <= limits.bytes, w: next };
+}
+
+const isCount = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+
+function parseWindow(raw: unknown): Window | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const o = raw as Record<string, unknown>;
+  return isCount(o.start) && isCount(o.frames) && isCount(o.bytes)
+    ? { start: o.start, frames: o.frames, bytes: o.bytes }
+    : undefined;
+}
+
+/**
+ * `gen` is the server generation: only the socket whose gen matches storage `serverGen` may act.
+ * `up` counts frames this socket sent to the relay; `down` (devices only) counts frames the relay
+ * forwarded to it from the server.
+ */
+export type Attachment =
+  | { role: 'server'; gen: number; up?: Window }
+  | { role: 'device'; connId: number; device: string; up?: Window; down?: Window };
+
+/** Validates what deserializeAttachment() returned after hibernation. A malformed window is dropped (restarts). */
 export function parseAttachment(raw: unknown): Attachment | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const o = raw as Record<string, unknown>;
+  const up = parseWindow(o.up);
   if (o.role === 'server') {
-    return Number.isSafeInteger(o.gen) && (o.gen as number) > 0 ? { role: 'server', gen: o.gen as number } : null;
+    if (!Number.isSafeInteger(o.gen) || (o.gen as number) <= 0) return null;
+    return { role: 'server', gen: o.gen as number, ...(up && { up }) };
   }
   if (o.role === 'device' && isUint32(o.connId) && isHash(o.device)) {
-    return { role: 'device', connId: o.connId, device: o.device };
+    const down = parseWindow(o.down);
+    return { role: 'device', connId: o.connId, device: o.device, ...(up && { up }), ...(down && { down }) };
   }
   return null;
 }

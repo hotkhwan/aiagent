@@ -63,6 +63,59 @@ production setting.
 Created once, with a temp file (0600) that is hard-linked into place, so two
 starts racing on a fresh state dir both read the same complete key.
 
+## Relay limits (Worker side)
+
+### Device cap under concurrent upgrades
+
+At most 8 device sockets per server (`MAX_DEVICES`); the 9th upgrade is 429.
+Admission holds when many upgrades arrive at once because the Durable Object
+awaits only its own storage between the cap check and `acceptWebSocket`, and
+the input gate keeps other events out during those awaits. Any other await
+there (a timer, a `fetch`) would open the gate and let more than 8 in; the
+test `concurrent device admission` (12 upgrades with `Promise.all`, exactly 8
+accepted, every connId unique) fails if that happens. It was checked by
+inserting a 5 ms timer there: 12 of 12 were accepted.
+
+### Flood budget
+
+Two bounds, because the runtime cannot be relied on to report a slow peer.
+`WebSocket.bufferedAmount` is in `@cloudflare/workers-types`, but on a socket
+accepted by the Durable Object it was `undefined` in the workerd under
+`@cloudflare/vitest-pool-workers` 0.22.0 (miniflare 5.20260815.0-alpha) and is a climbing number
+in workerd 1.20261129.1 (under `@cloudflare/vitest-plugin` 1.10.2), both at
+compatibility date 2026-08-01. Cloudflare documents no per-socket send buffer
+limit, and what production reports was not measured.
+
+1. Always: the relay counts what it forwards, per socket and direction, in a
+   fixed 10 s window kept in the socket attachment (it survives hibernation):
+
+| Socket, direction | Budget per 10 s | Over budget |
+| --- | --- | --- |
+| Device to relay (`up`) | 256 frames or 4 MiB | that device closes with 1013 |
+| Relay to device, from the server (`down`) | 256 frames or 4 MiB | that device closes with 1013 |
+| Server to relay (`up`, binary and control text) | 2048 frames or 32 MiB (8 devices x the device budget) | the server closes with 1013 |
+
+2. When `bufferedAmount` is a number: before forwarding, a device with more
+   than 1 MiB (`MAX_QUEUED`, 16 full frames) waiting, or the server with more
+   than 8 MiB, is closed with 1013 and the frame dropped. The window alone
+   would let a peer that never reads collect 4 MiB every 10 s without end.
+
+The frame that goes over, and every later frame in the same window, is
+dropped, not forwarded. The server is told `{"op":"closed"}` for a device
+closed this way, as for any other close. 1013 means "try again later": the
+client reconnects with its normal backoff. A window starts with the first
+frame after the previous one ended; a burst at a window edge can therefore
+reach twice the budget in a short time, which is accepted for v0.
+
+Why these numbers: v0 carries echo and test traffic only. 256 frames per 10 s
+is about 25 frames per second per device, far above an interactive echo; 4 MiB
+per 10 s is 64 full 64 KiB frames, about 400 KiB/s per device. The server
+budget is the sum of 8 devices: it trips only if the server sends more than
+all 8 devices could each take (control text and frames for unknown connIds
+count too). The 1 MiB queue cap matches the Go client's own queue of 16
+frames per connection, which stays the first limit on the home server side.
+Raise the numbers only with a measurement from a real relay.
+
 ## Local echo test
 
 1. In the relay branch: `cd relay && npx wrangler dev` (default `http://127.0.0.1:8787`).

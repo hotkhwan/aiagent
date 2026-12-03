@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BUDGET_BYTES,
+  BUDGET_FRAMES,
+  BUDGET_WINDOW_MS,
   MAX_ALLOW,
+  MAX_DEVICES,
   MAX_FRAME,
+  SERVER_BUDGET_BYTES,
+  SERVER_BUDGET_FRAMES,
+  charge,
   MAX_PAIR_SECONDS,
   parseAttachment,
   parseControl,
@@ -109,5 +116,53 @@ describe('attachment (hibernation-safe state)', () => {
     expect(parseAttachment({ role: 'device', connId: -1, device: HASH })).toBeNull();
     expect(parseAttachment({ role: 'device', connId: 1, device: 'x' })).toBeNull();
     expect(parseAttachment({ role: 'root' })).toBeNull();
+  });
+  it('keeps valid flood windows and drops malformed ones (a bad window restarts, never crashes)', () => {
+    const up = { start: 1000, frames: 3, bytes: 9 };
+    const down = { start: 2000, frames: 1, bytes: 1 };
+    expect(parseAttachment(structuredClone({ role: 'device', connId: 7, device: HASH, up, down }))).toEqual({
+      role: 'device',
+      connId: 7,
+      device: HASH,
+      up,
+      down,
+    });
+    expect(parseAttachment({ role: 'server', gen: 2, up })).toEqual({ role: 'server', gen: 2, up });
+    const bad = parseAttachment({ role: 'device', connId: 7, device: HASH, up: { start: 'x', frames: -1, bytes: 1 } });
+    expect(bad).toEqual({ role: 'device', connId: 7, device: HASH });
+  });
+});
+
+describe('charge (per-socket flood window)', () => {
+  const limits = { frames: BUDGET_FRAMES, bytes: BUDGET_BYTES };
+  it('counts frames and bytes inside one window', () => {
+    let w = charge(undefined, 0, 10, limits);
+    expect(w).toEqual({ ok: true, w: { start: 0, frames: 1, bytes: 10 } });
+    w = charge(w.w, 5, 20, limits);
+    expect(w).toEqual({ ok: true, w: { start: 0, frames: 2, bytes: 30 } });
+  });
+  it('the frame after BUDGET_FRAMES is refused, and stays refused for the rest of the window', () => {
+    let w = { start: 0, frames: BUDGET_FRAMES - 1, bytes: 0 };
+    let r = charge(w, 1, 1, limits);
+    expect(r.ok).toBe(true);
+    r = charge(r.w, 2, 1, limits);
+    expect(r.ok).toBe(false);
+    r = charge(r.w, BUDGET_WINDOW_MS - 1, 1, limits);
+    expect(r.ok).toBe(false);
+    w = r.w;
+    expect(w.frames).toBe(BUDGET_FRAMES + 2);
+  });
+  it('a frame that would pass BUDGET_BYTES is refused; exactly BUDGET_BYTES is allowed', () => {
+    expect(charge({ start: 0, frames: 0, bytes: BUDGET_BYTES - 10 }, 1, 10, limits).ok).toBe(true);
+    expect(charge({ start: 0, frames: 0, bytes: BUDGET_BYTES - 10 }, 1, 11, limits).ok).toBe(false);
+  });
+  it('a new window starts after BUDGET_WINDOW_MS (and if the clock goes backwards)', () => {
+    const full = { start: 0, frames: BUDGET_FRAMES + 5, bytes: BUDGET_BYTES };
+    expect(charge(full, BUDGET_WINDOW_MS, 4, limits)).toEqual({ ok: true, w: { start: BUDGET_WINDOW_MS, frames: 1, bytes: 4 } });
+    expect(charge({ start: 50_000, frames: 999, bytes: 0 }, 10, 4, limits)).toEqual({ ok: true, w: { start: 10, frames: 1, bytes: 4 } });
+  });
+  it('documented numbers', () => {
+    expect([BUDGET_WINDOW_MS, BUDGET_FRAMES, BUDGET_BYTES]).toEqual([10_000, 256, 4 * 1024 * 1024]);
+    expect([SERVER_BUDGET_FRAMES, SERVER_BUDGET_BYTES]).toEqual([256 * MAX_DEVICES, 4 * 1024 * 1024 * MAX_DEVICES]);
   });
 });
