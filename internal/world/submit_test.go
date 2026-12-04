@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -27,11 +28,20 @@ type fakeBox struct {
 	dialogAtTyp bool // a dialog opens as the text is typed
 	vanish      bool
 	clearAt     time.Duration // text somebody else typed leaves the box
+	// what Claude Code makes of the text: keepTail keeps only its last runes
+	// (a typed burst over 800 characters), chip folds it into a paste chip,
+	// image shows a pasted image path as an image
+	keepTail    int
+	chip, image bool
+	full        string // what Enter sends when the box shows a chip
+	pendingFull string
+	clears      int
 }
 
 func (f *fakeBox) draw() string {
 	if f.pending != "" && f.now >= f.showAt {
 		f.box, f.pending = f.box+f.pending, ""
+		f.full, f.pendingFull = f.full+f.pendingFull, ""
 	}
 	if f.clearAt > 0 && f.now >= f.clearAt {
 		f.box, f.clearAt = "", 0
@@ -59,11 +69,19 @@ func (f *fakeBox) typer() Typer {
 				return f.draw(), nil
 			}
 			f.draw()
+			if args[len(args)-1] == "C-u" {
+				f.clears++
+				f.box, f.full = "", ""
+				return "", nil
+			}
 			f.enters++
 			switch {
 			case f.enters <= f.dropEnters:
 			case strings.HasSuffix(f.box, `\`):
 				f.box = strings.TrimSuffix(f.box, `\`) + "\n"
+			case f.full != "":
+				f.sent = append(f.sent, f.full)
+				f.box, f.full = "", ""
 			case f.box != "":
 				f.sent = append(f.sent, f.box)
 				f.box = ""
@@ -76,6 +94,14 @@ func (f *fakeBox) typer() Typer {
 			}
 			f.typed = append(f.typed, s)
 			f.pending, f.showAt = s, f.now+f.slow
+			switch r := []rune(s); {
+			case f.keepTail > 0 && len(r) > f.keepTail:
+				f.pending = string(r[len(r)-f.keepTail:])
+			case f.chip:
+				f.pending, f.pendingFull = "[Pasted text #1 +"+strconv.Itoa(strings.Count(s, "\n"))+" lines]", s
+			case f.image:
+				f.pending, f.pendingFull = "[Image #1]", s
+			}
 			return nil
 		}}
 }

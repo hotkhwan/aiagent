@@ -405,6 +405,15 @@ func errNotSubmitted() error {
 	return &APIError{502, "AIAGENT_NOT_SUBMITTED", "พิมพ์ข้อความแล้วแต่ agent ยังไม่รับ — ข้อความอาจค้างในช่องพิมพ์ของ agent ลองกดส่งข้อความเดิมอีกครั้ง"}
 }
 
+// errNotSubmittedFor is errNotSubmitted, or, when the box held other text and
+// was cleared, the error that says so: nothing is left to resend by hand.
+func errNotSubmittedFor(e *ErrNotSubmitted) error {
+	if e != nil && e.Cleared {
+		return &APIError{502, "AIAGENT_NOT_SUBMITTED", "ข้อความในช่องพิมพ์ของ agent ไม่ครบหรือไม่ตรงกับที่ส่ง จึงลบออกและยังไม่ได้ส่ง ลองส่งข้อความเดิมอีกครั้ง"}
+	}
+	return errNotSubmitted()
+}
+
 func typedIntoDialogError() *APIError {
 	return &APIError{409, "AIAGENT_TYPED_INTO_DIALOG", "agent เปิดคำถามขึ้นมาตอนที่กำลังพิมพ์ข้อความ ข้อความจึงไปอยู่ในช่อง \"Type something\" ของคำถามนั้นและลบออกเองไม่ได้ " +
 		"ให้เปิดเทอร์มินัลของ agent ลบข้อความในช่องนั้น (ctrl+e แล้ว ctrl+u) แล้วตอบคำถาม ข้อความนี้จะไม่ถูกส่งซ้ำ"}

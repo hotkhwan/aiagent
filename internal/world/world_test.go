@@ -14,10 +14,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -87,6 +89,13 @@ type fakeRunner struct {
 	// afterType runs, outside the lock, each time literal text is typed with
 	// send-keys -l. Set it before any goroutine starts.
 	afterType func()
+	// claudeInput draws a real Claude Code input box on the relay pane and
+	// plays what it does with keys (playClaudeInput).
+	claudeInput bool
+	box         string // what the input box shows
+	boxFull     string // what a submit sends: the paste behind a chip
+	buffers     map[string]string
+	submitted   []string // what each Enter sent to the agent
 }
 
 // attachRefused reports an attach pane the CLI exited from.
@@ -95,10 +104,16 @@ func (f *fakeRunner) attachRefused() bool {
 }
 
 // RunIn records the folder a command was run in.
-func (f *fakeRunner) RunIn(ctx context.Context, dir, _, name string, args ...string) ([]byte, error) {
+func (f *fakeRunner) RunIn(ctx context.Context, dir, stdin, name string, args ...string) ([]byte, error) {
 	f.mu.Lock()
 	if f.runDirs == nil {
 		f.runDirs = map[string]string{}
+	}
+	if name == "tmux" && len(args) > 2 && args[0] == "load-buffer" && args[1] == "-b" {
+		if f.buffers == nil {
+			f.buffers = map[string]string{}
+		}
+		f.buffers[args[2]] = stdin
 	}
 	f.runDirs[strings.Join(append([]string{name}, args...), " ")] = dir
 	f.mu.Unlock()
@@ -106,7 +121,7 @@ func (f *fakeRunner) RunIn(ctx context.Context, dir, _, name string, args ...str
 }
 
 func (f *fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
-	if f.afterType != nil && name == "tmux" && len(args) > 0 && args[0] == "send-keys" && slices.Contains(args, "-l") {
+	if f.afterType != nil && name == "tmux" && len(args) > 0 && (args[0] == "send-keys" && slices.Contains(args, "-l") || args[0] == "paste-buffer") {
 		defer f.afterType()
 	}
 	f.mu.Lock()
@@ -165,6 +180,15 @@ func (f *fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte
 				return []byte("claude\n"), nil
 			}
 			return []byte(f.panes), nil
+		case "paste-buffer":
+			// recorded with the text it pasted, like send-keys -l
+			text := f.buffers[argAfter(args, "-b")]
+			f.calls[len(f.calls)-1] = append(f.calls[len(f.calls)-1], "--", text)
+			if f.claudeInput {
+				f.playClaudeInput(args, text)
+			}
+			f.drawInDialogScreen(" " + text)
+			return nil, nil
 		case "send-keys", "capture-pane":
 			// Real tmux refuses a bare "=name" here — that targets a PANE, and
 			// no pane is named after the session, so it answers
@@ -180,20 +204,24 @@ func (f *fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte
 					return []byte("can't find pane: " + t), errors.New("exit status 1")
 				}
 			}
+			if f.claudeInput && !f.relayBusy && f.dialogScreen == "" && !f.paneDead && !f.paneDeadStale && !f.attachRefused() {
+				if args[0] == "capture-pane" {
+					return []byte("● ok\n" + boxRule + "\n❯ " + f.box + "\n" + boxRule + "\n  ⏵⏵ auto mode on"), nil
+				}
+				f.playClaudeInput(args, "")
+				return nil, nil
+			}
 			if args[0] == "send-keys" {
 				if f.crashOnEnter && args[len(args)-1] == "Enter" {
 					// The text is already in the pane; the process dies before
 					// it can record that.
 					panic("simulated crash after typing")
 				}
-				// A drawn input box holds what is typed until Enter.
-				if i := strings.LastIndex(f.dialogScreen, "\n❯"); i >= 0 && strings.Contains(f.dialogScreen[i+1:], "\n───") {
-					box, rest := "", f.dialogScreen[i+1:]
-					if slices.Contains(args, "-l") {
-						box = " " + args[len(args)-1]
-					}
-					f.dialogScreen = f.dialogScreen[:i] + "\n❯" + box + rest[strings.Index(rest, "\n"):]
+				box := ""
+				if slices.Contains(args, "-l") {
+					box = " " + args[len(args)-1]
 				}
+				f.drawInDialogScreen(box)
 				return nil, nil
 			}
 			if f.deadScreen != "" && f.attachRefused() {
@@ -249,6 +277,60 @@ func (f *fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte
 		return []byte(out), nil
 	}
 	return []byte(f.agcmdOut), nil
+}
+
+// drawInDialogScreen: a drawn input box holds what is typed until Enter.
+func (f *fakeRunner) drawInDialogScreen(box string) {
+	if i := strings.LastIndex(f.dialogScreen, "\n❯"); i >= 0 && strings.Contains(f.dialogScreen[i+1:], "\n───") {
+		rest := f.dialogScreen[i+1:]
+		f.dialogScreen = f.dialogScreen[:i] + "\n❯" + box + rest[strings.Index(rest, "\n"):]
+	}
+}
+
+// argAfter is the argument after flag, or "".
+func argAfter(args []string, flag string) string {
+	if i := slices.Index(args, flag); i >= 0 && i+1 < len(args) {
+		return args[i+1]
+	}
+	return ""
+}
+
+// playClaudeInput is what Claude Code 2.1.325 does with keys in its input box,
+// measured through `claude attach` in a private tmux (2026-12-04):
+//   - text typed with send-keys -l that arrives as a burst of more than 800
+//     characters is taken for an unbracketed paste and its head is lost: the
+//     box keeps only the part that came after the first read. Nine attachment
+//     lines and a Thai sentence (~900 characters) reached the agent as
+//     "15ab6f9.png", "ng" or "g".
+//   - a bracketed paste (paste-buffer -p) of more than two lines, or more than
+//     800 characters, is folded into "[Pasted text #1 +N lines]", and the whole
+//     text is sent on Enter; a shorter one shows as typed.
+//   - Enter sends the box; C-u empties it.
+func (f *fakeRunner) playClaudeInput(args []string, pasted string) {
+	if args[0] == "paste-buffer" {
+		f.boxFull += pasted
+		if n := strings.Count(f.boxFull, "\n"); n > 2 || utf8.RuneCountInString(f.boxFull) > 800 {
+			f.box = "[Pasted text #1 +" + strconv.Itoa(n) + " lines]"
+		} else {
+			f.box = f.boxFull
+		}
+		return
+	}
+	switch k := args[len(args)-1]; {
+	case slices.Contains(args, "-l"):
+		if r := []rune(k); len(r) > 800 {
+			k = string(r[800:])
+		}
+		f.box += k
+		f.boxFull = f.box
+	case k == "Enter":
+		if f.boxFull != "" {
+			f.submitted = append(f.submitted, f.boxFull)
+		}
+		f.box, f.boxFull = "", ""
+	case k == "C-u":
+		f.box, f.boxFull = "", ""
+	}
 }
 
 // bgRun is what `claude --bg --resume <id>` does: the woken session shows up
@@ -860,7 +942,11 @@ func TestSessionMessageRelayAndConversation(t *testing.T) {
 	}
 	var got []string
 	for _, c := range e.runner.callsTo("tmux") {
-		if c[0] == "new-session" || c[0] == "send-keys" || c[0] == "set-option" || c[0] == "resize-window" {
+		if c[0] == "paste-buffer" {
+			c = slices.Clone(c)
+			c[2] = "<buf>" // named per paste
+		}
+		if c[0] == "new-session" || c[0] == "send-keys" || c[0] == "paste-buffer" || c[0] == "set-option" || c[0] == "resize-window" {
 			got = append(got, strings.Join(c, " "))
 		}
 	}
@@ -877,7 +963,9 @@ func TestSessionMessageRelayAndConversation(t *testing.T) {
 		"set-option -w -t =aiagent-aaaa1111: remain-on-exit on",
 		"set-option -w -t =aiagent-aaaa1111: window-size manual",
 		"resize-window -t =aiagent-aaaa1111: -x 220 -y 150",
-		"send-keys -t =aiagent-aaaa1111: -l -- สวัสดีจากเว็บ",
+		// one bracketed paste, never typed keys: Claude Code cuts a long
+		// typed burst (relay_garbled_test.go); the fake records its text
+		"paste-buffer -b <buf> -d -p -t =aiagent-aaaa1111: -- สวัสดีจากเว็บ",
 		"send-keys -t =aiagent-aaaa1111: Enter",
 	}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
@@ -1729,11 +1817,9 @@ func TestWebRenameGoesToTheCLI(t *testing.T) {
 		t.Errorf("a reachable session must be renamed in the CLI, not just aliased; got %v", d)
 	}
 
-	var typed string
-	for _, c := range e.runner.callsTo("tmux") {
-		if len(c) > 4 && c[0] == "send-keys" && c[3] == "-l" {
-			typed = c[len(c)-1]
-		}
+	typed := ""
+	if all := typedTexts(e); len(all) > 0 {
+		typed = all[len(all)-1]
 	}
 	if typed != "/rename aiagent repo" {
 		t.Errorf("typed into the session = %q, want %q", typed, "/rename aiagent repo")
@@ -1806,12 +1892,7 @@ func TestBusyAgentQueuesTheMessageInsteadOfLosingIt(t *testing.T) {
 	if got := e.svc.PendingFor(id); len(got) != 0 {
 		t.Fatalf("the queue should be empty after delivery; got %v", got)
 	}
-	var typed []string
-	for _, c := range e.runner.callsTo("tmux") {
-		if c[0] == "send-keys" && len(c) > 4 {
-			typed = append(typed, c[len(c)-1])
-		}
-	}
+	typed := typedTexts(e)
 	if len(typed) == 0 || typed[len(typed)-1] != "ดูรูปที่แนบ" {
 		t.Fatalf("the queued text should have been typed in; got %q", typed)
 	}
@@ -1895,12 +1976,7 @@ func TestAStaleDeadRelayIsReplacedNotReported(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("a leftover dead relay must be replaced, not reported: %d %v", code, m)
 	}
-	var typed []string
-	for _, c := range e.runner.callsTo("tmux") {
-		if c[0] == "send-keys" && len(c) > 4 {
-			typed = append(typed, c[len(c)-1])
-		}
-	}
+	typed := typedTexts(e)
 	if len(typed) == 0 || typed[len(typed)-1] != "สวัสดี" {
 		t.Fatalf("the message should have been typed into the new relay; got %q", typed)
 	}

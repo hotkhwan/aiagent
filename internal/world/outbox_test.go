@@ -23,11 +23,23 @@ func outboxEnv(t *testing.T) *env {
 	return e
 }
 
+// typedTexts is every text put into a pane, in order: typed with send-keys -l
+// or pasted with paste-buffer (the fake records the paste's text after "--").
+func typedTexts(e *env) []string {
+	var out []string
+	for _, c := range e.runner.callsTo("tmux") {
+		if (c[0] == "send-keys" || c[0] == "paste-buffer") && len(c) > 2 && c[len(c)-2] == "--" {
+			out = append(out, c[len(c)-1])
+		}
+	}
+	return out
+}
+
 // timesTyped counts how often text was typed into a pane.
 func timesTyped(e *env, text string) int {
 	n := 0
-	for _, c := range e.runner.callsTo("tmux") {
-		if c[0] == "send-keys" && c[len(c)-1] == text {
+	for _, s := range typedTexts(e) {
+		if s == text {
 			n++
 		}
 	}

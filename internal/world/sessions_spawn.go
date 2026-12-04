@@ -836,7 +836,7 @@ func (c *Collector) sendManaged(ctx context.Context, tmuxSession, message string
 		var td *ErrTypedIntoDialog
 		switch {
 		case errors.As(err, &ns):
-			return errNotSubmitted()
+			return errNotSubmittedFor(ns)
 		case errors.As(err, &od):
 			return &APIError{409, "AIAGENT_DIALOG", "agent กำลังแสดงคำถามอยู่ ถ้าพิมพ์จะกลายเป็นคำตอบ — ตอบคำถามนั้นก่อนแล้วส่งใหม่"}
 		case errors.As(err, &td):
@@ -846,10 +846,12 @@ func (c *Collector) sendManaged(ctx context.Context, tmuxSession, message string
 	return err
 }
 
-// pasteToPane uses tmux load-buffer + bracketed paste-buffer on real ExecRunner
-// (so multi-line text stays in the input box), and send-keys -l on mock runners.
+// pasteToPane puts text in a pane as one bracketed paste: tmux load-buffer from
+// stdin, then paste-buffer -p. Multi-line text stays in the input box, and a
+// long one is not cut the way typed keys are (Collector.submit). Only a runner
+// that cannot feed stdin falls back to send-keys -l.
 func (c *Collector) pasteToPane(ctx context.Context, pane, text string) error {
-	if _, ok := c.Runner.(ExecRunner); ok {
+	if _, ok := c.Runner.(dirRunner); ok {
 		buf := "aiagent-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 		if _, err := c.runIn(ctx, "", text, c.TmuxPath, "load-buffer", "-b", buf, "-"); err != nil {
 			return err
