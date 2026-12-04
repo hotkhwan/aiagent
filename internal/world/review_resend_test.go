@@ -245,7 +245,7 @@ func TestAnUnconfirmedReviewReplyIsSentAgainOnlyOnPurpose(t *testing.T) {
 	// confirmed: never again
 	got := e.col.Reviews()[0]
 	got.Delivery = DeliveryAcked
-	if err := writeReviewMeta(got.home, &got); err != nil {
+	if err := e.col.saveReviewState(&got); err != nil {
 		t.Fatal(err)
 	}
 	nextWrite(e)

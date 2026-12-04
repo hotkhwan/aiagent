@@ -1531,6 +1531,10 @@ function tr (s) {
 // whole key, so its fixed parts are replaced.
 var SERVER_PARTS = [
   ['Claude Code ไม่ตอบภายใน 30 วินาที', 'Claude Code did not answer within 30 seconds'],
+  // a review answer the service could not record (reviews.go)
+  ['ส่งให้ agent แล้ว แต่บันทึกผลรีวิวไม่ได้: ', 'sent to the agent, but the review result could not be saved: '],
+  ['บันทึกผลรีวิวไม่ได้: ', 'could not save the review result: '],
+  [' (อย่ากดส่งซ้ำ)', ' (do not send it again)'],
   // a spawned session that exited at once, and removing an ended one
   [' ปิดตัวลงทันทีหลังเปิด: ', ' closed right after it opened: '],
   [' (ดูได้ในรายการ Session ที่หยุดไปแล้ว)', ' (see Sessions that stopped on the List)'],
