@@ -332,7 +332,7 @@ func ErrNotFound(msg string) error { return &APIError{404, "AIAGENT_NOT_FOUND", 
 // ErrConflict is a 409 (target not in a state that can accept the action).
 func ErrConflict(msg string) error { return &APIError{409, "AIAGENT_CONFLICT", msg} }
 
-const maxTextRunes = 4000
+const maxTextRunes = 20000 // messages are pasted as one bracketed paste (relay.go), so long ones arrive whole
 
 // engReserved are words `agcmd eng` would treat as a subcommand, not task text.
 var engReserved = map[string]bool{
