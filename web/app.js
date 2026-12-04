@@ -2324,6 +2324,7 @@ function renderInspector () {
       const tab = st.tab || 'chat'
       const key = [sess.sessionId, charFor(sess.sessionId), tab, sess.prompt ? sess.prompt.question + sess.prompt.options.length + (sess.prompt.ask ? '|' + sess.prompt.ask.active + (sess.prompt.ask.review ? 'r' : '') + (sess.prompt.ask.questions || []).length + sess.prompt.ask.tabs.map(t => t.answered ? 1 : 0).join('') : '') : '', sess.status, sess.activityType, sess.messageVia, sess.stopVia, sess.live, sess.role, sess.pinnable, sess.pm, sess.model || ''].join('|')
       if (tab === 'chat' && st.inspKey === key && box.querySelector('.chatLog')) {
+        refreshNotices(sess)
         updateChat()
         return
       }
@@ -2443,7 +2444,7 @@ function sessionHeader (sess) {
   stateDot.style.background = !sess.live ? 'var(--line)' : sess.status === 'running' ? 'var(--brand)' : sess.status === 'needsInput' ? 'var(--amber)' : 'var(--muted)'
   return [
     h('div', { class: 'sessTop' },
-      h('button', { type: 'button', class: 'ghost', onclick: back }, tr('← ภาพรวม')),
+      h('div', { class: 'sessBar' }, h('button', { type: 'button', class: 'ghost', onclick: back }, tr('← ภาพรวม')), noticesCtl(sess)),
       h('div', { class: 'who' }, ava, h('div', null,
         h('h2', { class: 'nameRow' }, h('span', null, nameOf(sess)), pmBadge(sess),
           sess.readOnly || sess.protected && isUser() ? null : h('button', { type: 'button', class: 'ghost renameBtn', title: tr('เปลี่ยนชื่อที่แสดงในเว็บ'), 'aria-label': tr('เปลี่ยนชื่อ'), onclick: () => renameSession(sess) }, '✎')),
@@ -2457,11 +2458,80 @@ function sessionHeader (sess) {
         : null),
       modelRow(sess), modeSwitch(sess)),
     st.subsOpen ? subCards(sess) : null,
-    ...openReviewsOf(sess.sessionId).map(r => h('button', { type: 'button', class: 'revAlert', onclick: () => openReview(r.id) }, h('b', null, tr('🧪 รอคุณตรวจงาน')), h('span', null, r.title), h('em', null, tr('เปิดตรวจ →')))),
-    promptBox(sess),
-    sess.doing && sess.live && sess.status === 'running' ? h('div', { class: 'doing' }, h('i'), h('span', null, sess.doing.detail), h('small', null, ago(sess.doing.at))) : null
+    promptBox(sess)
   ]
 }
+
+// The session's notices: its open review pages and the agent's live line.
+// They stacked one full-width row each above the conversation and left it
+// three readable lines (owner, 2026-12-04), so they are one bell in the pane
+// header with a number, and a list that opens from it. The number is the open
+// reviews plus the live line when it is new since the list was last opened.
+function sessionNotices (sess) {
+  const items = openReviewsOf(sess.sessionId).map(r => ({ kind: 'review', id: r.id, title: r.title }))
+  const d = sess.doing && sess.live && sess.status === 'running' ? sess.doing : null
+  if (d) items.push({ kind: 'event', text: d.detail, at: d.at })
+  return items
+}
+function noticesUnread (sess, items) {
+  const seen = (st.noticeSeen || {})[sess.sessionId]
+  return items.filter(x => x.kind === 'review' || x.at !== seen).length
+}
+function noticesCtl (sess) {
+  const items = sessionNotices(sess)
+  if (!items.length) return null
+  const sid = sess.sessionId
+  const open = st.noticesOpen === sid
+  const n = noticesUnread(sess, items)
+  const label = tr('การแจ้งเตือนของ session นี้')
+  const badge = n ? h('span', { class: 'noticesBadge', 'aria-hidden': 'true' }, String(n)) : null
+  const btn = h('button', { type: 'button', class: 'noticesBtn', title: label, 'aria-label': label + (n ? ' (' + n + ')' : ''), 'aria-haspopup': 'true', 'aria-expanded': String(open), onclick: () => toggleNotices(sess, !(st.noticesOpen === sid)) }, '🔔', badge)
+  const row = x => x.kind === 'review'
+    ? h('button', { type: 'button', class: 'noticeItem rev', title: x.title, onclick: () => { closeNotices(); openReview(x.id) } }, h('span', null, x.title), h('em', null, tr('เปิดตรวจ →')))
+    : h('div', { class: 'noticeItem ev' }, h('i'), h('span', null, x.text), h('small', null, ago(x.at)))
+  const reviews = items.filter(x => x.kind === 'review').length
+  const pop = h('div', { class: 'noticesPop', role: 'group', 'aria-label': label, tabindex: '-1', hidden: !open },
+    reviews ? h('b', { class: 'noticesHead' }, tr('🧪 รอคุณตรวจงาน'), ' (' + reviews + ')') : null,
+    items.map(row))
+  return h('div', { class: 'notices', 'data-sig': [sid, open, n, items.map(x => x.kind === 'review' ? x.id + x.title : x.at + x.text).join('|')].join('#'), onkeydown: e => {
+    if (e.key !== 'Escape' || st.noticesOpen !== sid) return
+    e.preventDefault()
+    e.stopPropagation()
+    closeNotices(true)
+  } }, btn, pop)
+}
+function toggleNotices (sess, open) {
+  if (!open) return closeNotices(true)
+  st.noticesOpen = sess.sessionId
+  // opening the list is reading the live line
+  const ev = sessionNotices(sess).find(x => x.kind === 'event')
+  if (ev) (st.noticeSeen = st.noticeSeen || {})[sess.sessionId] = ev.at
+  refreshNotices(sess)
+  const pop = document.querySelector('.notices .noticesPop')
+  if (pop) (pop.querySelector('button') || pop).focus()
+}
+function closeNotices (focusBtn) {
+  if (!st.noticesOpen) return
+  const sess = st.snap && st.snap.sessions.find(x => x.sessionId === st.noticesOpen)
+  st.noticesOpen = ''
+  if (sess) refreshNotices(sess)
+  const btn = document.querySelector('.notices .noticesBtn')
+  if (focusBtn && btn) btn.focus()
+}
+// Swaps the bell for a fresh one when what it shows changed, without
+// rebuilding the pane (the conversation keeps its place).
+function refreshNotices (sess) {
+  const bar = $('insp').querySelector('.sessBar')
+  if (!bar) return
+  const old = bar.querySelector('.notices')
+  const now = noticesCtl(sess)
+  if (old && now && old.dataset.sig === now.dataset.sig) return
+  if (old) old.remove()
+  if (now) bar.append(now)
+}
+document.addEventListener('pointerdown', e => {
+  if (st.noticesOpen && !(e.target.closest && e.target.closest('.notices'))) closeNotices(false)
+})
 
 // A question on the agent's screen, with its choices as buttons.
 function promptBox (sess) {
