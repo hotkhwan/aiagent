@@ -141,3 +141,26 @@ func TestTokenFormHasDuty(t *testing.T) {
 		}
 	}
 }
+
+// Owner, 2026-12-05: verdicts were lost when the review dialog closed, so an
+// agent built a "copy result code / restore" panel into its page. The dialog
+// keeps the verdicts per review in localStorage, hands them back to a freshly
+// loaded frame (which reports every item empty) instead of saving over them,
+// and forgets them once the answer is recorded.
+func TestReviewVerdictsSurviveClosingTheDialog(t *testing.T) {
+	app := readWebFile(t, "app.js")
+	dlg := jsFunc(t, app, "openReview")
+	for _, want := range []string{"'aiagentReviewDraft:' + id", "aiagentReviewRestore: true", "saveDraft(items)"} {
+		if !strings.Contains(dlg, want) {
+			t.Errorf("openReview is missing %q", want)
+		}
+	}
+	msg := dlg[strings.Index(dlg, "st.reviewMsg = e =>"):]
+	if restore, save := strings.Index(msg, "aiagentReviewRestore"), strings.Index(msg, "saveDraft(items)"); restore < 0 || save < 0 || restore > save {
+		t.Errorf("an empty first report must restore the draft before anything is saved over it")
+	}
+	fin := dlg[strings.Index(dlg, "const finish = async"):]
+	if clear, bad := strings.Index(fin, "dropDraft()"), strings.Index(fin, "catch (e)"); clear < 0 || clear > bad {
+		t.Errorf("the draft must be dropped on finish's success path, after /decision")
+	}
+}
