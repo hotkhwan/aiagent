@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.15.3 (2026-12-04)
+
+- fix(accounts): Logout of Claude and Codex on the Accounts page works on Linux servers. The service runs sandboxed (ProtectHome=read-only, ~/.claude and ~/.codex read-only), so `claude auth logout` / `codex logout` could not remove the sign-in and always failed with "exit status 1"; the account was never switched. Logout now runs in the tmux server like Login, and a failure shows the CLI's own reason.
+
 ## v1.15.2 (2026-12-04)
 
 - fix(send): a long message (for example text with many photo attachments) sent to a background job arrives whole. It was typed key by key; Claude Code treats more than about 800 fast characters as an unmarked paste and kept only the end, so the agent got fragments like "15ab6f9.png" while the web said "sent". Messages are now pasted as one bracketed paste, and the input box is checked before Enter: if it does not hold the message, it is cleared and the send reports an error instead of "ok".
