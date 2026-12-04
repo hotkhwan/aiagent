@@ -2,7 +2,6 @@ package world
 
 import (
 	"context"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -58,7 +57,7 @@ func TestSendRefusesToTypeIntoADialog(t *testing.T) {
 				t.Errorf("err = %v, want it to name the tmux session to answer the dialog in", err)
 			}
 			for _, c := range e.runner.callsTo("tmux") {
-				if c[0] == "send-keys" {
+				if c[0] == "send-keys" || c[0] == "paste-buffer" {
 					t.Fatalf("nothing may be typed into a dialog, Enter would pick an option: %v", c)
 				}
 			}
@@ -80,13 +79,7 @@ func TestSendStillTypesAtAnIdlePromptWithHistory(t *testing.T) {
 	if _, err := e.col.SendToSession(context.Background(), doneJob, "ตรวจแล้ว ผ่าน"); err != nil {
 		t.Fatalf("send at an idle prompt: %v", err)
 	}
-	typed := false
-	for _, c := range e.runner.callsTo("tmux") {
-		if c[0] == "send-keys" && slices.Contains(c, "ตรวจแล้ว ผ่าน") {
-			typed = true
-		}
-	}
-	if !typed {
+	if timesTyped(e, "ตรวจแล้ว ผ่าน") != 1 {
 		t.Fatalf("the message was not typed at the idle prompt")
 	}
 }
