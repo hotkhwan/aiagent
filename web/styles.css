@@ -242,6 +242,31 @@ dialog::backdrop { background: rgba(5,8,18,.7) }
 .sessTop { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px }
 .sessTop .who { min-width: 0 }
 .sessTop .modelRow { margin: 0 }
+/* the back button and, at the right, the session's notices (one bell) */
+.sessBar { position: relative; flex: 1 0 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0 }
+/* room for the badge that sits over the corner: the pane clips what overflows */
+.notices { flex: none; margin: 8px 8px 0 0 }
+.noticesBtn { position: relative; display: inline-flex; align-items: center; justify-content: center; min-width: 40px; height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid #A08BEA; background: rgba(160,139,234,.18); color: var(--ink); font: inherit; font-size: 16px; cursor: pointer }
+.noticesBtn:hover, .noticesBtn[aria-expanded="true"] { background: rgba(160,139,234,.32) }
+.noticesBtn:focus-visible { outline: 2px solid #CDBEFF; outline-offset: 2px }
+.noticesBadge { position: absolute; top: -7px; right: -7px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--rose); color: #fff; font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; box-shadow: 0 0 0 2px var(--sky2) }
+.noticesPop { position: absolute; right: 0; top: calc(100% + 8px); z-index: 30; width: min(420px, 100%); max-height: min(60vh, 480px); overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 14px; border: 1px solid var(--line); background: var(--sky3); box-shadow: 0 12px 32px rgba(0,0,0,.45) }
+.noticesPop[hidden] { display: none }
+.noticesPop:focus { outline: none }
+.noticeItem { display: flex; align-items: center; gap: 8px; width: 100%; padding: 9px 10px; border-radius: 10px; font: inherit; font-size: 13px; text-align: left }
+.noticeItem.rev { border: 1px solid #A08BEA; background: rgba(160,139,234,.18); color: #EDE6FF; cursor: pointer }
+.noticeItem.rev:hover, .noticeItem.rev:focus-visible { background: rgba(160,139,234,.32) }
+.noticesHead { padding: 2px 4px 0; font-size: 13px; color: #EDE6FF }
+.noticeItem.rev span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .noticeItem.rev em { flex: none; font-style: normal; color: #CDBEFF }
+.noticeItem.ev { background: rgba(0,220,130,.1); border: 1px solid rgba(0,220,130,.3); color: #BFF5DD }
+.noticeItem.ev i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--brand) }
+.noticeItem.ev span { flex: 1; min-width: 0 }
+.noticeItem.ev small { flex: none; color: var(--muted) }
+/* a phone: the list is a sheet across the foot of the screen */
+@media (max-width: 700px) {
+  .noticesPop { position: fixed; left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; max-height: 60dvh }
+  .noticeItem { padding: 12px 10px }
+}
 .chatFrame { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--line); border-radius: 14px; padding: 8px }
 .chatFrame .tabs { align-self: flex-start }
 .chatFrame .chat { flex: 1; min-height: 0 }
@@ -768,10 +793,6 @@ body:not([data-phase="night"]) .focusHint { color: #2C3654 }
 .usageRow { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 6px 0; font-size: 13px }
 .usageStrip { display: flex; align-items: flex-end; gap: 3px; height: 56px; margin: 4px 0 8px }
 .usageDay { flex: 1; min-width: 6px; border-radius: 3px 3px 0 0; background: var(--brand) }
-.doing { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; padding: 6px 10px; border-radius: 10px; background: rgba(0,220,130,.1); border: 1px solid rgba(0,220,130,.3); font-size: 13px; color: #BFF5DD }
-.doing i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--brand); animation: beacon 1.2s infinite }
-.doing span { flex: 1; min-width: 0 }
-.doing small { flex: none; color: var(--muted) }
 
 /* ---------- v15: accounts, reviews ---------- */
 .revList { margin: 4px 0 8px }
@@ -869,16 +890,12 @@ body[data-phase="night"] .roomInner .roomBg { filter: brightness(.86) saturate(.
 .actor.rt-claude.sel .spr, .actor.rt-claude:focus-visible .spr { filter: drop-shadow(0 0 3px #fff) drop-shadow(0 0 8px rgba(242,140,80,1)) drop-shadow(0 0 16px rgba(242,140,80,.8)) }
 .actor.rt-codex.sel .spr, .actor.rt-codex:focus-visible .spr { filter: drop-shadow(0 0 3px #fff) drop-shadow(0 0 8px rgba(40,210,140,1)) drop-shadow(0 0 16px rgba(40,210,140,.8)) }
 .actor.m-lost .spr { filter: grayscale(1) opacity(.6) !important }
-.doing span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
 /* stronger runtime glow; badge sits on the robot's shoulder */
 .actor.rt-claude .spr { filter: drop-shadow(0 0 3px rgba(255,140,70,1)) drop-shadow(0 0 9px rgba(255,140,70,.9)) drop-shadow(0 0 20px rgba(255,140,70,.6)) }
 .actor.rt-codex .spr { filter: drop-shadow(0 0 3px rgba(30,220,140,1)) drop-shadow(0 0 9px rgba(30,220,140,.9)) drop-shadow(0 0 20px rgba(30,220,140,.6)) }
 .actor .rtBadge { top: 44px; margin-right: -34px }
 .actor.big .rtBadge { top: 104px; margin-right: -78px }
 .revOpen { display: block; width: 100%; margin: 6px 0; text-align: left }
-.revAlert { display: flex; align-items: center; gap: 8px; width: 100%; margin: 4px 0 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid #A08BEA; background: rgba(160,139,234,.18); color: #EDE6FF; font: inherit; text-align: left; cursor: pointer; animation: beacon 2.4s ease-in-out infinite }
-.revAlert:hover { background: rgba(160,139,234,.32) }
-.revAlert b { flex: none } .revAlert span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .revAlert em { flex: none; font-style: normal; color: #CDBEFF }
 
 /* ---------- v17: suggestions, policy, model menus ---------- */
 .suggest { display: flex; gap: 8px; flex-wrap: nowrap; overflow-x: auto; padding: 0 2px }
