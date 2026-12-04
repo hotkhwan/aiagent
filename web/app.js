@@ -1863,7 +1863,7 @@ function drawPopComposer (want) {
     foot.replaceChildren(h('p', { class: 'note' }, tr('ไม่มี agent ในห้องนี้ที่รับข้อความจากเว็บได้')))
     return
   }
-  const ta = h('textarea', { rows: 1, maxlength: 4000, placeholder: tr('พิมพ์ถึง agent ในห้องนี้…'), 'aria-label': tr('ข้อความ') })
+  const ta = h('textarea', { rows: 1, maxlength: 20000, placeholder: tr('พิมพ์ถึง agent ในห้องนี้…'), 'aria-label': tr('ข้อความ') })
   ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = Math.min(160, ta.scrollHeight + 2) + 'px' })
   const thumbs = h('div', { class: 'thumbs' })
   const pick = targets.length > 1
