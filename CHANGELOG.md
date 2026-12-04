@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.16.0 (2026-12-04)
+
+- feat(web): a session's pending reviews and its live status line no longer stack above the conversation. They sit behind one bell button at the top right of the pane with a count; it opens a list (a sheet on a phone) with each review's "Open the review" and the latest event. With nothing pending there is no button, and the conversation gets the space.
+
 ## v1.15.3 (2026-12-04)
 
 - fix(accounts): Logout of Claude and Codex on the Accounts page works on Linux servers. The service runs sandboxed (ProtectHome=read-only, ~/.claude and ~/.codex read-only), so `claude auth logout` / `codex logout` could not remove the sign-in and always failed with "exit status 1"; the account was never switched. Logout now runs in the tmux server like Login, and a failure shows the CLI's own reason.
