@@ -3,6 +3,12 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.17.1 (2026-12-05)
+
+- fix(reviews): "Send to the agent" in a review works on servers whose service cannot write ~/.claude (systemd ReadOnlyPaths): the decision was written into the agent's review page and failed with "internal error" after the answer had already been typed in. The service now keeps decisions in its own state folder, checks it can save before typing, and says the real reason in Thai if it cannot ("ส่งให้ agent แล้ว แต่บันทึกผลรีวิวไม่ได้ … อย่ากดส่งซ้ำ" when the answer did go out).
+- fix(codex): trusting a Codex folder works under the same sandbox; the change to ~/.codex/config.toml is applied through the tmux server.
+- fix(names): a web name set before 1.15 (for example "AI Flare" over "nexora-prompt-analyze clone") is typed into Claude Code with /rename once the session is idle, so the CLI, `claude agents` and the host menu match the web.
+
 ## v1.17.0 (2026-12-05)
 
 - feat(messages): a message to an agent (session, tracked job, PM chat) may be up to 20 000 characters instead of 4 000, so a pasted spec or log is no longer refused with "text is longer than 4000 characters". Long messages reach the agent whole as one paste (1.15.2).
