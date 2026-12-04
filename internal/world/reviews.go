@@ -13,7 +13,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -52,9 +54,10 @@ type Review struct {
 }
 
 const (
-	reviewDir     = "aiagent-reviews"
-	reviewMaxHTML = 3 << 20
-	reviewKeep    = 30 * 24 * time.Hour
+	reviewDir      = "aiagent-reviews"
+	reviewStateDir = "review-decisions"
+	reviewMaxHTML  = 3 << 20
+	reviewKeep     = 30 * 24 * time.Hour
 )
 
 var reviewIDRE = regexp.MustCompile(`^r[0-9]{8}-[0-9]{6}-[0-9a-f]{8}$`)
@@ -106,8 +109,78 @@ func writeReviewMeta(home string, r *Review) error {
 	return os.Rename(tmp, reviewPath(home, r.ID, ".json"))
 }
 
+// reviewAnswer is the service's own record of an answer to a review: the
+// decision and how it was sent. The page and its file belong to the agent
+// that filed it (`aiagent review`, as the agent's user), in a folder the
+// service's unit keeps read-only (packaging/aiagent@.service:
+// ReadOnlyPaths=~/.claude), so the service keeps this in its own state dir
+// and lays it over the page's file when it reads. A record, when there is
+// one, is the whole answer: a reopened review is a record that says open.
+type reviewAnswer struct {
+	Status    string     `json:"status"`
+	Note      string     `json:"note,omitempty"`
+	DecidedAt *time.Time `json:"decidedAt,omitempty"`
+	SentAt    *time.Time `json:"sentAt,omitempty"`
+	SentVia   string     `json:"sentVia,omitempty"`
+	Delivery  string     `json:"delivery,omitempty"`
+	Reply     string     `json:"reply,omitempty"`
+}
+
+const reviewSaveCode = "AIAGENT_REVIEW_SAVE"
+
+func (c *Collector) reviewStatePath(id string) string {
+	return filepath.Join(c.stateDir(), reviewStateDir, id+".json")
+}
+
+// loadReviewState lays the service's record over r, if there is one.
+func (c *Collector) loadReviewState(r *Review) {
+	b, err := os.ReadFile(c.reviewStatePath(r.ID))
+	if err != nil {
+		return
+	}
+	var st reviewAnswer
+	if json.Unmarshal(b, &st) != nil || (st.Status != "open" && st.Status != "approved" && st.Status != "revise") {
+		return
+	}
+	r.Status, r.Note, r.DecidedAt = st.Status, st.Note, st.DecidedAt
+	r.SentAt, r.SentVia, r.Delivery, r.Reply = st.SentAt, st.SentVia, st.Delivery, st.Reply
+}
+
+// reviewStateReady makes sure the record of an answer can be kept before the
+// answer is typed into a session: one typed but not recorded stays open and
+// is typed again on the next press.
+func (c *Collector) reviewStateReady() error {
+	dir := filepath.Join(c.stateDir(), reviewStateDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return reviewSaveError(err)
+	}
+	return nil
+}
+
+// saveReviewState writes r's answer to the service's own state dir, 0600,
+// through a temp file.
+func (c *Collector) saveReviewState(r *Review) error {
+	if err := c.reviewStateReady(); err != nil {
+		return err
+	}
+	b, _ := json.MarshalIndent(reviewAnswer{
+		Status: r.Status, Note: r.Note, DecidedAt: r.DecidedAt,
+		SentAt: r.SentAt, SentVia: r.SentVia, Delivery: r.Delivery, Reply: r.Reply,
+	}, "", "  ")
+	if err := writeFileAtomic(c.reviewStatePath(r.ID), append(b, '\n'), 0o600); err != nil {
+		return reviewSaveError(err)
+	}
+	return nil
+}
+
+func reviewSaveError(err error) error {
+	return &APIError{500, reviewSaveCode, "บันทึกผลรีวิวไม่ได้: " + trimErr(err.Error())}
+}
+
 // Reviews lists filed reviews of every scanned home, newest first, and
-// prunes decided ones older than reviewKeep.
+// prunes decided ones older than reviewKeep. A page the service cannot
+// remove (its folder is read-only to it) is still hidden, and its record is
+// kept until the page goes, so it never comes back as open.
 func (c *Collector) Reviews() []Review {
 	now := c.now()
 	var out []Review
@@ -122,9 +195,12 @@ func (c *Collector) Reviews() []Review {
 			if json.Unmarshal(b, &r) != nil || !reviewIDRE.MatchString(r.ID) {
 				continue
 			}
+			c.loadReviewState(&r)
 			if r.Status != "open" && r.DecidedAt != nil && now.Sub(*r.DecidedAt) > reviewKeep {
-				_ = os.Remove(m)
-				_ = os.Remove(reviewPath(h, r.ID, ".html"))
+				if err := os.Remove(m); err == nil || errors.Is(err, os.ErrNotExist) {
+					_ = os.Remove(reviewPath(h, r.ID, ".html"))
+					_ = os.Remove(c.reviewStatePath(r.ID))
+				}
 				continue
 			}
 			r.home = h
@@ -298,6 +374,9 @@ func (c *Collector) DecideReview(ctx context.Context, id, decision, note string,
 		if r.SessionID == "" {
 			return "", nil, ErrConflict("งานรีวิวนี้ไม่มี session ให้คัดลอกคำตอบแทน")
 		}
+		if err := c.reviewStateReady(); err != nil {
+			return "", nil, err
+		}
 		s, err := deliver(ctx, r, reply)
 		if err != nil {
 			return "", nil, err
@@ -307,10 +386,22 @@ func (c *Collector) DecideReview(ctx context.Context, id, decision, note string,
 	}
 	r.Status = map[string]string{"approve": "approved", "revise": "revise"}[decision]
 	r.Note, r.DecidedAt = truncateRunes(note, 4000), &now
-	if err := writeReviewMeta(r.home, r); err != nil {
-		return "", nil, err
+	if err := c.saveReviewState(r); err != nil {
+		return "", nil, sentButUnsaved(sent, err)
 	}
 	return reply, sent, nil
+}
+
+const reviewSentUnsavedCode = "AIAGENT_REVIEW_SENT_UNSAVED"
+
+// sentButUnsaved tells the operator that an answer reached the session but
+// could not be recorded, so it is not sent again by mistake.
+func sentButUnsaved(sent *ReviewSent, err error) error {
+	ae, ok := err.(*APIError)
+	if sent == nil || !ok {
+		return err
+	}
+	return &APIError{ae.Status, reviewSentUnsavedCode, "ส่งให้ agent แล้ว แต่" + ae.Msg + " (อย่ากดส่งซ้ำ)"}
 }
 
 const (
@@ -339,14 +430,17 @@ func (c *Collector) ResendReview(ctx context.Context, id string, deliver ReviewD
 	if !reviewUnconfirmed(r) || r.Reply == "" {
 		return "", nil, ErrConflict("งานรีวิวนี้ตอบไปแล้ว (" + r.Status + ")")
 	}
+	if err := c.reviewStateReady(); err != nil {
+		return "", nil, err
+	}
 	s, err := deliver(ctx, r, r.Reply)
 	if err != nil {
 		return "", nil, err
 	}
 	now := c.now().UTC()
 	r.SentAt, r.SentVia, r.Delivery = &now, s.Via, s.Delivery
-	if err := writeReviewMeta(r.home, r); err != nil {
-		return "", nil, err
+	if err := c.saveReviewState(r); err != nil {
+		return "", nil, sentButUnsaved(&s, err)
 	}
 	return r.Reply, &s, nil
 }
@@ -361,7 +455,9 @@ func (c *Collector) reopenReview(id string) {
 		return
 	}
 	r.Status, r.DecidedAt, r.SentAt, r.SentVia, r.Delivery, r.Reply = "open", nil, nil, "", "", ""
-	_ = writeReviewMeta(r.home, r)
+	if err := c.saveReviewState(r); err != nil {
+		log.Printf("reviews: could not open %s again: %v", id, err)
+	}
 }
 
 var sessionUUIDRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)

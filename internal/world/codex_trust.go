@@ -20,12 +20,14 @@ package world
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 var inlineProjectsRE = regexp.MustCompile(`(?m)^\s*projects\s*=`)
@@ -54,6 +56,10 @@ func tomlQuote(s string) string {
 // when it is under one of roots. It returns the paths it added (empty when
 // nothing needed or could safely be added), or ErrNotUnderRoot.
 func EnsureCodexTrusted(home, dir string, roots []string) ([]string, error) {
+	return ensureCodexTrusted(home, dir, roots, writeFileAtomic)
+}
+
+func ensureCodexTrusted(home, dir string, roots []string, write func(string, []byte, os.FileMode) error) ([]string, error) {
 	forms, ok := trustForms(dir, roots)
 	if !ok {
 		return nil, ErrNotUnderRoot
@@ -107,7 +113,7 @@ func EnsureCodexTrusted(home, dir string, roots []string) ([]string, error) {
 		if !bytes.Equal(now, orig) {
 			continue
 		}
-		if err := writeFileAtomic(path, out, mode); err != nil {
+		if err := write(path, out, mode); err != nil {
 			return nil, err
 		}
 		return add, nil
@@ -125,11 +131,53 @@ func (c *Collector) trustCodexFolder(dir string) {
 	if len(roots) == 0 {
 		return
 	}
-	got, err := EnsureCodexTrusted(c.serviceHome(), dir, roots)
+	got, err := ensureCodexTrusted(c.serviceHome(), dir, roots, c.writeOutsideSandbox)
+	if err != nil && !errors.Is(err, ErrNotUnderRoot) {
+		err = fmt.Errorf("บันทึกการเชื่อถือโฟลเดอร์ของ Codex ไม่ได้: %w", err)
+	}
 	if errors.Is(err, ErrNotUnderRoot) {
 		return
 	}
 	if c.OnTrust != nil && (err != nil || len(got) > 0) {
 		c.OnTrust(dir, got, err)
 	}
+}
+
+// writeOutsideSandbox writes a file of the user's agent config (~/.codex). The
+// service's unit sees those folders read-only (packaging/aiagent@.service),
+// so when it cannot write the file itself it stages the new content in its
+// own state dir and has the user's tmux server, which runs outside that
+// sandbox, copy it next to the file and rename it over, as logout does.
+func (c *Collector) writeOutsideSandbox(path string, data []byte, mode os.FileMode) error {
+	err := writeFileAtomic(path, data, mode)
+	if err == nil || !(errors.Is(err, os.ErrPermission) || isReadOnlyFS(err)) || c.Runner == nil || c.TmuxPath == "" {
+		return err
+	}
+	dir := filepath.Join(c.stateDir(), "staged")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, "file-*")
+	if err != nil {
+		return err
+	}
+	staged := f.Name()
+	defer os.Remove(staged)
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	tmp := path + ".aiagent-tmp"
+	cmd := fmt.Sprintf("umask 077; cp -- %s %s && chmod %o %s && mv -f -- %s %s || { rm -f -- %s; exit 1; }",
+		shellQuote(staged), shellQuote(tmp), mode.Perm(), shellQuote(tmp), shellQuote(tmp), shellQuote(path), shellQuote(tmp))
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if out, rerr := c.Runner.Run(ctx, c.TmuxPath, "run-shell", cmd); rerr != nil {
+		why := truncateRunes(Redact(strings.TrimSpace(string(out))), 200)
+		return fmt.Errorf("%v; through tmux: %v %s", err, rerr, why)
+	}
+	return nil
 }
