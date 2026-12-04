@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.15.1 (2026-12-04)
+
+- fix(uploads): sending several photos per message no longer fills the attachment store after a few days ("ที่เก็บไฟล์แนบเต็ม"). The folder may hold 3000 files instead of 300; the 1 GiB total, which protects the disk, is unchanged, and files older than 7 days are still removed.
+
 ## v1.15.0 (2026-12-03)
 
 - fix(sessions): a resumed background job is shown once, under the conversation it is really writing (Claude Code's own job record: resumeSessionId), whether or not the job has a running process. Before, a job whose process the daemon had parked showed its first, days-old transcript, and the live conversation appeared again as a finished "Claude · <repo>". The job's status line shows again after a resume.
