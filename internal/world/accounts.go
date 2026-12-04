@@ -345,13 +345,34 @@ func (c *Collector) CancelLogin(ctx context.Context, provider string) error {
 }
 
 // Logout signs the CLI out (every session of that CLI on the box).
+//
+// The service sees ~/.claude and ~/.codex read-only (packaging/aiagent@.service),
+// so the CLI's logout cannot remove its sign-in from here. It runs through
+// tmux, outside that sandbox, as the sign-in does.
 func (c *Collector) Logout(ctx context.Context, provider string) error {
 	var err error
 	switch provider {
-	case "claude":
-		_, err = c.run(ctx, c.ClaudeBin(), "auth", "logout")
-	case "codex":
-		_, err = c.run(ctx, c.codexBin(), "logout")
+	case "claude", "codex":
+		argv := []string{c.codexBin(), "logout"}
+		if provider == "claude" {
+			argv = []string{c.ClaudeBin(), "auth", "logout"}
+			if roomBusinessClaude() {
+				argv = append([]string{"env", "-u", "CLAUDE_CODE_OAUTH_TOKEN"}, argv...)
+			}
+		}
+		quoted := make([]string, len(argv))
+		for i, a := range argv {
+			quoted[i] = shellQuote(a)
+		}
+		cctx, cancel := context.WithTimeout(ctx, 30*time.Second) // it signs out with the vendor first
+		defer cancel()
+		var out []byte
+		out, err = c.Runner.Run(cctx, c.TmuxPath, "run-shell", strings.Join(quoted, " "))
+		if err != nil {
+			if why := truncateRunes(Redact(strings.TrimSpace(string(out))), 200); why != "" {
+				err = errors.New(err.Error() + " " + why)
+			}
+		}
 	case "agy":
 		// It has no logout command outside its own screen. The service sees the
 		// home read-only, so tmux, which runs outside that, removes the file.
@@ -366,6 +387,13 @@ func (c *Collector) Logout(ctx context.Context, provider string) error {
 		return &APIError{502, "AIAGENT_LOGOUT_FAILED", "logout ไม่สำเร็จ: " + err.Error()}
 	}
 	return nil
+}
+
+// shellQuote makes one argument safe for tmux run-shell: tmux expands
+// formats (#{...}) first, then /bin/sh reads the line.
+func shellQuote(s string) string {
+	s = strings.ReplaceAll(s, "#", "##")
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // CodexModel is one entry of Codex's own model list.
