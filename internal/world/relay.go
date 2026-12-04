@@ -937,12 +937,12 @@ func (c *Collector) relaySend(ctx context.Context, ss *Session, message string) 
 		return &APIError{502, "AIAGENT_RELAY_FAILED", "CLI ของ agent ไม่ยอมให้ต่อ: " + reason}
 	}
 	// "=name:" again, not "=name": send-keys takes a pane target too.
-	switch c.submit(ctx, "="+name+":", message).(type) {
+	switch err := c.submit(ctx, "="+name+":", message).(type) {
 	case nil:
 	case *ErrOnDialog:
 		return &APIError{409, "AIAGENT_RELAY_DIALOG", dialogReason(name)}
 	case *ErrNotSubmitted:
-		return errNotSubmitted()
+		return errNotSubmittedFor(err)
 	case *ErrTypedIntoDialog:
 		ae := typedIntoDialogError()
 		ae.Msg += " (`tmux attach -t " + name + "`)"

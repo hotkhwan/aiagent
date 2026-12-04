@@ -18,8 +18,12 @@ import (
 	"time"
 )
 
-// ErrNotSubmitted: the text was typed but the CLI did not take it.
-type ErrNotSubmitted struct{ Msg string }
+// ErrNotSubmitted: the text was typed but the CLI did not take it. Cleared:
+// the box held something other than the text, and was emptied again.
+type ErrNotSubmitted struct {
+	Msg     string
+	Cleared bool
+}
 
 func (e *ErrNotSubmitted) Error() string { return e.Msg }
 
@@ -112,7 +116,13 @@ func (t Typer) Submit(text string) error {
 		return t.enter()
 	}
 	if held == "" {
-		return &ErrNotSubmitted{"the agent CLI did not take the text (it may be starting or busy); it was not submitted"}
+		return &ErrNotSubmitted{Msg: "the agent CLI did not take the text (it may be starting or busy); it was not submitted"}
+	}
+	// Enter sends whatever the box holds. A box that is not the message — its
+	// head lost, or joined to other text — is never sent (owner, 2026-12-04:
+	// nine pictures and a Thai line reached the agent as "ng").
+	if !holdsMessage(held, text) {
+		return t.clearBox(text)
 	}
 	for try := 0; ; try++ {
 		// A dialog that opened meanwhile would take the Enter as its answer.
@@ -120,7 +130,7 @@ func (t Typer) Submit(text string) error {
 			if try > 0 {
 				return nil // the text left the box and opened it
 			}
-			return &ErrNotSubmitted{"a question opened in the agent CLI before the text was submitted"}
+			return &ErrNotSubmitted{Msg: "a question opened in the agent CLI before the text was submitted"}
 		}
 		if err := t.enter(); err != nil {
 			return err
@@ -136,7 +146,7 @@ func (t Typer) Submit(text string) error {
 			}
 		}
 		if try == submitRetries {
-			return &ErrNotSubmitted{"the text is still in the agent's input box and was not submitted"}
+			return &ErrNotSubmitted{Msg: "the text is still in the agent's input box and was not submitted"}
 		}
 	}
 }
@@ -178,7 +188,7 @@ func (t Typer) settled(before, text string) (held string, boxed, dialog bool) {
 // alone: the text may be in the input box under the dialog, or taken.
 func (t Typer) takeBack(text string) error {
 	read := func() (string, error) { return t.Tmux("capture-pane", "-e", "-p", "-t", t.Pane) }
-	notSent := &ErrNotSubmitted{"a question opened in the agent CLI as the text was typed; it was not submitted"}
+	notSent := &ErrNotSubmitted{Msg: "a question opened in the agent CLI as the text was typed; it was not submitted"}
 	// the paste may still be on its way: give it the time a paste gets
 	var a *AskDialog
 	for waited := time.Duration(0); ; waited += submitPoll {
@@ -216,6 +226,27 @@ func rowIs(row, text string) bool {
 	return sameText(row, Redact(text)) || sameText(row, text)
 }
 
+// clearBox empties an input box that holds something other than the message,
+// one C-u at a time: Claude Code deletes a paste chip, or one line, per press
+// (measured on 2.1.325 through `claude attach`). It stops at a dialog, where
+// keys would answer it.
+func (t Typer) clearBox(text string) error {
+	for i := 0; i < strings.Count(text, "\n")*2+6; i++ {
+		if _, err := t.Tmux("send-keys", "-t", t.Pane, "C-u"); err != nil {
+			break
+		}
+		t.Sleep(submitPoll)
+		box, known, dialog := t.look()
+		if dialog || !known {
+			break
+		}
+		if box == "" {
+			return &ErrNotSubmitted{Msg: "the agent's input box held other text than the message, so it was cleared and nothing was submitted", Cleared: true}
+		}
+	}
+	return &ErrNotSubmitted{Msg: "the agent's input box holds other text than the message; it was not submitted"}
+}
+
 func (t Typer) enter() error {
 	_, err := t.Tmux("send-keys", "-t", t.Pane, "Enter")
 	return err
@@ -235,6 +266,9 @@ var (
 	sgrRE     = regexp.MustCompile("\x1b\\[([0-9;:]*)m")
 	pastedRE  = regexp.MustCompile(`^\[Pastedtext#\d+(?:\+(\d+)lines)?\]$`)
 	boxRuleRE = regexp.MustCompile(`^─{8,}`)
+	// imageChipRE is a pasted picture in the box, white space removed
+	imageChipRE = regexp.MustCompile(`^\[Image#\d+\]$`)
+	imagePathRE = regexp.MustCompile(`(?i)^\S+\.(png|jpe?g|gif|webp)$`)
 )
 
 // inputBox is the text a Claude Code input box holds, without white space. The
@@ -315,6 +349,10 @@ func holdsMessage(box, text string) bool {
 	if box == strings.Join(strings.Fields(text), "") {
 		return true
 	}
+	// a pasted path to a picture is attached, and shows as "[Image #1]"
+	if imageChipRE.MatchString(box) && imagePathRE.MatchString(text) {
+		return true
+	}
 	m := pastedRE.FindStringSubmatch(box)
 	if m == nil {
 		return false
@@ -323,11 +361,17 @@ func holdsMessage(box, text string) bool {
 	return n == strings.Count(text, "\n")
 }
 
-// submit is Submit for the service's own tmux.
+// submit is Submit for the service's own tmux (the relay).
+//
+// The text goes in as one bracketed paste, never as typed keys: Claude Code
+// takes a burst of more than 800 typed characters for an unbracketed paste and
+// keeps only the part that came after its first read, so a message with nine
+// attachment lines reached the agent as "15ab6f9.png", "ng" or "g" (owner,
+// 2026-12-04). A bracketed paste arrives whole, multi-line and Thai intact,
+// folded into "[Pasted text #1 +N lines]" when it is long.
 func (c *Collector) submit(ctx context.Context, pane, text string) error {
 	tmux := func(args ...string) (string, error) { return c.tmux(ctx, args...) }
 	return Typer{Tmux: tmux, Sleep: c.sleep, Pane: pane, Type: func(s string) error {
-		_, err := tmux("send-keys", "-t", pane, "-l", "--", s)
-		return err
+		return c.pasteToPane(ctx, pane, s)
 	}}.Submit(text)
 }

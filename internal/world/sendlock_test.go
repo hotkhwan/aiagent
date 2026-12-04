@@ -45,7 +45,7 @@ func TestSendsToOneSessionDoNotInterleave(t *testing.T) {
 
 	var keys []string
 	for _, c := range e.runner.callsTo("tmux") {
-		if c[0] == "send-keys" {
+		if c[0] == "send-keys" || c[0] == "paste-buffer" {
 			keys = append(keys, c[len(c)-1])
 		}
 	}
