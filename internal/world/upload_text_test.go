@@ -254,8 +254,20 @@ func isUploadFull(err error) bool {
 	return errors.As(err, &ae) && ae.Status == 507 && ae.Code == "AIAGENT_UPLOAD_FULL"
 }
 
-// The folder holds at most 300 files: a new file over that is refused, and
-// the newer files are never deleted to make room.
+// 300 recent attachments (an owner who sends 9 photos at a time for a few
+// days) are well under the byte cap and must not stop the next upload: the
+// count cap is a backstop, the 1 GiB total is what protects the disk.
+func TestThreeHundredRecentUploadsDoNotFillTheFolder(t *testing.T) {
+	now := time.Now()
+	dir := filepath.Join(t.TempDir(), "uploads")
+	fillUploads(t, dir, 300, 1, now.Add(-time.Hour))
+	if _, err := SaveUploadWithHint(dir, []byte("hello"), "txt", now); err != nil {
+		t.Fatalf("the 301st recent attachment was refused: %v", err)
+	}
+}
+
+// The folder holds at most maxUploadFiles files: a new file over that is
+// refused, and the newer files are never deleted to make room.
 func TestUploadQuotaByFileCountRefusesAndKeepsNewer(t *testing.T) {
 	now := time.Now()
 	dir := filepath.Join(t.TempDir(), "uploads")

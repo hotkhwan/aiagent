@@ -45,8 +45,10 @@ const (
 	// maxUploadFiles and maxUploadTotal cap the whole uploads folder, not one
 	// upload: a leaked token that keeps uploading must not fill the disk. Files
 	// older than uploadTTL are pruned first; a new file over either cap is
-	// refused, and newer files are never deleted to make room.
-	maxUploadFiles = 300
+	// refused, and newer files are never deleted to make room. The 1 GiB total
+	// is what protects the disk; the count is a backstop, sized for an owner who
+	// sends several photos per message for a week (300 filled in a few days).
+	maxUploadFiles = 3000
 	maxUploadTotal = 1 << 30
 	// uploadPruneEvery is how often the background prune runs without uploads.
 	uploadPruneEvery = time.Hour
