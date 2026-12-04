@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.17.2 (2026-12-05)
+
+- fix(reviews): the pass / needs-fix verdicts chosen in a review page are kept in the browser per review, so closing the review dialog, reloading the web page or opening it again shows them as they were, with nothing to copy or paste. They are forgotten once the answer is sent or copied. Agents are told not to build their own save / copy-result / restore-code panels into review pages (an existing page keeps its old panel until the agent files it again).
+
 ## v1.17.1 (2026-12-05)
 
 - fix(reviews): "Send to the agent" in a review works on servers whose service cannot write ~/.claude (systemd ReadOnlyPaths): the decision was written into the agent's review page and failed with "internal error" after the answer had already been typed in. The service now keeps decisions in its own state folder, checks it can save before typing, and says the real reason in Thai if it cannot ("ส่งให้ agent แล้ว แต่บันทึกผลรีวิวไม่ได้ … อย่ากดส่งซ้ำ" when the answer did go out).

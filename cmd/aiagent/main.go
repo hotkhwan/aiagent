@@ -57,7 +57,9 @@ const usage = `aiagent — a village view of the AI coding agents running on thi
                             Brief, written on this machine (no token, no network;
                             JSON on stdin; audited). "aiagent records" for help
   aiagent review --title "..." [--summary "..."] [--session ID] [--repo DIR] page.html
-                            file an HTML page for the operator to review
+                            file an HTML page for the operator to review (aiagent adds
+                            the verdict buttons and saves the verdicts itself: do not add
+                            your own save / copy-result / restore-code panels to the page)
   aiagent capture           (in a room) screenshots of the room's preview page
                             at 390 and 1440 px, saved in ~/work/.aiagent/captures
   aiagent channel [--url http://127.0.0.1:8890]
@@ -506,6 +508,7 @@ func review(args []string) {
 	repo := fs.String("repo", "", "the git checkout the page is about; its last commit is shown as a diff (default: the working directory, when it is a checkout)")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, `usage: aiagent review --title "..." [--summary "..."] [--session ID] [--repo DIR] page.html`)
+		fmt.Fprintln(os.Stderr, "aiagent adds the verdict buttons and saves review verdicts automatically; do not add your own save / copy-result / restore-code panels to a review page.")
 		fs.PrintDefaults()
 	}
 	_ = fs.Parse(args)

@@ -3885,6 +3885,19 @@ async function openReview (id) {
   let ready = false
   let timer = 0
   let seq = 0
+  // The verdicts are kept per review in this browser until the answer is
+  // recorded, so closing the dialog or reloading loses nothing. The framed
+  // page cannot keep them itself: it is sandboxed without same-origin.
+  const draftKey = 'aiagentReviewDraft:' + id
+  const dropDraft = () => { try { localStorage.removeItem(draftKey) } catch (e) { /* private mode */ } }
+  const readDraft = () => { try { return JSON.parse(localStorage.getItem(draftKey) || 'null') } catch (e) { return null } }
+  const saveDraft = list => {
+    try {
+      if (list.some(it => it.verdict || (it.note || '').trim())) localStorage.setItem(draftKey, JSON.stringify(list))
+      else localStorage.removeItem(draftKey)
+    } catch (e) { /* private mode: the verdicts live as long as the dialog */ }
+  }
+  if (!open) dropDraft()
   $('reviewTitle').textContent = tr('🧪 ตรวจงาน · ') + r.title
   $('reviewFrame').removeAttribute('src')
   reviewTabs(r)
@@ -4083,6 +4096,7 @@ async function openReview (id) {
         res = await sendAgain(refused.message)
         if (!res) { sendState.hidden = true; busy = false; paint(); return }
       }
+      dropDraft()
       queue.textContent = res.reply
       ready = false
       confirmBtn.disabled = true
@@ -4108,6 +4122,11 @@ async function openReview (id) {
   st.reviewMsg = e => {
     if (e.source !== $('reviewFrame').contentWindow || !e.data || e.data.aiagentReview !== true) return
     items = e.data.items || []
+    // A freshly loaded page reports every item unjudged (its buttons cannot
+    // unjudge one): hand it the draft instead of saving over the draft.
+    const draft = open && items.every(it => !it.verdict) ? readDraft() : null
+    if (Array.isArray(draft) && draft.some(it => it && it.verdict)) e.source.postMessage({ aiagentReviewRestore: true, items: draft }, '*')
+    else if (open) saveDraft(items)
     paint()
     if (confirmed) later()
   }
