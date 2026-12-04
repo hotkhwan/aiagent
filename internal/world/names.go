@@ -53,6 +53,10 @@ type nameAlias struct {
 	// could type /rename into the session, and it is typed in once the session
 	// can safely take it (names_deferred.go). Cleared when that is done.
 	Pending bool `json:"pending,omitempty"`
+	// Settled: the CLI rename is decided — typed in, given up for a newer
+	// CLI name, or set web-only on purpose. An entry with neither Pending nor
+	// Settled predates 1.15.0 and may still be typed in once (legacyRename).
+	Settled bool `json:"settled,omitempty"`
 	// Job is the background job's short id when the alias names one. A job
 	// keeps that id when its conversation moves to a new session id
 	// (jobsession.go), so the alias is found by it after every move.
@@ -200,7 +204,7 @@ func (s *Service) setSessionName(sessionID, name, over string, pending bool, job
 		}
 	}
 	if name != "" {
-		names[sessionID] = nameAlias{Alias: name, Over: over, Pending: pending, Job: job}
+		names[sessionID] = nameAlias{Alias: name, Over: over, Pending: pending, Settled: !pending, Job: job}
 	}
 	if err := s.saveNames(names); err != nil {
 		return "", err
