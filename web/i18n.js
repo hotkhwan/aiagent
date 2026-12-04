@@ -880,6 +880,7 @@ var EN = {
   'เปลี่ยนชื่อ': 'Rename',
   '🧪 รอคุณตรวจงาน': '🧪 Awaiting your review',
   'เปิดตรวจ →': 'Open the review →',
+  'การแจ้งเตือนของ session นี้': 'Notifications for this session',
   'บทสนทนา': 'Conversation',
   'ไม่ได้นับ': 'not counted',
   ' เข้า · ': ' in · ',
