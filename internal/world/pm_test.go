@@ -272,7 +272,7 @@ func TestAgentStatesTellNotConfiguredFromNotReady(t *testing.T) {
 func TestPMRefusesWhatItShouldNotTake(t *testing.T) {
 	pm := &fakePM{plan: planner.Plan{Reply: "ok"}, block: make(chan struct{})}
 	e, tok := pmEnv(t, pm)
-	for _, body := range []string{`{"text":"   "}`, `{"text":"` + strings.Repeat("ก", 4001) + `"}`, `not json`} {
+	for _, body := range []string{`{"text":"   "}`, `{"text":"` + strings.Repeat("ก", maxTextRunes+1) + `"}`, `not json`} {
 		if code, _, _ := e.do(t, "POST", "/aiagent/api/pm/messages", tok, body); code != 400 {
 			t.Errorf("message %.20q: %d, want 400", body, code)
 		}
