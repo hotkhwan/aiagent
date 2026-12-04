@@ -18,6 +18,11 @@
 // channel session is left alone too: a channel delivers a message to the
 // model, not a command line. The alias simply keeps waiting.
 //
+// An alias stored before 1.15.0 has no Pending mark. It counts as pending
+// (legacyRename) while the CLI still has the name it was chosen over, and only
+// for a session that is ready now: a finished session lists a placeholder,
+// not the CLI's name, so there is nothing to compare until it runs.
+//
 // It is typed in once. After that the entry stays as an ordinary alias over
 // the CLI's old name, so the web keeps showing the new name until Claude Code
 // reports it, and then steps aside as names.go describes.
@@ -62,6 +67,13 @@ func canDeferRename(ss *Session) bool {
 		return false
 	}
 	return ss.Resumable || (ss.Live && typesInto(ss.MessageVia))
+}
+
+// legacyRename: an alias from before 1.15.0, never offered to the CLI.
+// Without the CLI name it was chosen over there is no evidence the CLI still
+// holds the old name, so such an entry is left alone.
+func (a nameAlias) legacyRename() bool {
+	return !a.Pending && !a.Settled && a.Over != "" && a.Alias != a.Over
 }
 
 // readyForRename: the session can take /rename now without it landing in
@@ -120,7 +132,7 @@ func (s *Service) applyDeferred(ctx context.Context, only string) {
 	names := s.loadNames()
 	waiting := false
 	for _, a := range names {
-		waiting = waiting || a.Pending
+		waiting = waiting || a.Pending || a.legacyRename()
 	}
 	if !waiting {
 		return
@@ -137,10 +149,15 @@ func (s *Service) applyDeferred(ctx context.Context, only string) {
 		}
 		// under its own id, or under the job it belongs to (names.go lookup)
 		key, a, ok := names.lookup(ss)
-		if !ok || !a.Pending {
+		if !ok {
 			continue
 		}
 		cli := ss.DisplayName // the CLI's own name: no alias is applied here
+		switch {
+		case a.Pending:
+		case !a.legacyRename(), !readyForRename(ss):
+			continue
+		}
 		switch {
 		case a.Over != "" && a.Over != cli:
 			// renamed in the CLI since: that is newer, and it wins
@@ -202,10 +219,10 @@ func (s *Service) settleRename(id, alias, over string) {
 	defer namesMu.Unlock()
 	names := s.loadNames()
 	a, ok := names[id]
-	if !ok || !a.Pending || a.Alias != alias {
+	if !ok || a.Settled || a.Alias != alias {
 		return
 	}
-	names[id] = nameAlias{Alias: alias, Over: over, Job: a.Job}
+	names[id] = nameAlias{Alias: alias, Over: over, Settled: true, Job: a.Job}
 	if s.saveNames(names) == nil {
 		s.Collector.invalidate()
 	}
