@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.17.0 (2026-12-05)
+
+- feat(messages): a message to an agent (session, tracked job, PM chat) may be up to 20 000 characters instead of 4 000, so a pasted spec or log is no longer refused with "text is longer than 4000 characters". Long messages reach the agent whole as one paste (1.15.2).
+
 ## v1.16.0 (2026-12-04)
 
 - feat(web): a session's pending reviews and its live status line no longer stack above the conversation. They sit behind one bell button at the top right of the pane with a count; it opens a list (a sheet on a phone) with each review's "Open the review" and the latest event. With nothing pending there is no button, and the conversation gets the space.
