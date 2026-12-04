@@ -364,7 +364,9 @@ blocked. There `aiagent review` leaves the page in `~/work/.aiagent/in/`
 instead and waits for the user's own `aiagent serve` (a room's instance) to
 file it: as that user, never through a link, a hard link or a file of another
 owner, and only UTF-8 HTML up to 3 MB. Reviews filed either way are listed,
-answered and pruned the same.
+answered and pruned the same. Your answer is kept in the service's own state
+directory (`<state>/review-decisions/<id>.json`), not in the page's file: the
+systemd unit keeps `~/.claude` read-only to the service.
 
 ## Cutting a release
 
