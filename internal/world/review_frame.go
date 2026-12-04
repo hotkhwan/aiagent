@@ -8,7 +8,9 @@ import (
 // reviewFrameScript adds a verdict bar to every section of a review page (the
 // elements marked data-item, else each h2) and reports the verdicts to the
 // window that framed it. The frame is sandboxed without same-origin, so the
-// parent can only hear it through postMessage.
+// parent can only hear it through postMessage. The parent keeps the verdicts
+// as a draft and sends them back (aiagentReviewRestore) when the page is
+// opened again, so closing the dialog loses nothing.
 const reviewFrameScript = `(function () {
   var marked = Array.prototype.slice.call(document.querySelectorAll('[data-item]'));
   var nodes = marked.length ? marked : Array.prototype.slice.call(document.querySelectorAll('h2'));
@@ -44,6 +46,8 @@ const reviewFrameScript = `(function () {
       fix.style.outline = s.verdict === 'revise' ? '3px solid #8A4B00' : 'none';
       area.style.display = s.verdict === 'revise' ? 'block' : 'none';
     }
+    s.paint = paint;
+    s.area = area;
     ok.addEventListener('click', function () { s.verdict = 'approve'; paint(); report(); });
     fix.addEventListener('click', function () { s.verdict = 'revise'; paint(); report(); area.focus(); });
     area.addEventListener('input', function () { s.note = area.value; report(); });
@@ -52,6 +56,25 @@ const reviewFrameScript = `(function () {
     bar.appendChild(area);
     if (marked.length) s.el.insertBefore(bar, s.el.firstChild);
     else s.el.parentNode.insertBefore(bar, s.el.nextSibling);
+  });
+  // one restore per load: a draft that matches nothing reports the page
+  // unjudged again, and the parent would answer that with the draft again
+  var restored = false;
+  window.addEventListener('message', function (e) {
+    if (restored || e.source !== window.parent || !e.data || e.data.aiagentReviewRestore !== true || !Array.isArray(e.data.items)) return;
+    restored = true;
+    var saved = e.data.items;
+    state.forEach(function (s, i) {
+      var d = null;
+      for (var j = 0; j < saved.length; j++) if (saved[j] && saved[j].title === s.title) { d = saved[j]; break; }
+      if (!d && saved.length === state.length) d = saved[i];
+      if (!d) return;
+      s.verdict = d.verdict === 'approve' || d.verdict === 'revise' ? d.verdict : '';
+      s.note = typeof d.note === 'string' ? d.note : '';
+      s.area.value = s.note;
+      s.paint();
+    });
+    report();
   });
   report();
 })();`
