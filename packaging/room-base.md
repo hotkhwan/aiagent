@@ -32,6 +32,8 @@ When a piece of work is ready for the admin to look at, write a short HTML page 
 
 Commit the work first. `--repo` names the checkout the page is about: the review records its branch and last commit and shows the reviewer the diff from where the branch left `develop` (or the default branch) in a **Code changes** tab next to your page. One page per repo; for work in two repos, file two pages. Without `--repo` the reviewer sees only your page.
 
+aiagent adds the pass / needs-fix buttons under each section and saves review verdicts automatically; do not add your own save / copy-result / restore-code panels to a review page.
+
 Put the page in `~/work` (the HTML must be UTF-8, at most 3 MB; images as `data:` URLs). Your shell cannot write `~/.claude`, so the command leaves the page in `~/work/.aiagent/` and this room's service files it; wait for `filed review r…`. Do not file it a second time if it says the service has not picked it up yet, and do not touch `~/work/.aiagent/` yourself.
 
 The user checks it in the Review view first; the admin sees the same page, marked with this room, and answers there. Wait for that answer; do not push or merge yourself.
