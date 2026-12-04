@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.15.2 (2026-12-04)
+
+- fix(send): a long message (for example text with many photo attachments) sent to a background job arrives whole. It was typed key by key; Claude Code treats more than about 800 fast characters as an unmarked paste and kept only the end, so the agent got fragments like "15ab6f9.png" while the web said "sent". Messages are now pasted as one bracketed paste, and the input box is checked before Enter: if it does not hold the message, it is cleared and the send reports an error instead of "ok".
+
 ## v1.15.1 (2026-12-04)
 
 - fix(uploads): sending several photos per message no longer fills the attachment store after a few days ("ที่เก็บไฟล์แนบเต็ม"). The folder may hold 3000 files instead of 300; the 1 GiB total, which protects the disk, is unchanged, and files older than 7 days are still removed.
