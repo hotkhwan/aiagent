@@ -192,9 +192,10 @@ func pushItems(snap Snapshot, reviews []Review) []PushItem {
 			out = append(out, PushItem{Kind: "answer", Key: "a|" + ss.SessionID + "|" + digestHex(b.String())[:16], Name: ss.DisplayName, Text: pushText(ss.Prompt.Question), Ref: ss.SessionID, Look: lookOf(ss)})
 		case ss.AgentState == "blocked":
 			out = append(out, PushItem{Kind: "waiting", Key: "w|" + ss.SessionID, Name: ss.DisplayName, Text: chatTitleText(ss), Ref: ss.SessionID, Look: lookOf(ss)})
-		case ss.Live && (ss.Status == StatusIdle || ss.Status == StatusCompleted) && ss.LastEventAt != nil:
+		case ss.Live && (ss.Status == StatusIdle || ss.Status == StatusCompleted) && ss.LastEventAt != nil && !ss.SystemTurn:
 			// a finished turn: each one is its own item, keyed by when it ended,
-			// so the next finished turn notifies again
+			// so the next finished turn notifies again. A turn no person started
+			// (a sub-agent's or background task's report woke the agent) is not.
 			out = append(out, PushItem{Kind: "done", Key: "d|" + ss.SessionID + "|" + ss.LastEventAt.UTC().Format(time.RFC3339Nano), Name: ss.DisplayName, Text: chatTitleText(ss), Ref: ss.SessionID, Look: lookOf(ss)})
 		}
 	}
