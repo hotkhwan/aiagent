@@ -3,6 +3,12 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.17.5 (2026-12-05)
+
+- fix(reviews): labelling a review page in Safari, on an iPhone, and in the phone app (all WebKit) works: a click on a picture was undone at once ("ยังไม่ได้ตอบ"), because the page read the pass / needs-fix choice from the buttons' outline and WebKit reads an unchosen button's outline as chosen. An unchosen button now has no outline, and the choice is also given as `aria-pressed` and the bar's `data-verdict`.
+- fix(reviews): a review page's enlarge view gets the whole window on the web instead of the dialog's frame, so the picture is no longer squeezed into a strip as labels are added; ✕ or Esc in the page gives the frame back. A page that asks for the Fullscreen API gets an in-page cover where the browser has none (iPhone) or refuses it, and the frame allows real fullscreen elsewhere.
+- fix(reviews): the frame reports again when asked (`aiagentReviewAsk`), so the phone app, which hooks in after the page has loaded, hears the sections and can hand back kept verdicts. Agents are told to enlarge with an in-page overlay, not the Fullscreen API.
+
 ## v1.17.4 (2026-12-05)
 
 - fix(send): a message whose text holds characters the terminal does not draw (a zero-width space, a joiner, an emoji skin tone, a letter plus a separate accent) is no longer cleared from the agent's input box as "not the text that was sent" ("ข้อความในช่องพิมพ์ของ agent ไม่ครบหรือไม่ตรงกับที่ส่ง"). When a box is cleared, the service journal now says, redacted and short, where box and message differed.
