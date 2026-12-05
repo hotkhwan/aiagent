@@ -95,7 +95,11 @@ type Session struct {
 	LastTool     string     `json:"lastTool,omitempty"`
 	StartedAt    *time.Time `json:"startedAt,omitempty"`
 	LastEventAt  *time.Time `json:"lastEventAt,omitempty"`
-	Usage        Usage      `json:"usage"`
+	// SystemTurn: the latest turn was started by a message Claude Code put
+	// there itself (a background task's notification, a sub-agent's
+	// hand-back), not by a person. Its end is not pushed as "done".
+	SystemTurn bool  `json:"systemTurn,omitempty"`
+	Usage      Usage `json:"usage"`
 	// Look is the character chosen for this session, the same for everyone.
 	Look string `json:"look,omitempty"`
 	// Prompt is a question on the agent's screen that the web can answer.
