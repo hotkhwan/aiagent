@@ -746,7 +746,45 @@ func trustReason(dir string) string {
 	if dir == "" {
 		return "Claude Code ถามว่าเชื่อถือโฟลเดอร์นี้หรือไม่ ให้เปิด session ในเทอร์มินัลหนึ่งครั้งแล้วเลือก Yes"
 	}
-	return "Claude Code ถามว่าเชื่อถือโฟลเดอร์นี้หรือไม่: " + dir + " ซึ่งไม่อยู่ใต้ trusted root ให้เพิ่มด้วย `aiagent trust-roots add <folder>` หรือรัน claude ในโฟลเดอร์นั้นหนึ่งครั้งแล้วเลือก \"Yes, I trust this folder\" จากนั้นส่งใหม่"
+	return "Claude Code ถามว่าเชื่อถือโฟลเดอร์นี้หรือไม่: " + dir + " ซึ่งไม่อยู่ใต้ trusted root ให้ตอบคำถามนี้ในเว็บหรือแอป (เลือก \"Yes, I trust this folder\" ถ้าเชื่อถือ) ข้อความที่ส่งไว้จะรอจนตอบแล้วจึงส่ง หรือเพิ่มโฟลเดอร์ด้วย `aiagent trust-roots add <folder>`"
+}
+
+// relayAwaitsTrust reports a live relay pane on the trust question that
+// aiagent may not answer: the folder is under no trusted root, or the CLI asks
+// even though it is (the home folder: Claude Code 2.1.337 keeps a Yes there for
+// one session only). A new attach would ask the same, so the pane is kept for
+// the operator. One whose folder a root covers is trusted here and not kept,
+// nor is an old `claude --resume` relay (relayHoldsSession): that one is
+// replaced by an attach.
+func (c *Collector) relayAwaitsTrust(ctx context.Context, name, dir string) bool {
+	if _, err := c.tmux(ctx, "has-session", "-t", "="+name); err != nil {
+		return false
+	}
+	if c.relayHoldsSession(ctx, name) {
+		return false
+	}
+	if dead, _ := c.relayDead(ctx, name); dead {
+		return false
+	}
+	screen, _ := c.tmux(ctx, "capture-pane", "-p", "-t", "="+name+":")
+	if !strings.Contains(screen, trustDialog) {
+		return false
+	}
+	_, changed := c.trustFolder(dir)
+	return !changed
+}
+
+// promptIsTrust reports the folder-trust question read as a menu.
+func promptIsTrust(p *Prompt) bool {
+	if p == nil {
+		return false
+	}
+	for _, o := range p.Options {
+		if strings.Contains(o.Label, trustDialog) {
+			return true
+		}
+	}
+	return false
 }
 
 // trustReasonPrefix starts every trustReason, so a caller can tell the trust
@@ -843,6 +881,11 @@ func (c *Collector) relaySend(ctx context.Context, ss *Session, message string) 
 			"ถ้าเปิด relay ซ้ำ เครื่องนั้นจะเปิด session ต่อไม่ได้ ให้ส่งข้อความจากที่นั่น หรือปิดที่นั่นก่อนแล้วส่งใหม่"}
 	}
 	dir := c.resumeDir(ss)
+	// A trust question aiagent may not answer stays for the operator, who
+	// answers it from the web or the phone; the message waits in the outbox.
+	if c.relayAwaitsTrust(ctx, name, dir) {
+		return &APIError{409, "AIAGENT_RELAY_DIALOG", trustReason(dir)}
+	}
 	// A relay left on the trust question by an earlier try blocked every later
 	// send (owner, 2026-11-22: "ส่งให้ agent" did nothing). It never loaded the
 	// conversation, so it is replaced.
@@ -926,7 +969,7 @@ func (c *Collector) relaySend(ctx context.Context, ss *Session, message string) 
 				continue
 			}
 		}
-		if strings.HasPrefix(why, dialogReasonPrefix) {
+		if strings.HasPrefix(why, dialogReasonPrefix) || strings.HasPrefix(why, trustReasonPrefix) {
 			// Not a refusal and not busy: a second attempt would find the same
 			// dialog, and only the operator can answer it.
 			return &APIError{409, "AIAGENT_RELAY_DIALOG", why}

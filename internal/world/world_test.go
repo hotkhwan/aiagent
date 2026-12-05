@@ -79,6 +79,9 @@ type fakeRunner struct {
 	// dialogScreen, when set, is what the pane shows: a question or menu the
 	// CLI drew over its input box, with a ❯ of its own beside an option.
 	dialogScreen string
+	// keyScreens: what the pane shows after a key is pressed on it (send-keys
+	// <key>), for a dialog that redraws its cursor.
+	keyScreens   map[string]string
 	agentsJSON   string
 	crashOnEnter bool   // panic on the Enter that submits a typed message
 	psOut        string // what `ps` prints, for a host without /proc
@@ -216,6 +219,9 @@ func (f *fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte
 					// The text is already in the pane; the process dies before
 					// it can record that.
 					panic("simulated crash after typing")
+				}
+				if next, ok := f.keyScreens[args[len(args)-1]]; ok && !slices.Contains(args, "-l") {
+					f.dialogScreen = next
 				}
 				box := ""
 				if slices.Contains(args, "-l") {
