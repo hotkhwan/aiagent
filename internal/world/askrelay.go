@@ -197,7 +197,9 @@ func (c *Collector) relayForAnswer(ctx context.Context, ss *Session, name string
 	if dead, _ := c.relayDead(ctx, name); dead {
 		_, _ = c.tmux(ctx, "kill-session", "-t", "="+name)
 	}
-	if c.relayOnTrust(ctx, name) {
+	// The trust question itself is kept when it is what the operator was
+	// shown: a new attach would only ask it again.
+	if !(c.relayAwaitsTrust(ctx, name, dir) && promptIsTrust(ss.Prompt)) && c.relayOnTrust(ctx, name) {
 		c.trustFolder(dir)
 		_, _ = c.tmux(ctx, "kill-session", "-t", "="+name)
 	}
@@ -221,6 +223,10 @@ func (c *Collector) relayForAnswer(ctx context.Context, ss *Session, name string
 		plain := sgrRE.ReplaceAllString(screen, "")
 		switch {
 		case strings.Contains(plain, trustDialog):
+			if promptIsTrust(ss.Prompt) {
+				// the operator answers the trust question itself
+				return pane, nil
+			}
 			// its own Enter to confirm would pass for the question
 			return "", ErrConflict(trustReason(dir))
 		case strings.Contains(plain, agentViewBox):
