@@ -521,7 +521,12 @@ func (c *Collector) answerTarget(ctx context.Context, id string) (pane string, u
 			target = &snap.Sessions[i]
 		}
 	}
-	if target == nil || !target.Live {
+	// A background job's relay pane can show a question while the job itself
+	// is not live: `claude attach` waking a finished job stops at the
+	// folder-trust question before the job runs (AI Flare on ata-core,
+	// 2026-12-05). What the snapshot read on that pane is answerable.
+	relayAsks := target != nil && target.MessageVia == "relay" && target.Prompt != nil
+	if target == nil || !target.Live && !relayAsks {
 		return "", nil, ErrConflict("session นี้ไม่มีหน้าต่างที่เว็บเข้าถึงได้")
 	}
 	if target.managedTmux != "" {
