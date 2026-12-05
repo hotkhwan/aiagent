@@ -44,11 +44,15 @@ type claudeRegistry struct {
 }
 
 type claudeLine struct {
-	Type      string `json:"type"`
-	IsMeta    bool   `json:"isMeta"`
-	Timestamp string `json:"timestamp"`
-	GitBranch string `json:"gitBranch"`
-	Cwd       string `json:"cwd"`
+	Type   string `json:"type"`
+	IsMeta bool   `json:"isMeta"`
+	// PromptSource is who wrote a user line: "typed" for a person, "system"
+	// for a line Claude Code wrote itself (a background task's notification,
+	// a sub-agent's hand-back). Older Claude Code versions leave it out.
+	PromptSource string `json:"promptSource"`
+	Timestamp    string `json:"timestamp"`
+	GitBranch    string `json:"gitBranch"`
+	Cwd          string `json:"cwd"`
 	// Entrypoint is how the session was started: "cli" for a person in a
 	// terminal, "sdk-ts" / "sdk-py" / "sdk-cli" for a program using the Agent SDK.
 	Entrypoint   string `json:"entrypoint"`
@@ -97,8 +101,10 @@ type transcriptState struct {
 	activity   string
 	lastStop   string
 	// the turn the tail ends in: "" when the agent finished its reply
-	openTurn    string
-	openTurnAt  time.Time
+	openTurn   string
+	openTurnAt time.Time
+	// the latest turn was started by a line Claude Code wrote itself, not a person
+	systemTurn  bool
 	lastEventAt time.Time
 	prs         map[int]PRLink
 	timeline    []TimelineItem
@@ -223,6 +229,14 @@ func refreshClaudeTail(path string, st *transcriptState) {
 			if ln.Type == "user" && !ln.IsMeta {
 				st.openTurn, st.openTurnAt = openTurnWaiting, parseTS(ln.Timestamp)
 			}
+			if ln.Type == "user" && ln.Message != nil {
+				switch {
+				case ln.PromptSource == "system" || systemNotice(ln.Message.Content):
+					st.systemTurn = true
+				case !ln.IsMeta && !toolResults(ln.Message.Content):
+					st.systemTurn = false // a person's prompt starts the turn
+				}
+			}
 			if ln.Type != "assistant" || ln.Message == nil {
 				continue
 			}
@@ -264,6 +278,39 @@ func refreshClaudeTail(path string, st *transcriptState) {
 		}
 		st.timeline = timeline
 	}
+}
+
+// systemNotice reports a user line's content that is a background task's
+// notification, which Claude Code versions before promptSource wrote with no
+// other mark.
+func systemNotice(content json.RawMessage) bool {
+	var text string
+	if json.Unmarshal(content, &text) != nil {
+		var blocks []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(content, &blocks) != nil || len(blocks) == 0 || blocks[0].Type != "text" {
+			return false
+		}
+		text = blocks[0].Text
+	}
+	return strings.HasPrefix(strings.TrimSpace(text), "<task-notification>")
+}
+
+// toolResults reports a user line that carries tool results: part of the
+// agent's turn, not a new prompt.
+func toolResults(content json.RawMessage) bool {
+	var blocks []contentBlock
+	if json.Unmarshal(content, &blocks) != nil {
+		return false
+	}
+	for _, b := range blocks {
+		if b.Type == "tool_result" {
+			return true
+		}
+	}
+	return false
 }
 
 // countClaudeUsage continues summing assistant usage from st.offset, reading
@@ -455,6 +502,7 @@ func (c *Collector) applyClaudeTranscript(path string, s *Session, countUsage bo
 		s.LastEventAt = &t
 	}
 	s.turnInProgress = st.turnInProgress(c.now())
+	s.SystemTurn = st.systemTurn
 	if s.Status == StatusRunning && st.activity != "" {
 		s.ActivityType = st.activity
 	}
