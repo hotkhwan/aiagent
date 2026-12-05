@@ -253,7 +253,7 @@ func (c *Collector) CreateSession(ctx context.Context, req CreateSessionRequest)
 	c.sleep(spawnSettle)
 	if why := c.spawnDied(ctx, res.TmuxSession); why != "" {
 		c.invalidate()
-		return CreateSessionResult{}, &APIError{502, "AIAGENT_SPAWN_EXITED",
+		return CreateSessionResult{}, &APIError{statusShown, "AIAGENT_SPAWN_EXITED",
 			res.DisplayName + " ปิดตัวลงทันทีหลังเปิด: " + why + " (ดูได้ในรายการ Session ที่หยุดไปแล้ว)"}
 	}
 	return res, nil
@@ -386,7 +386,7 @@ func (c *Collector) createSession(ctx context.Context, req CreateSessionRequest)
 			_, _ = c.Runner.Run(context.Background(), "git", "-C", w.dir, "worktree", "remove", "--force", workDir)
 			_, _ = c.Runner.Run(context.Background(), "git", "-C", w.dir, "branch", "-D", branch)
 		}
-		return CreateSessionResult{}, &APIError{502, "AIAGENT_SPAWN_FAILED", "เปิด session ใน tmux ไม่สำเร็จ: " + trimErr(string(out))}
+		return CreateSessionResult{}, &APIError{statusShown, "AIAGENT_SPAWN_FAILED", "เปิด session ใน tmux ไม่สำเร็จ: " + trimErr(string(out))}
 	}
 	// Keep the pane when the agent exits, so the session stays on the List
 	// with its last words instead of vanishing (relays do the same).
@@ -570,7 +570,7 @@ func (c *Collector) createWorktree(ctx context.Context, repoDir, slug string) (s
 	wtDir := filepath.Join(wtRoot, slug)
 	branch := "aiagent/" + slug
 	if out, err := c.Runner.Run(gctx, "git", "-C", repoDir, "worktree", "add", "-b", branch, wtDir, "HEAD"); err != nil {
-		return "", "", &APIError{502, "AIAGENT_WORKTREE_FAILED", "สร้าง git worktree ไม่สำเร็จ: " + trimErr(string(out))}
+		return "", "", &APIError{statusShown, "AIAGENT_WORKTREE_FAILED", "สร้าง git worktree ไม่สำเร็จ: " + trimErr(string(out))}
 	}
 	return wtDir, branch, nil
 }
@@ -661,7 +661,7 @@ func (c *Collector) RemoveEnded(ctx context.Context, id string) error {
 	}
 	if _, up := tm.sessions[m.TmuxSession]; up {
 		if out, err := c.tmux(ctx, "kill-session", "-t", "="+m.TmuxSession); err != nil {
-			return &APIError{502, "AIAGENT_REMOVE_FAILED", "ปิด session ใน tmux ไม่สำเร็จ: " + trimErr(out)}
+			return &APIError{statusShown, "AIAGENT_REMOVE_FAILED", "ปิด session ใน tmux ไม่สำเร็จ: " + trimErr(out)}
 		}
 	}
 	kept := append(append([]managedSession(nil), all[:idx]...), all[idx+1:]...)

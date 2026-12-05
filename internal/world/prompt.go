@@ -598,7 +598,7 @@ type menuDriver struct {
 func (d *menuDriver) look() (*Prompt, error) {
 	raw, err := d.read()
 	if err != nil {
-		return nil, &APIError{502, "AIAGENT_SEND_FAILED", "อ่านหน้าจอ agent ไม่ได้"}
+		return nil, &APIError{statusShown, "AIAGENT_SEND_FAILED", "อ่านหน้าจอ agent ไม่ได้"}
 	}
 	return readMenu(sgrRE.ReplaceAllString(raw, "")), nil
 }
@@ -653,7 +653,7 @@ func (d *menuDriver) pick(n int) error {
 		}
 		if cur == n {
 			if err := d.key("Enter"); err != nil {
-				return &APIError{502, "AIAGENT_SEND_FAILED", "ยืนยันตัวเลือกไม่สำเร็จ"}
+				return &APIError{statusShown, "AIAGENT_SEND_FAILED", "ยืนยันตัวเลือกไม่สำเร็จ"}
 			}
 			return nil
 		}
@@ -665,7 +665,7 @@ func (d *menuDriver) pick(n int) error {
 			return askStop("กดปุ่มมากเกินกว่าที่ควร")
 		}
 		if err := d.key(k); err != nil {
-			return &APIError{502, "AIAGENT_SEND_FAILED", "เลื่อนไปที่ตัวเลือกไม่สำเร็จ"}
+			return &APIError{statusShown, "AIAGENT_SEND_FAILED", "เลื่อนไปที่ตัวเลือกไม่สำเร็จ"}
 		}
 		p = nil
 		for waited := time.Duration(0); waited < askWait; waited += askPoll {

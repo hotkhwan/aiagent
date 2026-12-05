@@ -132,7 +132,7 @@ func TestTokenCreatesAndRemovesTheOSUser(t *testing.T) {
 		t.Fatalf("a bad name reached systemd: %v", r.calls)
 	}
 	r.fail = true
-	if code, _, _ := e.do(t, "POST", apiPrefix+"/tokens", admin, `{"name":"vibe-a"}`); code != 502 {
+	if code, _, _ := e.do(t, "POST", apiPrefix+"/tokens", admin, `{"name":"vibe-a"}`); code != statusShown {
 		t.Fatalf("failed add = %d", code)
 	}
 	if st, _ := e.store.Load(); len(st.Users) != 0 {
@@ -151,7 +151,7 @@ func TestTokenCreatesAndRemovesTheOSUser(t *testing.T) {
 	// a removal that fails still ends access, and can be retried
 	r.fail = true
 	e.svc.lastWrite = e.svc.lastWrite.Add(-writeSpacing)
-	if code, _, _ := e.do(t, "POST", apiPrefix+"/tokens/"+id+"/revoke", admin, `{}`); code != 502 {
+	if code, _, _ := e.do(t, "POST", apiPrefix+"/tokens/"+id+"/revoke", admin, `{}`); code != statusShown {
 		t.Fatalf("failed removal = %d", code)
 	}
 	if _, ok := e.store.Identify(tok); ok {

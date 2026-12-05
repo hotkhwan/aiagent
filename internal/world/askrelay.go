@@ -203,7 +203,7 @@ func (c *Collector) relayForAnswer(ctx context.Context, ss *Session, name string
 	}
 	if _, err := c.tmux(ctx, "has-session", "-t", "="+name); err != nil {
 		if err := c.openRelay(ctx, ss, name, dir); err != nil {
-			return "", &APIError{502, "AIAGENT_RELAY_FAILED", "เปิด relay ไม่สำเร็จ: " + err.Error()}
+			return "", &APIError{statusShown, "AIAGENT_RELAY_FAILED", "เปิด relay ไม่สำเร็จ: " + err.Error()}
 		}
 	} else {
 		// a relay opened by a send, or by an older build, may be shorter
@@ -215,7 +215,7 @@ func (c *Collector) relayForAnswer(ctx context.Context, ss *Session, name string
 			if why == "" {
 				why = "จบการทำงานโดยไม่บอกเหตุผล"
 			}
-			return "", &APIError{502, "AIAGENT_RELAY_FAILED", "CLI ของ agent ไม่ยอมให้ต่อ: " + why}
+			return "", &APIError{statusShown, "AIAGENT_RELAY_FAILED", "CLI ของ agent ไม่ยอมให้ต่อ: " + why}
 		}
 		screen, _ := c.tmux(ctx, "capture-pane", "-e", "-p", "-t", pane)
 		plain := sgrRE.ReplaceAllString(screen, "")
