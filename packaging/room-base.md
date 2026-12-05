@@ -34,6 +34,8 @@ Commit the work first. `--repo` names the checkout the page is about: the review
 
 aiagent adds the pass / needs-fix buttons under each section and saves review verdicts automatically; do not add your own save / copy-result / restore-code panels to a review page.
 
+To enlarge a picture, open an overlay inside the page (`position:fixed; inset:0`, closed by ✕ and Esc), not the Fullscreen API, which an iPhone does not have; aiagent gives the page the whole screen while it is open. Read a section's verdict from its bar's `data-verdict` or the buttons' `aria-pressed`, not from their style.
+
 Put the page in `~/work` (the HTML must be UTF-8, at most 3 MB; images as `data:` URLs). Your shell cannot write `~/.claude`, so the command leaves the page in `~/work/.aiagent/` and this room's service files it; wait for `filed review r…`. Do not file it a second time if it says the service has not picked it up yet, and do not touch `~/work/.aiagent/` yourself.
 
 The user checks it in the Review view first; the admin sees the same page, marked with this room, and answers there. Wait for that answer; do not push or merge yourself.

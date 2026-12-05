@@ -7,10 +7,13 @@ import (
 
 // reviewFrameScript adds a verdict bar to every section of a review page (the
 // elements marked data-item, else each h2) and reports the verdicts to the
-// window that framed it. The frame is sandboxed without same-origin, so the
-// parent can only hear it through postMessage. The parent keeps the verdicts
-// as a draft and sends them back (aiagentReviewRestore) when the page is
-// opened again, so closing the dialog loses nothing.
+// window that framed it (in the phone app the page is the top window, so the
+// report lands on itself). It also gives every page an enlarge that works
+// where the Fullscreen API does not, and says when the page covers its view.
+// The frame is sandboxed without same-origin, so the parent can only hear it
+// through postMessage. The parent keeps the verdicts as a draft and sends
+// them back (aiagentReviewRestore) when the page is opened again, so closing
+// the dialog loses nothing.
 const reviewFrameScript = `(function () {
   var marked = Array.prototype.slice.call(document.querySelectorAll('[data-item]'));
   var nodes = marked.length ? marked : Array.prototype.slice.call(document.querySelectorAll('h2'));
@@ -41,11 +44,18 @@ const reviewFrameScript = `(function () {
     area.rows = 2;
     area.placeholder = 'ต้องแก้อะไร (บังคับเมื่อเลือกต้องแก้ไข)';
     area.setAttribute('style', 'display:none;flex:1 1 100%;min-height:52px;border-radius:10px;border:1px solid #E2C9A0;padding:8px;font:inherit;color:inherit;background:#fff');
+    // an unchosen button has no inline outline at all: WebKit reads 'none'
+    // back as "medium", and pages that look at the outline saw it chosen.
+    // aria-pressed and data-verdict say the same in every browser.
     function paint() {
-      ok.style.outline = s.verdict === 'approve' ? '3px solid #1B6B43' : 'none';
-      fix.style.outline = s.verdict === 'revise' ? '3px solid #8A4B00' : 'none';
+      ok.style.outline = s.verdict === 'approve' ? '3px solid #1B6B43' : '';
+      fix.style.outline = s.verdict === 'revise' ? '3px solid #8A4B00' : '';
+      ok.setAttribute('aria-pressed', String(s.verdict === 'approve'));
+      fix.setAttribute('aria-pressed', String(s.verdict === 'revise'));
+      bar.setAttribute('data-verdict', s.verdict);
       area.style.display = s.verdict === 'revise' ? 'block' : 'none';
     }
+    paint();
     s.paint = paint;
     s.area = area;
     ok.addEventListener('click', function () { s.verdict = 'approve'; paint(); report(); });
@@ -61,6 +71,8 @@ const reviewFrameScript = `(function () {
   // unjudged again, and the parent would answer that with the draft again
   var restored = false;
   window.addEventListener('message', function (e) {
+    // the app hooks in after the first report went out: it asks again
+    if (e.data && e.data.aiagentReviewAsk === true) { report(); return; }
     if (restored || e.source !== window.parent || !e.data || e.data.aiagentReviewRestore !== true || !Array.isArray(e.data.items)) return;
     restored = true;
     var saved = e.data.items;
@@ -77,6 +89,67 @@ const reviewFrameScript = `(function () {
     report();
   });
   report();
+
+  // Enlarge. An iPhone has no Fullscreen API for anything but a video, and a
+  // framed page may be refused it: there requestFullscreen covers the view
+  // with the element instead, until exitFullscreen or Esc.
+  var full = null;
+  function cover(el) {
+    if (full) uncover();
+    full = { el: el, style: el.getAttribute('style') };
+    el.style.cssText += ';position:fixed!important;inset:0!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;margin:0!important;z-index:2147483646!important;background:#000;object-fit:contain;overflow:auto';
+    document.dispatchEvent(new Event('fullscreenchange'));
+    wide();
+  }
+  function uncover() {
+    if (!full) return;
+    if (full.style === null) full.el.removeAttribute('style'); else full.el.setAttribute('style', full.style);
+    full = null;
+    document.dispatchEvent(new Event('fullscreenchange'));
+    wide();
+  }
+  var EP = window.Element && window.Element.prototype;
+  if (EP) {
+    var realFull = EP.requestFullscreen || EP.webkitRequestFullscreen;
+    var able = document.fullscreenEnabled || document.webkitFullscreenEnabled;
+    EP.requestFullscreen = EP.webkitRequestFullscreen = function () {
+      var el = this;
+      if (!realFull || !able) { cover(el); return Promise.resolve(); }
+      try {
+        var p = realFull.apply(el, arguments);
+        return p && p.catch ? p.catch(function () { cover(el); }) : p;
+      } catch (err) { cover(el); return Promise.resolve(); }
+    };
+    var realExit = document.exitFullscreen || document.webkitExitFullscreen;
+    document.exitFullscreen = document.webkitExitFullscreen = function () {
+      if (full) { uncover(); return Promise.resolve(); }
+      return realExit ? realExit.call(document) : Promise.resolve();
+    };
+    var fe = Object.getOwnPropertyDescriptor(Document.prototype, 'fullscreenElement');
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: function () {
+      return full ? full.el : fe && fe.get ? fe.get.call(document) : null;
+    } });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') uncover(); });
+  }
+  // A page covering its whole view (its own enlarge overlay, or the cover
+  // above) asks for room: the web lets the frame fill the window, the app
+  // hides its own bar. Looked at after each click and key.
+  var wideNow = false;
+  function wide() {
+    var on = !!full;
+    if (!on && document.elementFromPoint) {
+      for (var el = document.elementFromPoint(innerWidth / 2, innerHeight / 2); el && el !== document.body; el = el.parentElement) {
+        var r = el.getBoundingClientRect();
+        if (getComputedStyle(el).position === 'fixed' && r.width >= innerWidth * 0.9 && r.height >= innerHeight * 0.9) { on = true; break; }
+      }
+    }
+    if (on === wideNow) return;
+    wideNow = on;
+    window.parent.postMessage({ aiagentReviewFull: on }, '*');
+  }
+  if (document.elementFromPoint) ['click', 'keyup'].forEach(function (k) {
+    window.addEventListener(k, function () { setTimeout(wide, 60); }, true);
+  });
 })();`
 
 // darkQueryRE finds a page's dark-mode media queries.
