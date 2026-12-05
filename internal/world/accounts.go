@@ -299,7 +299,7 @@ func (c *Collector) StartLogin(ctx context.Context, provider, email string) (*Lo
 	if out, err := c.tmux(ctx, argv...); err != nil {
 		// tmux's own words say why (often: no server, and the service's sandbox
 		// may not create one; see packaging/aiagent-tmux@.service)
-		return nil, &APIError{502, "AIAGENT_LOGIN_FAILED", "เริ่ม login ไม่สำเร็จ: " + err.Error() + " " + truncateRunes(Redact(strings.TrimSpace(out)), 200)}
+		return nil, &APIError{statusShown, "AIAGENT_LOGIN_FAILED", "เริ่ม login ไม่สำเร็จ: " + err.Error() + " " + truncateRunes(Redact(strings.TrimSpace(out)), 200)}
 	}
 	// keep the pane after the CLI exits so its last words can be read
 	_, _ = c.tmux(ctx, "set-option", "-w", "-t", "="+name+":", "remain-on-exit", "on")
@@ -327,7 +327,7 @@ func (c *Collector) SubmitLoginCode(ctx context.Context, provider, code string) 
 	}
 	name := loginSessions[provider]
 	if _, err := c.tmux(ctx, "send-keys", "-t", "="+name+":", "-l", "--", code); err != nil {
-		return &APIError{502, "AIAGENT_LOGIN_FAILED", "พิมพ์เข้าเทอร์มินัลไม่สำเร็จ"}
+		return &APIError{statusShown, "AIAGENT_LOGIN_FAILED", "พิมพ์เข้าเทอร์มินัลไม่สำเร็จ"}
 	}
 	c.sleep(300 * time.Millisecond)
 	_, err := c.tmux(ctx, "send-keys", "-t", "="+name+":", "Enter")
@@ -384,7 +384,7 @@ func (c *Collector) Logout(ctx context.Context, provider string) error {
 		return &APIError{400, "AIAGENT_BAD_PROVIDER", "provider ต้องเป็น claude, codex หรือ agy"}
 	}
 	if err != nil {
-		return &APIError{502, "AIAGENT_LOGOUT_FAILED", "logout ไม่สำเร็จ: " + err.Error()}
+		return &APIError{statusShown, "AIAGENT_LOGOUT_FAILED", "logout ไม่สำเร็จ: " + err.Error()}
 	}
 	return nil
 }

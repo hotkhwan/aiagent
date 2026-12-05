@@ -56,7 +56,7 @@ func (o *OSUsers) unit(ctx context.Context, action, name string) error {
 	defer cancel()
 	out, err := o.Runner.Run(ctx, "systemctl", "start", "aiagent-osuser-"+action+"@"+name+".service")
 	if err != nil {
-		return &APIError{502, "AIAGENT_OSUSER_FAILED", "could not " + action + " the OS user: " + truncateRunes(strings.TrimSpace(string(out)), 300)}
+		return &APIError{statusShown, "AIAGENT_OSUSER_FAILED", "could not " + action + " the OS user: " + truncateRunes(strings.TrimSpace(string(out)), 300)}
 	}
 	return nil
 }
@@ -85,7 +85,7 @@ func (o *OSUsers) do(ctx context.Context, name, method, uri, contentType string,
 	}
 	tok, err := os.ReadFile(filepath.Join(o.TokenDir, name+".token"))
 	if err != nil {
-		return 0, nil, nil, &APIError{502, "AIAGENT_INSTANCE_DOWN", "ห้องของผู้ใช้นี้ยังตั้งค่าไม่เสร็จ"}
+		return 0, nil, nil, &APIError{statusShown, "AIAGENT_INSTANCE_DOWN", "ห้องของผู้ใช้นี้ยังตั้งค่าไม่เสร็จ"}
 	}
 	req, err := http.NewRequestWithContext(ctx, method, "http://instance"+uri, bytes.NewReader(body))
 	if err != nil {
@@ -97,12 +97,12 @@ func (o *OSUsers) do(ctx context.Context, name, method, uri, contentType string,
 	}
 	resp, err := o.client(name).Do(req)
 	if err != nil {
-		return 0, nil, nil, &APIError{502, "AIAGENT_INSTANCE_DOWN", "ห้องของผู้ใช้นี้ไม่ตอบ"}
+		return 0, nil, nil, &APIError{statusShown, "AIAGENT_INSTANCE_DOWN", "ห้องของผู้ใช้นี้ไม่ตอบ"}
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxForwardBody))
 	if err != nil {
-		return 0, nil, nil, &APIError{502, "AIAGENT_INSTANCE_DOWN", "ห้องของผู้ใช้นี้ไม่ตอบ"}
+		return 0, nil, nil, &APIError{statusShown, "AIAGENT_INSTANCE_DOWN", "ห้องของผู้ใช้นี้ไม่ตอบ"}
 	}
 	return resp.StatusCode, resp.Header, b, nil
 }
@@ -126,8 +126,10 @@ func (s *Service) forward(c fiber.Ctx, name string) error {
 	// The instance is the user's own process: a 401 or 429 from it must not
 	// sign the browser out of this service.
 	if status == fiber.StatusUnauthorized {
-		status = fiber.StatusBadGateway
+		status = statusShown
 	}
+	// an instance of an older release may still answer 502 or 504
+	status = proxySafe(status)
 	path := strings.TrimPrefix(c.Path(), apiPrefix)
 	if status == 200 && path == "/snapshot" && identity(c).Role == RoleUser {
 		b = s.withOthers(c, name, b)

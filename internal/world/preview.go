@@ -524,7 +524,7 @@ func pvJSON(w http.ResponseWriter, status int, v any) {
 func pvFail(w http.ResponseWriter, err error) {
 	var ae *APIError
 	if errors.As(err, &ae) {
-		pvJSON(w, ae.Status, failEnv(ae.Code, ae.Msg))
+		pvJSON(w, proxySafe(ae.Status), failEnv(ae.Code, ae.Msg))
 		return
 	}
 	pvJSON(w, http.StatusInternalServerError, failEnv("AIAGENT_INTERNAL", "internal error"))
@@ -733,7 +733,7 @@ func (p *Preview) shellReview(w http.ResponseWriter, r *http.Request, room strin
 	}
 	status, _, rb, err := p.svc.OSUsers.do(r.Context(), room, "POST", apiPrefix+"/preview/review", "application/json", b)
 	if err == nil && (status != 200 || json.Unmarshal(rb, &env) != nil || !reviewIDRE.MatchString(env.Details.ReviewID)) {
-		err = &APIError{502, "AIAGENT_PREVIEW_REVIEW", "the room did not take the review page"}
+		err = &APIError{statusShown, "AIAGENT_PREVIEW_REVIEW", "the room did not take the review page"}
 	}
 	_ = p.audit("result", "aiagent.previewReview", ss.grant, err)
 	if err != nil {

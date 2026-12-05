@@ -402,14 +402,14 @@ const (
 )
 
 func errNotSubmitted() error {
-	return &APIError{502, "AIAGENT_NOT_SUBMITTED", "พิมพ์ข้อความแล้วแต่ agent ยังไม่รับ — ข้อความอาจค้างในช่องพิมพ์ของ agent ลองกดส่งข้อความเดิมอีกครั้ง"}
+	return &APIError{statusShown, "AIAGENT_NOT_SUBMITTED", "พิมพ์ข้อความแล้วแต่ agent ยังไม่รับ — ข้อความอาจค้างในช่องพิมพ์ของ agent ลองกดส่งข้อความเดิมอีกครั้ง"}
 }
 
 // errNotSubmittedFor is errNotSubmitted, or, when the box held other text and
 // was cleared, the error that says so: nothing is left to resend by hand.
 func errNotSubmittedFor(e *ErrNotSubmitted) error {
 	if e != nil && e.Cleared {
-		return &APIError{502, "AIAGENT_NOT_SUBMITTED", "ข้อความในช่องพิมพ์ของ agent ไม่ครบหรือไม่ตรงกับที่ส่ง จึงลบออกและยังไม่ได้ส่ง ลองส่งข้อความเดิมอีกครั้ง"}
+		return &APIError{statusShown, "AIAGENT_NOT_SUBMITTED", "ข้อความในช่องพิมพ์ของ agent ไม่ครบหรือไม่ตรงกับที่ส่ง จึงลบออกและยังไม่ได้ส่ง ลองส่งข้อความเดิมอีกครั้ง"}
 	}
 	return errNotSubmitted()
 }
@@ -437,9 +437,9 @@ func (c *Collector) agcmd(ctx context.Context, args ...string) (string, error) {
 			}
 		}
 		if errors.As(err, &ee) || text != "" {
-			return text, &APIError{502, "AGCMD_BIN_FAILED", "agcmd ทำงานไม่สำเร็จ: " + truncateRunes(text, 300)}
+			return text, &APIError{statusShown, "AGCMD_BIN_FAILED", "agcmd ทำงานไม่สำเร็จ: " + truncateRunes(text, 300)}
 		}
-		return text, &APIError{502, "AGCMD_BIN_FAILED", "agcmd ทำงานไม่สำเร็จ: " + err.Error()}
+		return text, &APIError{statusShown, "AGCMD_BIN_FAILED", "agcmd ทำงานไม่สำเร็จ: " + err.Error()}
 	}
 	return text, nil
 }
@@ -606,7 +606,7 @@ func (c *Collector) Stop(ctx context.Context, sessionID string) (string, error) 
 		defer cancel()
 		out, err := c.Runner.Run(cctx, c.ClaudeBin(), "stop", short)
 		if err != nil {
-			return "", &APIError{502, "AIAGENT_STOP_FAILED", "claude stop ไม่สำเร็จ: " + truncateRunes(strings.TrimSpace(string(out)), 300)}
+			return "", &APIError{statusShown, "AIAGENT_STOP_FAILED", "claude stop ไม่สำเร็จ: " + truncateRunes(strings.TrimSpace(string(out)), 300)}
 		}
 		return "claude stop " + short, nil
 	}
