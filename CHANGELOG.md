@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.17.6 (2026-12-05)
+
+- fix(relay): Claude Code's folder-trust question ("Yes, I trust this folder") on a background session's relay pane can be answered from the web and the phone. A session started in the home folder (/root) is asked again on every wake by Claude Code 2.1.337, whose Yes there lasts one session; the question was shown but answering failed with "session นี้ไม่มีหน้าต่างที่เว็บเข้าถึงได้" because the job was not live, and each send replaced the pane with a new one that asked the same. The pane is now kept for the owner, a message sent meanwhile waits until the question is answered, and aiagent still never answers it itself.
+
 ## v1.17.5 (2026-12-05)
 
 - fix(reviews): labelling a review page in Safari, on an iPhone, and in the phone app (all WebKit) works: a click on a picture was undone at once ("ยังไม่ได้ตอบ"), because the page read the pass / needs-fix choice from the buttons' outline and WebKit reads an unchosen button's outline as chosen. An unchosen button now has no outline, and the choice is also given as `aria-pressed` and the bar's `data-verdict`.
