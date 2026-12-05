@@ -113,7 +113,7 @@ func (p *Preview) content(w http.ResponseWriter, r *http.Request, room, base str
 	}()
 	st, err := p.state(r.Context(), room)
 	if err != nil {
-		contentError(w, http.StatusBadGateway)
+		contentError(w, statusShown)
 		return
 	}
 	switch st.Kind {
@@ -135,7 +135,7 @@ func (p *Preview) static(w http.ResponseWriter, r *http.Request, room, base stri
 	name := strings.TrimPrefix(r.URL.Path, base)
 	status, hdr, b, err := p.svc.OSUsers.do(r.Context(), room, "GET", apiPrefix+"/preview/file?path="+url.QueryEscape(name), "", nil)
 	if err != nil {
-		contentError(w, http.StatusBadGateway)
+		contentError(w, statusShown)
 		return
 	}
 	if status != http.StatusOK {
@@ -237,20 +237,20 @@ func (p *Preview) devServer(w http.ResponseWriter, r *http.Request, room, base s
 	defer tr.CloseIdleConnections()
 	resp, err := tr.RoundTrip(out)
 	if err != nil {
-		contentError(w, http.StatusBadGateway)
+		contentError(w, statusShown)
 		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusProxyAuthRequired {
 		// 101 was not asked for; 401 would raise the browser's own sign-in
 		// box for this origin
-		contentError(w, http.StatusBadGateway)
+		contentError(w, statusShown)
 		return
 	}
 	loc := resp.Header.Get("Location")
 	if loc != "" {
 		if loc = devLocation(loc, base, port); loc == "" {
-			contentError(w, http.StatusBadGateway)
+			contentError(w, statusShown)
 			return
 		}
 	}
@@ -265,13 +265,13 @@ func (p *Preview) devServer(w http.ResponseWriter, r *http.Request, room, base s
 	}
 	ct, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if ct == "multipart/x-mixed-replace" { // each part brings its own headers
-		contentError(w, http.StatusBadGateway)
+		contentError(w, statusShown)
 		return
 	}
 	if ct == "text/html" && resp.Header.Get("Content-Encoding") == "" && r.Method != http.MethodHead {
 		b, err := io.ReadAll(io.LimitReader(resp.Body, previewMaxHTML+1))
 		if err != nil || len(b) > previewMaxHTML {
-			contentError(w, http.StatusBadGateway)
+			contentError(w, statusShown)
 			return
 		}
 		b = injectPreview(b, base)
@@ -335,7 +335,7 @@ func (p *Preview) devSocket(w http.ResponseWriter, r *http.Request, out *http.Re
 	}
 	conn, err := p.dialRoom(r.Context(), room, port)
 	if err != nil {
-		contentError(w, http.StatusBadGateway)
+		contentError(w, statusShown)
 		return
 	}
 	defer conn.Close()
@@ -343,7 +343,7 @@ func (p *Preview) devSocket(w http.ResponseWriter, r *http.Request, out *http.Re
 	out.Header.Set("Upgrade", "websocket")
 	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
 	if err := out.Write(conn); err != nil {
-		contentError(w, http.StatusBadGateway)
+		contentError(w, statusShown)
 		return
 	}
 	// headers are bounded; what follows them is the socket's own traffic
@@ -351,7 +351,7 @@ func (p *Preview) devSocket(w http.ResponseWriter, r *http.Request, out *http.Re
 	br := bufio.NewReaderSize(lim, 4096)
 	resp, err := http.ReadResponse(br, out)
 	if err != nil || resp.StatusCode != http.StatusSwitchingProtocols || !strings.EqualFold(resp.Header.Get("Upgrade"), "websocket") {
-		contentError(w, http.StatusBadGateway)
+		contentError(w, statusShown)
 		return
 	}
 	lim.N = 1 << 62

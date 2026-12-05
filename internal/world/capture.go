@@ -59,7 +59,7 @@ func captureArgv(id string) (string, []string) {
 
 func (c *capturer) run(ctx context.Context, room string, serve func(base string) http.Handler) ([]captureImage, error) {
 	failed := func(why string) error {
-		return &APIError{502, "AIAGENT_CAPTURE_FAILED", "the page could not be captured: " + why}
+		return &APIError{statusShown, "AIAGENT_CAPTURE_FAILED", "the page could not be captured: " + why}
 	}
 	select {
 	case c.busy <- struct{}{}:

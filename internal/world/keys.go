@@ -42,7 +42,7 @@ func (c *Collector) SendMenuKey(ctx context.Context, id, key string) error {
 	}
 	defer c.invalidate()
 	if _, err := c.tmux(ctx, "send-keys", "-t", pane, menuKeys[key]); err != nil {
-		return &APIError{502, "AIAGENT_SEND_FAILED", "กดปุ่มไม่สำเร็จ"}
+		return &APIError{statusShown, "AIAGENT_SEND_FAILED", "กดปุ่มไม่สำเร็จ"}
 	}
 	return nil
 }

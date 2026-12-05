@@ -576,20 +576,20 @@ func TestPreviewDevServerOfAnotherAccountIsNeverReached(t *testing.T) {
 	hits := 0
 	v.devServer(t, 700002, func(w http.ResponseWriter, r *http.Request) { hits++ })
 	w := v.req("GET", base, "")
-	if w.Code != 502 || hits != 0 {
+	if w.Code != statusShown || hits != 0 {
 		t.Errorf("another room's server = %d, %d hits", w.Code, hits)
 	}
 	checkContentHeaders(t, "squatted port", w.Header())
 	if w := v.state("anna", cookie); !strings.Contains(w.Body.String(), `"version":"down"`) {
 		t.Errorf("a squatted port is called up: %s", w.Body)
 	}
-	if w := v.req("GET", base, "", "Connection", "Upgrade", "Upgrade", "websocket"); w.Code != 502 || hits != 0 {
+	if w := v.req("GET", base, "", "Connection", "Upgrade", "Upgrade", "websocket"); w.Code != statusShown || hits != 0 {
 		t.Errorf("a socket to another room's server = %d, %d hits", w.Code, hits)
 	}
 	// an account outside the rooms' ids owns nothing a room may show
 	v.devServer(t, 1000, func(w http.ResponseWriter, r *http.Request) { hits++ })
 	v.p.uidOf = func(string) (uint32, error) { return 1000, nil }
-	if w := v.req("GET", base, ""); w.Code != 502 || hits != 0 {
+	if w := v.req("GET", base, ""); w.Code != statusShown || hits != 0 {
 		t.Errorf("a uid outside the range = %d, %d hits", w.Code, hits)
 	}
 }
@@ -657,7 +657,7 @@ func TestPreviewDevServerHeadersBothWays(t *testing.T) {
 		checkContentHeaders(t, fmt.Sprint(st), w.Header())
 	}
 	status = 401
-	if w := v.req("GET", base, ""); w.Code != 502 {
+	if w := v.req("GET", base, ""); w.Code != statusShown {
 		t.Errorf("a sign-in prompt = %d", w.Code)
 	}
 	port := fmt.Sprint(v.source["anna"].Port)
@@ -666,7 +666,7 @@ func TestPreviewDevServerHeadersBothWays(t *testing.T) {
 		"https://evil.test/": "", "//evil.test/": "", "/../ci/": "", "/%2e%2e/ci": "", "../../ci": "", "http://localhost:22/": "", `/\evil`: "", "javascript:alert(1)": "",
 	} {
 		w := v.req("GET", base+"go?to="+strings.NewReplacer("%", "%25", "?", "%3F", "&", "%26", "\\", "%5C").Replace(to), "")
-		if got := w.Header().Get("Location"); got != want || (want == "") != (w.Code == 502) {
+		if got := w.Header().Get("Location"); got != want || (want == "") != (w.Code == statusShown) {
 			t.Errorf("redirect to %q: %d %q, want %q", to, w.Code, got, want)
 		}
 		checkContentHeaders(t, "redirect", w.Header())
@@ -1016,7 +1016,7 @@ func TestPreviewCapture(t *testing.T) {
 		},
 	} {
 		run.do = func(_ context.Context, job string) ([]byte, error) { f(job); return nil, nil }
-		if w := post("capture", "{}"); w.Code != 502 {
+		if w := post("capture", "{}"); w.Code != statusShown {
 			t.Errorf("%s = %d", what, w.Code)
 		}
 	}
@@ -1024,7 +1024,7 @@ func TestPreviewCapture(t *testing.T) {
 	v.p.capture.timeout = 50 * time.Millisecond
 	run.calls = nil
 	run.do = func(ctx context.Context, _ string) ([]byte, error) { <-ctx.Done(); return nil, ctx.Err() }
-	if w := post("capture", "{}"); w.Code != 502 || len(run.calls) != 2 || !strings.HasPrefix(run.calls[1], "systemctl stop aiagent-capture@") {
+	if w := post("capture", "{}"); w.Code != statusShown || len(run.calls) != 2 || !strings.HasPrefix(run.calls[1], "systemctl stop aiagent-capture@") {
 		t.Errorf("a hung browser = %d %v", w.Code, run.calls)
 	}
 	// one at a time
