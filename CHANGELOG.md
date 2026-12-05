@@ -3,6 +3,11 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.17.4 (2026-12-05)
+
+- fix(send): a message whose text holds characters the terminal does not draw (a zero-width space, a joiner, an emoji skin tone, a letter plus a separate accent) is no longer cleared from the agent's input box as "not the text that was sent" ("ข้อความในช่องพิมพ์ของ agent ไม่ครบหรือไม่ตรงกับที่ส่ง"). When a box is cleared, the service journal now says, redacted and short, where box and message differed.
+- fix(errors): no error is answered with HTTP 502 or 504 any more (now 500), so a proxy in front such as Cloudflare no longer hides the reason and the web shows the real Thai message instead of "No reason came back from the server (HTTP 502)".
+
 ## v1.17.3 (2026-12-05)
 
 - fix(push): the phone is no longer told "done" when an agent's turn was started by a sub-agent's hand-back or a background task's notification rather than by a person. A person's own finished turn still notifies, and so does a question (permission prompt) or a blocked agent, whoever started the turn.
