@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.17.3 (2026-12-05)
+
+- fix(push): the phone is no longer told "done" when an agent's turn was started by a sub-agent's hand-back or a background task's notification rather than by a person. A person's own finished turn still notifies, and so does a question (permission prompt) or a blocked agent, whoever started the turn.
+
 ## v1.17.2 (2026-12-05)
 
 - fix(reviews): the pass / needs-fix verdicts chosen in a review page are kept in the browser per review, so closing the review dialog, reloading the web page or opening it again shows them as they were, with nothing to copy or paste. They are forgotten once the answer is sent or copied. Agents are told not to build their own save / copy-result / restore-code panels into review pages (an existing page keeps its old panel until the agent files it again).
