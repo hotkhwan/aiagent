@@ -3900,6 +3900,7 @@ async function openReview (id) {
   if (!open) dropDraft()
   $('reviewTitle').textContent = tr('🧪 ตรวจงาน · ') + r.title
   $('reviewFrame').removeAttribute('src')
+  $('reviewFrame').classList.remove('rvFull')
   reviewTabs(r)
 
   const note = h('textarea', { rows: 2 })
@@ -4120,7 +4121,10 @@ async function openReview (id) {
 
   if (st.reviewMsg) window.removeEventListener('message', st.reviewMsg)
   st.reviewMsg = e => {
-    if (e.source !== $('reviewFrame').contentWindow || !e.data || e.data.aiagentReview !== true) return
+    if (e.source !== $('reviewFrame').contentWindow || !e.data) return
+    // the page opened its enlarge view: give it the whole window, not the frame
+    if (typeof e.data.aiagentReviewFull === 'boolean') { $('reviewFrame').classList.toggle('rvFull', e.data.aiagentReviewFull); return }
+    if (e.data.aiagentReview !== true) return
     items = e.data.items || []
     // A freshly loaded page reports every item unjudged (its buttons cannot
     // unjudge one): hand it the draft instead of saving over the draft.
