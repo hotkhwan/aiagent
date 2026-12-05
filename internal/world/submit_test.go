@@ -3,7 +3,9 @@ package world
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -328,5 +330,59 @@ Run this command?
 	var od *ErrOnDialog
 	if !errors.As(err, &od) || len(typed) != 0 || enters != 0 {
 		t.Fatalf("Claude menu: err=%v typed=%q enters=%d", err, typed, enters)
+	}
+}
+
+// Screens captured from Claude Code 2.1.332 in tmux 3.6 on ata-core after a
+// bracketed paste of the .msg file next to each (2026-12-05). tmux does not
+// draw a zero-width space or an emoji skin tone, so the box read back lacks
+// them; a box that differs only there still holds the message (owner,
+// 2026-12-05: a Thai message with a picture to "AI Flare" was cleared four
+// times as "not the text that was sent").
+func TestHoldsMessageOnCapturedScreens(t *testing.T) {
+	for _, name := range []string{"ata-core-2.1.332-thai", "ata-core-2.1.332-invisible"} {
+		screen, err := os.ReadFile(filepath.Join("testdata", "box", name+".screen"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		msg, err := os.ReadFile(filepath.Join("testdata", "box", name+".msg"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		box, ok := inputBox(string(screen))
+		if !ok || !holdsMessage(box, string(msg)) {
+			t.Errorf("%s: box %q (ok %v) does not hold the message", name, box, ok)
+		}
+	}
+}
+
+func TestHoldsMessage(t *testing.T) {
+	for name, c := range map[string]struct {
+		box, text string
+		want      bool
+	}{
+		"same":                  {"กขค", "ก ข\nค", true},
+		"zero-width space":      {"กข", "ก\u200bข", true},
+		"joiners and bom":       {"ab", "a\u200d\u200c\ufeffb", true},
+		"variation selector":    {"❤x", "❤\ufe0fx", true},
+		"skin tone":             {"👍", "👍\U0001F3FD", true},
+		"decomposed accent":     {"\u00e9", "e\u0301", true},
+		"a letter lost":         {"กข", "กขค", false},
+		"other text":            {"hello", "help", false},
+		"head lost":             {"ng", "abc.png", false},
+		"empty box":             {"", "\u200b", false},
+		"text joined to before": {"oldกข", "กข", false},
+	} {
+		if got := holdsMessage(c.box, c.text); got != c.want {
+			t.Errorf("%s: holdsMessage(%q, %q) = %v, want %v", name, c.box, c.text, got, c.want)
+		}
+	}
+}
+
+// The journal line for a cleared box is short and redacted.
+func TestBoxDiff(t *testing.T) {
+	got := boxDiff("ก ข ค sk-ant-api03-"+strings.Repeat("a", 90), "ก ข ค ง"+strings.Repeat("x", 500))
+	if !strings.Contains(got, "first difference at 3") || strings.Contains(got, "aaaaaaaaaaaaaaaaaaaaaaaa") || len([]rune(got)) > 260 {
+		t.Errorf("boxDiff = %s", got)
 	}
 }

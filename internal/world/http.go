@@ -668,7 +668,7 @@ func (s *Service) handleRunLog(c fiber.Ctx) error {
 func (s *Service) fail(c fiber.Ctx, err error) error {
 	var ae *APIError
 	if errors.As(err, &ae) {
-		return c.Status(ae.Status).JSON(failEnv(ae.Code, ae.Msg))
+		return c.Status(proxySafe(ae.Status)).JSON(failEnv(ae.Code, ae.Msg))
 	}
 	return c.Status(fiber.StatusInternalServerError).JSON(failEnv("AIAGENT_INTERNAL", "เกิดข้อผิดพลาดภายใน"))
 }

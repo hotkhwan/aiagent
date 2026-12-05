@@ -12,10 +12,15 @@ package world
 
 import (
 	"context"
+	"fmt"
+	"log"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // ErrNotSubmitted: the text was typed but the CLI did not take it. Cleared:
@@ -122,6 +127,7 @@ func (t Typer) Submit(text string) error {
 	// head lost, or joined to other text — is never sent (owner, 2026-12-04:
 	// nine pictures and a Thai line reached the agent as "ng").
 	if !holdsMessage(held, text) {
+		log.Printf("submit: the input box of pane %s is not the message, clearing it: %s", t.Pane, boxDiff(held, text))
 		return t.clearBox(text)
 	}
 	for try := 0; ; try++ {
@@ -346,7 +352,7 @@ func holdsMessage(box, text string) bool {
 	if box == "" {
 		return false
 	}
-	if box == strings.Join(strings.Fields(text), "") {
+	if b := shown(box); b != "" && b == shown(text) {
 		return true
 	}
 	// a pasted path to a picture is attached, and shows as "[Image #1]"
@@ -359,6 +365,39 @@ func holdsMessage(box, text string) bool {
 	}
 	n, _ := strconv.Atoi(m[1])
 	return n == strings.Count(text, "\n")
+}
+
+// shown is s as the input box is read back from the screen: no white space,
+// and none of the characters tmux 3.6 does not draw, such as a zero-width
+// space, a joiner or a skin tone, and composed as the screen composes it: an
+// "e" and a combining accent come back as "é" (measured with Claude Code
+// 2.1.332 in tmux 3.6 on ata-core, 2026-12-05). Enter sends what the CLI
+// holds, not what is drawn.
+func shown(s string) string {
+	return norm.NFC.String(strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) ||
+			unicode.Is(unicode.Variation_Selector, r) || (r >= 0x1F3FB && r <= 0x1F3FF) {
+			return -1
+		}
+		return r
+	}, s))
+}
+
+// boxDiff says, for the journal, where a box read back differs from the
+// message: lengths, and a short redacted stretch of each from the first
+// difference, so the next mismatch can be read without the screen.
+func boxDiff(box, text string) string {
+	b, m := []rune(shown(box)), []rune(shown(text))
+	i := 0
+	for i < len(b) && i < len(m) && b[i] == m[i] {
+		i++
+	}
+	near := func(r []rune) string {
+		from := max(0, i-12)
+		return truncateRunes(Redact(string(r[from:min(len(r), i+28)])), 60)
+	}
+	return fmt.Sprintf("box %d runes, message %d runes, first difference at %d: box %q, message %q",
+		len(b), len(m), i, near(b), near(m))
 }
 
 // submit is Submit for the service's own tmux (the relay).

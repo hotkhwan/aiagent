@@ -403,6 +403,16 @@ func (c *Collector) wakeInBackground(ctx context.Context, ss *Session, dir strin
 // 2026-12-03: Resume failed and said nothing else).
 const statusShown = 500
 
+// proxySafe turns a status a proxy in front would answer with a page of its
+// own (Cloudflare: 502, 504, 520-527, 530) into statusShown, so the reason in
+// the body reaches the web.
+func proxySafe(status int) int {
+	if status == 502 || status == 504 || (status >= 520 && status <= 527) || status == 530 {
+		return statusShown
+	}
+	return status
+}
+
 // wakeTimeout bounds one `claude --bg --resume`, as it did when the service
 // ran it itself.
 const wakeTimeout = 30 * time.Second
@@ -848,7 +858,7 @@ func (c *Collector) relaySend(ctx context.Context, ss *Session, message string) 
 				if strings.HasPrefix(why, dialogReasonPrefix) {
 					return &APIError{409, "AIAGENT_RELAY_DIALOG", why}
 				}
-				return &APIError{504, "AIAGENT_RELAY_NOT_READY",
+				return &APIError{statusShown, "AIAGENT_RELAY_NOT_READY",
 					"session ยังไม่พร้อมรับข้อความ น่าจะยังทำงานอยู่ ลองใหม่เมื่อว่าง"}
 			}
 		}
@@ -887,7 +897,7 @@ func (c *Collector) relaySend(ctx context.Context, ss *Session, message string) 
 			}
 			argv = append(argv, c.ClaudeBin(), "attach", short)
 			if _, err := c.tmux(ctx, argv...); err != nil {
-				return &APIError{502, "AIAGENT_RELAY_FAILED", "เปิด relay ไม่สำเร็จ: " + err.Error()}
+				return &APIError{statusShown, "AIAGENT_RELAY_FAILED", "เปิด relay ไม่สำเร็จ: " + err.Error()}
 			}
 			// Keep the pane after the client exits, so a refused attach can be
 			// read back instead of vanishing. `claude attach` answers "No job
@@ -923,7 +933,7 @@ func (c *Collector) relaySend(ctx context.Context, ss *Session, message string) 
 		}
 		if why == "" {
 			// Alive, just busy: the outbox holds the message and tries later.
-			return &APIError{504, "AIAGENT_RELAY_NOT_READY",
+			return &APIError{statusShown, "AIAGENT_RELAY_NOT_READY",
 				"session ยังไม่พร้อมรับข้อความ น่าจะยังทำงานอยู่ ลองใหม่เมื่อว่าง"}
 		}
 		reason = why
@@ -934,7 +944,7 @@ func (c *Collector) relaySend(ctx context.Context, ss *Session, message string) 
 		}
 	}
 	if reason != "" {
-		return &APIError{502, "AIAGENT_RELAY_FAILED", "CLI ของ agent ไม่ยอมให้ต่อ: " + reason}
+		return &APIError{statusShown, "AIAGENT_RELAY_FAILED", "CLI ของ agent ไม่ยอมให้ต่อ: " + reason}
 	}
 	// "=name:" again, not "=name": send-keys takes a pane target too.
 	switch err := c.submit(ctx, "="+name+":", message).(type) {
@@ -948,7 +958,7 @@ func (c *Collector) relaySend(ctx context.Context, ss *Session, message string) 
 		ae.Msg += " (`tmux attach -t " + name + "`)"
 		return ae
 	default:
-		return &APIError{502, "AIAGENT_RELAY_FAILED", "พิมพ์ข้อความเข้า agent ไม่สำเร็จ"}
+		return &APIError{statusShown, "AIAGENT_RELAY_FAILED", "พิมพ์ข้อความเข้า agent ไม่สำเร็จ"}
 	}
 	return nil
 }

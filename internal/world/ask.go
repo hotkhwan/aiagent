@@ -733,7 +733,7 @@ func askStop(msg string) error {
 func (d *askDriver) look() (*AskDialog, error) {
 	raw, err := d.read()
 	if err != nil {
-		return nil, &APIError{502, "AIAGENT_SEND_FAILED", "อ่านหน้าจอ agent ไม่ได้"}
+		return nil, &APIError{statusShown, "AIAGENT_SEND_FAILED", "อ่านหน้าจอ agent ไม่ได้"}
 	}
 	return parseAsk(raw), nil
 }
@@ -770,7 +770,7 @@ func (d *askDriver) press(k string, want func(*AskDialog) bool, fail string) (*A
 	}
 	d.pressed = append(d.pressed, k)
 	if err := d.key(k); err != nil {
-		return nil, &APIError{502, "AIAGENT_SEND_FAILED", "ส่งปุ่มไปที่หน้าจอ agent ไม่สำเร็จ"}
+		return nil, &APIError{statusShown, "AIAGENT_SEND_FAILED", "ส่งปุ่มไปที่หน้าจอ agent ไม่สำเร็จ"}
 	}
 	for waited := time.Duration(0); waited < askWait; waited += askPoll {
 		d.sleep(askPoll)
@@ -982,7 +982,7 @@ func (d *askDriver) fillText(s *AskDialog, a AskAnswer) (*AskDialog, error) {
 	}
 	d.pressed = append(d.pressed, "text:"+a.Text)
 	if err := d.typ(a.Text); err != nil {
-		return nil, &APIError{502, "AIAGENT_SEND_FAILED", "พิมพ์คำตอบไม่สำเร็จ"}
+		return nil, &APIError{statusShown, "AIAGENT_SEND_FAILED", "พิมพ์คำตอบไม่สำเร็จ"}
 	}
 	for waited := time.Duration(0); waited < askWait; waited += askPoll {
 		d.sleep(askPoll)
