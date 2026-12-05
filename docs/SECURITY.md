@@ -285,7 +285,10 @@ codes and other secrets out of the report; describe how to obtain them instead. 
   `Referrer-Policy: no-referrer`.
 - A **review page is agent-authored HTML** and is therefore treated as hostile:
   it opens in an iframe with `sandbox="allow-scripts"` and `default-src 'none'`,
-  behind a single-use ticket that expires in two minutes.
+  behind a single-use ticket that expires in two minutes. While the page says
+  it covers its own view (its enlarge, `aiagentReviewFull`) the frame covers
+  the browser window; it keeps the same sandbox, no network and no token, and
+  the page's ✕ / Esc or a reload gives the window back.
 - A **room's preview page** is agent-written too, and lives on an origin that
   may serve other applications. It is framed by a small shell of this service
   and sandboxed without `allow-same-origin`, in the frame and again in the CSP

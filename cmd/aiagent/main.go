@@ -509,6 +509,7 @@ func review(args []string) {
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, `usage: aiagent review --title "..." [--summary "..."] [--session ID] [--repo DIR] page.html`)
 		fmt.Fprintln(os.Stderr, "aiagent adds the verdict buttons and saves review verdicts automatically; do not add your own save / copy-result / restore-code panels to a review page.")
+		fmt.Fprintln(os.Stderr, "To enlarge a picture use an in-page overlay (position:fixed; inset:0; closed by ✕ and Esc), not the Fullscreen API, which an iPhone does not have.")
 		fs.PrintDefaults()
 	}
 	_ = fs.Parse(args)
