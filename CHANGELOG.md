@@ -3,6 +3,11 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.20.1 (2026-12-06)
+
+- fix(sessions): a session with a parent is never a card, a row or a push of its own, wherever its parent is. Before, a helper whose parent was not listed, or whose parent was itself a helper, stayed in the List and could notify. Now every session with a parent (from `AIAGENT_PARENT_SESSION` or moved under one by the admin) is taken out of the List, the ended list, the village and the push items on the server, so older app builds get it too. It is shown on the session at the top of its parents when that one is listed, otherwise nowhere; its own page still opens. The Dashboard counts a helper's helper on the top session.
+- feat(sessions): the admin can put an existing session under another, or back in the list: `POST /aiagent/api/sessions/:id/parent {parent: id|""}` (admin only, audited `aiagent.sessionParent`) and `aiagent adopt PARENT CHILD...` / `aiagent adopt --release CHILD...` on the machine (audited as `cli:<user>`). The choice is kept in `session-adoptions.json` and wins over the variable. A parent may be named by its first 8 characters or by the short id of its background job.
+
 ## v1.20.0 (2026-12-06)
 
 - feat(sessions): a session another session opened is folded under it, the way a sub-agent is: it is not a row of the List, a villager, a Dashboard row or a push of its own (web and app). Its parent's card says how many it opened and how many still work, and lists each (name, agent, state; on the web its page opens). The Dashboard counts its tokens, commands and reviews on the parent's row ("N session ย่อย"). A session's parent is the `AIAGENT_PARENT_SESSION` it was started with: read from its tmux session (`tmux new-session -e AIAGENT_PARENT_SESSION=<id>`, every host) and, on Linux, from its process; it is remembered in `session-parents.json`. The snapshot carries `parentSession`, `childSessions`, `childTally` and `foldedSessions`.
