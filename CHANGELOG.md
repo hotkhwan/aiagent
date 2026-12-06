@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.17.7 (2026-12-06)
+
+- fix(relay): a message sent from the web to a background session whose folder is under a trusted root no longer fails with "Claude Code ถามว่าเชื่อถือโฟลเดอร์นี้หรือไม่ … ซึ่งไม่อยู่ใต้ trusted root". Claude Code 2.1.325 asked the folder-trust question on `claude attach` for a worktree (…/LittleDays/.claude/worktrees/T-0001-A1) that ~/.claude.json already trusted, and aiagent, having nothing new to write, left it for the owner and said the folder was outside every root. When the folder the question names is under a trusted root, aiagent now answers "Yes, I trust this folder" itself (audited as `aiagent.autoTrust`), as docs/INSTALL.md says it does; outside every root, the home folder included, the owner still answers. If answering fails, the message says the folder is under a root.
+
 ## v1.17.6 (2026-12-05)
 
 - fix(relay): Claude Code's folder-trust question ("Yes, I trust this folder") on a background session's relay pane can be answered from the web and the phone. A session started in the home folder (/root) is asked again on every wake by Claude Code 2.1.337, whose Yes there lasts one session; the question was shown but answering failed with "session นี้ไม่มีหน้าต่างที่เว็บเข้าถึงได้" because the job was not live, and each send replaced the pane with a new one that asked the same. The pane is now kept for the owner, a message sent meanwhile waits until the question is answered, and aiagent still never answers it itself.
