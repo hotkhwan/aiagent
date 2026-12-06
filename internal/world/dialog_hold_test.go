@@ -228,14 +228,14 @@ func TestAskClearsStrayTextBeforePicking(t *testing.T) {
 }
 
 // Text that will not go stops the answer before anything is picked, and the
-// owner is told what the text is and to clear it in the terminal.
+// owner is told what the text is and what to do from the web (Stop, send again).
 func TestAskStopsOnStrayTextItCannotClear(t *testing.T) {
 	s := colorFruit()
 	s.noClear = true
 	s.qs[0].text = "from admin: merged"
 	err := s.driver(colorFruitReq([]string{"Blue"}, "", []string{"Apple"}, "")).run()
 	var ae *APIError
-	if !errors.As(err, &ae) || !strings.Contains(ae.Msg, "from admin: merged") || !strings.Contains(ae.Msg, "เทอร์มินัล") {
+	if !errors.As(err, &ae) || !strings.Contains(ae.Msg, "from admin: merged") || !strings.Contains(ae.Msg, "กด หยุด") || strings.Contains(ae.Msg, "เทอร์มินัล") {
 		t.Fatalf("err = %v", err)
 	}
 	if slices.Contains(s.keys, "Enter") || slices.Contains(s.keys, "Space") {

@@ -387,7 +387,7 @@ func (c *Collector) requireAgentReady(ctx context.Context, session string) error
 		return ErrConflict("tmux session " + session + " ไม่ได้รันอยู่ ให้เปิด agent ก่อน (agcmd start)")
 	}
 	if cmd := tm.agentCmd[session]; !agentReady(cmd) {
-		return ErrConflict("หน้าต่าง agent ของ " + session + " กำลังรัน " + cmd + " ซึ่งไม่ใช่ CLI ของ AI agent จึงไม่พิมพ์เข้าไป")
+		return ErrConflict("agent ของ " + session + " ไม่ได้ทำงานอยู่ (กำลังรัน " + cmd + ") จึงไม่ส่งข้อความเข้าไป")
 	}
 	return nil
 }
@@ -416,7 +416,7 @@ func errNotSubmittedFor(e *ErrNotSubmitted) error {
 
 func typedIntoDialogError() *APIError {
 	return &APIError{409, "AIAGENT_TYPED_INTO_DIALOG", "agent เปิดคำถามขึ้นมาตอนที่กำลังพิมพ์ข้อความ ข้อความจึงไปอยู่ในช่อง \"Type something\" ของคำถามนั้นและลบออกเองไม่ได้ " +
-		"ให้เปิดเทอร์มินัลของ agent ลบข้อความในช่องนั้น (ctrl+e แล้ว ctrl+u) แล้วตอบคำถาม ข้อความนี้จะไม่ถูกส่งซ้ำ"}
+		"กด หยุด แล้วส่งข้อความใหม่ ข้อความนี้จะไม่ถูกส่งซ้ำ"}
 }
 
 func (c *Collector) agcmd(ctx context.Context, args ...string) (string, error) {
@@ -602,7 +602,7 @@ func (c *Collector) Stop(ctx context.Context, sessionID string) (string, error) 
 		}
 		for _, o := range snap.Sessions {
 			if o.Live && o.SessionID != target.SessionID && strings.HasPrefix(o.SessionID, short) {
-				return "", ErrConflict("รหัสย่อ " + short + " ซ้ำกับ session อื่น ให้หยุดจากเทอร์มินัล")
+				return "", ErrConflict("รหัสย่อ " + short + " ซ้ำกับ session อื่น จึงหยุดจากที่นี่ไม่ได้")
 			}
 		}
 		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)

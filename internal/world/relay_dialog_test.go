@@ -53,8 +53,8 @@ func TestSendRefusesToTypeIntoADialog(t *testing.T) {
 			if err == nil {
 				t.Fatalf("send reported ok while the session was showing a dialog")
 			}
-			if !strings.Contains(err.Error(), "aiagent-bbbb2222") {
-				t.Errorf("err = %v, want it to name the tmux session to answer the dialog in", err)
+			if !strings.Contains(err.Error(), "การ์ด") || strings.Contains(err.Error(), "tmux") {
+				t.Errorf("err = %v, want it to send the person to the question's card, not to tmux", err)
 			}
 			for _, c := range e.runner.callsTo("tmux") {
 				if c[0] == "send-keys" || c[0] == "paste-buffer" {

@@ -71,8 +71,8 @@ func TestRelayDoesNotStartWhileAnotherClaudeProcessHoldsTheSession(t *testing.T)
 			if !errors.As(err, &api) || api.Status != 409 {
 				t.Fatalf("err = %v, want a 409 APIError saying the session is open elsewhere", err)
 			}
-			if !strings.Contains(api.Msg, "เทอร์มินัล") {
-				t.Errorf("message %q does not say the session is open in a terminal", api.Msg)
+			if !strings.Contains(api.Msg, "บนคอมพิวเตอร์") || strings.Contains(api.Msg, "เทอร์มินัล") {
+				t.Errorf("message %q does not say, in plain words, that the session is open on the computer", api.Msg)
 			}
 			if len(starts) != 0 {
 				t.Fatalf("relay started while another process holds the session: %q", starts)

@@ -491,9 +491,9 @@ func (c *Collector) decideStop(ss *Session) {
 	case ss.RuntimeType == "claudeCode" && ss.Kind == "bg":
 		ss.StopBlocked = "background session ของผู้ใช้ " + ss.Owner + " — บริการนี้หยุดได้เฉพาะ session ของ " + filepath.Base(c.serviceHome())
 	case ss.RuntimeType == "claudeCode":
-		ss.StopBlocked = "เปิดอยู่ในเทอร์มินัล/VS Code ของผู้ใช้ (interactive) — ปิดจากที่นั่น เว็บไม่ปิดให้"
+		ss.StopBlocked = "session นี้กำลังเปิดใช้อยู่บนคอมพิวเตอร์ จึงหยุดจากที่นี่ไม่ได้"
 	default:
-		ss.StopBlocked = "ไม่ได้รันใน tmux ที่ agcmd ดูแล — ไม่มีวิธีหยุดที่รองรับและปลอดภัย"
+		ss.StopBlocked = "session นี้หยุดจากที่นี่ไม่ได้ ไม่มีวิธีหยุดที่ปลอดภัย"
 	}
 }
 

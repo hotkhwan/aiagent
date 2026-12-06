@@ -326,8 +326,8 @@ func TestTrustOutsideTheRootsKeepsTheError(t *testing.T) {
 	e.runner.trustPrompt = true
 	e.col.TrustedRoots = func() []string { return []string{"/srv"} }
 	_, err := e.col.SendToSession(context.Background(), doneJob, "ตรวจแล้ว ผ่าน")
-	if err == nil || !strings.Contains(err.Error(), "/root") || !strings.Contains(err.Error(), "trust-roots add") {
-		t.Fatalf("err = %v, want the folder and how to add a root", err)
+	if err == nil || !strings.Contains(err.Error(), "/root") || !strings.Contains(err.Error(), "การ์ด") {
+		t.Fatalf("err = %v, want the folder and where to answer it", err)
 	}
 	if _, err := os.Stat(filepath.Join(e.home, ".claude.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(".claude.json was written for a folder outside the roots")

@@ -151,7 +151,7 @@ func TestRelayDialogCutOffSaysSo(t *testing.T) {
 	e, r, tok := tallEnv(t, append(pad, full...))
 	nextWrite(e)
 	code, m, _ := e.do(t, "POST", apiPrefix+"/sessions/"+bgID+"/answer", tok, tallAnswer)
-	if code != 409 || !strings.Contains(fmt.Sprint(m), "ขอบล่าง") {
+	if code != 409 || !strings.Contains(fmt.Sprint(m), "ยาวเกิน") {
 		t.Fatalf("answer = %d %v, want 409 naming the cut-off dialog", code, m)
 	}
 	if got := keysPressed(r); len(got) != 0 {
