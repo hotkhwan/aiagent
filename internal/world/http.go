@@ -128,11 +128,17 @@ type Service struct {
 	// UpdateRepo is the checkout the web page updates from (selfupdate.go);
 	// empty means the one packaging/install.sh recorded.
 	UpdateRepo string
-	update     updateState
-	release    releaseUpdate
-	setup      setupCache // setup.go: the setup wizard's status, kept 5 s
-	pushSource func(context.Context, Identity) ([]PushItem, error)
-	push       pushState
+	// mcp is the sessions' MCP tools (delegations.go); nil turns them off.
+	mcp *agentMCP
+	// mcpCallerFor and agentSendFn replace the process lookup and the typing
+	// into sessions in tests.
+	mcpCallerFor func(ctx context.Context, pid int) (*Session, error)
+	agentSendFn  func(ctx context.Context, sid, text, origin string) (string, error)
+	update       updateState
+	release      releaseUpdate
+	setup        setupCache // setup.go: the setup wizard's status, kept 5 s
+	pushSource   func(context.Context, Identity) ([]PushItem, error)
+	push         pushState
 	// Duties records what each room is for (roomduties.go); nil without rooms.
 	Duties  *RoomDuties
 	roomRev roomReviewCache
@@ -473,6 +479,7 @@ func (s *Service) Mount(app *fiber.App) {
 	app.Post("/aiagent/pair", s.handlePairRedeem)
 	// a terminal or VS Code session's own `aiagent channel` (channels_http.go)
 	s.mountChannels(app)
+	s.mountAgentMCP(app)
 	// a browser on the login page asks to be signed in by the app, and
 	// polls with its own nonce (loginqr.go)
 	app.Post("/aiagent/login-qr", s.handleLoginQRCreate)
@@ -1376,6 +1383,10 @@ func (s *Service) handleReviewDecision(c fiber.Ctx) error {
 			reply, sent, err = s.Collector.DecideReview(c.Context(), id, body.Decision, body.Note, body.Items, deliver)
 		}
 		out := fiber.Map{"reviewId": id, "reply": reply, "via": ""}
+		if err == nil && !body.Resend {
+			// a delegated task moves on, and the session that asked is told
+			s.reviewDecided(id, sent != nil)
+		}
 		if sent != nil {
 			out["via"], out["delivery"], out["queued"] = sent.Via, sent.Delivery, sent.Queued
 			if err == nil {
@@ -1390,6 +1401,9 @@ func (s *Service) handleReviewDecision(c fiber.Ctx) error {
 // agent gets it from the outbox when it is free, like any web message, and
 // a sent one is checked against the session's transcript.
 func (s *Service) deliverReview(ctx context.Context, r *Review, reply string) (ReviewSent, error) {
+	if t := s.reviewTask(r.ID); t != "" {
+		reply += "\n(task_id " + t + ": file the next round with the aiagent tool file_review and this task_id)"
+	}
 	sentAt := s.Collector.now()
 	sid, via, err := s.Collector.SendReview(ctx, r, reply)
 	if ae, ok := err.(*APIError); ok && ae.Code == "AIAGENT_RELAY_NOT_READY" && sid != "" {

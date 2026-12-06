@@ -30,9 +30,10 @@ agyset='{"toolPermission":"proceed-in-sandbox"}'
 run() {
 	case "$cli:$mode" in
 	codex:*)
+		# the reviewed auto-approve mode only while the switch is on; it runs
+		# in workspace-write itself, and Codex 0.172 refuses --sandbox with it
 		set -- --sandbox workspace-write
-		# the reviewed auto-approve mode only while the switch is on
-		autoapprove_on && set -- "$@" --approve-for-me
+		autoapprove_on && set -- --approve-for-me
 		# exec: the window must show the agent itself, not a shell
 		if [ -n "$(find "$HOME/.codex/sessions" -name '*.jsonl' -print -quit 2>/dev/null)" ]; then exec codex resume --last --no-daemon "$@"; fi
 		exec codex --no-daemon "$@" ;;

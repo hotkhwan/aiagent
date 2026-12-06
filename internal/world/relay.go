@@ -375,7 +375,7 @@ func (c *Collector) wakeInBackground(ctx context.Context, ss *Session, dir strin
 	c.trustFolder(dir)
 	cctx, cancel := context.WithTimeout(ctx, wakeTimeout)
 	defer cancel()
-	out, status, err := c.runInTmux(cctx, wakeName(shortID(ss.SessionID)), dir, c.ClaudeBin(), "--bg", "--resume", ss.SessionID)
+	out, status, err := c.runInTmux(cctx, wakeName(shortID(ss.SessionID)), dir, append(append([]string{c.ClaudeBin()}, c.agentMCPArgs("claude")...), "--bg", "--resume", ss.SessionID)...)
 	if err != nil || status != 0 {
 		why := paneReason(out)
 		switch {

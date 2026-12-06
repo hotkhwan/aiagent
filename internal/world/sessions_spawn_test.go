@@ -140,10 +140,15 @@ func TestCreateSessionWorktreeAutoModeAndMessaging(t *testing.T) {
 		}
 	}
 	joined := strings.Join(newSessArgs, " ")
-	for _, want := range []string{"-s " + tmuxName, "-n agent", "-c " + workDir, "--sandbox workspace-write", "--approve-for-me", "แก้โค้ดให้ที"} {
+	for _, want := range []string{"-s " + tmuxName, "-n agent", "-c " + workDir, "--approve-for-me", "แก้โค้ดให้ที"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("tmux new-session argv missing %q: %v", want, newSessArgs)
 		}
+	}
+	// Codex 0.172 refuses --sandbox next to --approve-for-me (exit 2,
+	// 2026-12-06), and --approve-for-me already runs in workspace-write
+	if strings.Contains(joined, "--sandbox") {
+		t.Fatalf("--sandbox with --approve-for-me: codex exits at once: %v", newSessArgs)
 	}
 
 	// Simulate the live managed codex tmux pane + its rollout transcript
