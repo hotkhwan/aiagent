@@ -662,6 +662,9 @@ func (c *Collector) endedManaged(ctx context.Context, tm tmuxState, m managedSes
 // aiagent-ws-* tmux session (if it is still there) and drops the record. The
 // worktree and branch are left alone; they may hold the agent's work.
 func (c *Collector) RemoveEnded(ctx context.Context, id string) error {
+	if !c.isManaged(id) {
+		return c.removeStopped(ctx, id) // not opened from here: off the lists only (autoclose.go)
+	}
 	c.managedMu.Lock()
 	defer c.managedMu.Unlock()
 	all := c.loadManaged()
@@ -693,6 +696,17 @@ func (c *Collector) RemoveEnded(ctx context.Context, id string) error {
 	}
 	c.invalidate()
 	return nil
+}
+
+func (c *Collector) isManaged(id string) bool {
+	c.managedMu.Lock()
+	defer c.managedMu.Unlock()
+	for _, m := range c.loadManaged() {
+		if m.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // mergeManaged attaches managed tmux metadata to discovered Claude/Codex

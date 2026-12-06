@@ -1099,7 +1099,7 @@ func TestSubAgentsListed(t *testing.T) {
 		`{"type":"assistant","isSidechain":true,"timestamp":"2026-11-04T03:00:01Z","message":{"id":"m","content":[{"type":"text","text":"Found 3 callers so far"},{"type":"tool_use","name":"Grep","input":{}}]}}`+"\n")
 	writeFile(t, filepath.Join(sub, "agent-a2.meta.json"), `{"agentType":"general-purpose","description":"old done","finished":true}`)
 	writeFile(t, filepath.Join(sub, "agent-a2.jsonl"), "{}\n")
-	old := time.Now().Add(-time.Hour)
+	old := time.Now().Add(-10 * time.Minute)
 	_ = os.Chtimes(filepath.Join(sub, "agent-a2.jsonl"), old, old)
 	snap := e.col.Snapshot(context.Background())
 	var subs []SubAgent
@@ -1109,7 +1109,7 @@ func TestSubAgentsListed(t *testing.T) {
 			subs, tally = s.SubAgents, s.SubAgentTally
 		}
 	}
-	// a finished one stays under its parent (owner, 2026-12-06), after the running one
+	// a finished one stays under its parent for closeChildAfter, after the running one
 	if tally == nil || tally.Running != 1 || tally.Done != 1 {
 		t.Fatalf("tally = %+v, want 1 running 1 finished", tally)
 	}

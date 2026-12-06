@@ -390,6 +390,8 @@ func (c *Collector) collectLocked(ctx context.Context) Snapshot {
 		}
 		return lastEvent(a).After(lastEvent(b))
 	})
+	// sessions the admin removed, or auto-close took off (autoclose.go)
+	snap.Sessions = c.dropDismissed(snap.Sessions)
 	// cap ended history
 	live, hist := 0, 0
 	kept := snap.Sessions[:0]

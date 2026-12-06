@@ -85,11 +85,12 @@ func TestSubAgentTranscriptIsNeverItsOwnSession(t *testing.T) {
 	}
 }
 
-// A live main agent carries every sub-agent it launched, finished ones too,
+// A live main agent carries every sub-agent it launched, finished ones too
+// (for closeChildAfter),
 // with type, description, status, start, finish and tokens, and a tally.
 func TestLiveSessionCarriesItsSubAgentsWithDetail(t *testing.T) {
 	e := newEnv(t)
-	copyFoldFixtures(t, e.home, e.now.Add(-time.Hour))
+	copyFoldFixtures(t, e.home, e.now.Add(-10*time.Minute))
 	fakeProc(t, e.proc, "8001", "81")
 	writeFile(t, filepath.Join(e.home, ".claude", "sessions", "8001.json"),
 		`{"pid":8001,"sessionId":"`+foldParent+`","cwd":"/home/dev/proj","procStart":"81","kind":"interactive","entrypoint":"cli","status":"idle"}`)
@@ -123,4 +124,22 @@ func TestLiveSessionCarriesItsSubAgentsWithDetail(t *testing.T) {
 	if sa.In <= 0 || sa.Out <= 0 {
 		t.Errorf("tokens in %d out %d, want both counted", sa.In, sa.Out)
 	}
+}
+
+// Owner, 2026-12-06: Global PM's card said 143 sub-agents, every one long
+// finished. A sub-agent finished for closeChildAfter leaves the card: neither
+// listed nor counted (its tokens stay on the Dashboard).
+func TestAFinishedSubAgentLeavesTheCardAfterAWhile(t *testing.T) {
+	e := newEnv(t)
+	copyFoldFixtures(t, e.home, e.now.Add(-closeChildAfter-time.Minute))
+	makeLive(t, e, "8001", foldParent)
+	for _, s := range e.svc.Collector.Snapshot(context.Background()).Sessions {
+		if s.SessionID == foldParent {
+			if len(s.SubAgents) != 0 || s.SubAgentTally != nil {
+				t.Fatalf("sub-agents %+v tally %+v; a long-finished one is still on the card", s.SubAgents, s.SubAgentTally)
+			}
+			return
+		}
+	}
+	t.Fatal("live parent missing")
 }
