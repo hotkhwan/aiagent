@@ -86,11 +86,13 @@ func (s *Service) buildDashboard(c fiber.Ctx, days int, visible func(usageRecord
 		return at, err == nil && !at.Before(start)
 	}
 
-	// a session another session opened is counted under that session
+	// a session another session opened is counted under the session at the
+	// top of its parents
 	parents := s.Collector.SessionParents()
+	live := s.Collector.Snapshot(ctx).Sessions
 	childSeen := map[string]bool{}
 	up := func(sid string) string {
-		if p := parents[sid]; p != "" && p != sid {
+		if p, child := topOf(live, parents, sid); child {
 			if !childSeen[sid] {
 				childSeen[sid] = true
 				row(p).ChildSessions++
@@ -128,7 +130,7 @@ func (s *Service) buildDashboard(c fiber.Ctx, days int, visible func(usageRecord
 		}
 	}
 
-	snap := s.Collector.Snapshot(ctx).Sessions
+	snap := live
 	bySID := make(map[string]Session, len(snap))
 	for _, ss := range snap {
 		bySID[ss.SessionID] = ss

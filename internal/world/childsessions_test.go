@@ -80,28 +80,36 @@ func TestATmuxSessionOpenedWithAParentFoldsUnderIt(t *testing.T) {
 	checkFolded(t, d)
 }
 
-// A child whose parent is not listed (ended, or another room's) stays in the
-// list, so nothing goes missing.
-func TestAChildWithoutItsParentStaysListed(t *testing.T) {
+// A session with a parent is never a row of its own, wherever its parent is
+// (owner, 2026-12-06: no helper card in Running, nor in any list): under its
+// top session when that one is listed, otherwise nowhere.
+func TestAChildIsNeverListedOnItsOwn(t *testing.T) {
 	snap := Snapshot{Sessions: []Session{
 		{SessionID: "kid", ParentSession: "gone", Live: true},
 		{SessionID: "p", Live: true},
 		{SessionID: "kid2", ParentSession: "p", Live: false, Status: "idle"},
-	}, EndedSessions: []EndedSession{{SessionID: "ws-old", DisplayName: "old helper", Provider: "codex"}, {SessionID: "ws-other"}}}
-	got := foldChildren(snap, map[string]string{"ws-old": "p"})
+		{SessionID: "grandkid", ParentSession: "kid2", Live: true},
+		{SessionID: "remembered", Live: false, Status: "idle"},
+		{SessionID: "released", Live: true},
+	}, EndedSessions: []EndedSession{
+		{SessionID: "ws-old", DisplayName: "old helper", Provider: "codex"},
+		{SessionID: "ws-orphan"},
+		{SessionID: "ws-other"},
+	}}
+	got := foldChildren(snap, map[string]string{"ws-old": "p", "ws-orphan": "gone", "remembered": "p", "released": ""})
 	ids := []string{}
 	for _, s := range got.Sessions {
 		ids = append(ids, s.SessionID)
 	}
-	if strings.Join(ids, ",") != "kid,p" {
-		t.Fatalf("listed %v, want kid (parent gone) and p", ids)
+	if strings.Join(ids, ",") != "p,released" {
+		t.Fatalf("listed %v, want only p and the session moved back to the list", ids)
 	}
-	p := got.Sessions[1]
-	if p.ChildTally == nil || p.ChildTally.Running != 0 || p.ChildTally.Done != 2 || len(p.Children) != 2 {
-		t.Fatalf("p: %+v %+v", p.ChildTally, p.Children)
+	p := got.Sessions[0]
+	if p.ChildTally == nil || p.ChildTally.Running != 1 || p.ChildTally.Done != 3 || len(p.Children) != 4 {
+		t.Fatalf("p: %+v %+v; want kid2, grandkid, remembered and ws-old under it", p.ChildTally, p.Children)
 	}
 	if len(got.EndedSessions) != 1 || got.EndedSessions[0].SessionID != "ws-other" {
-		t.Fatalf("ended: %+v; the ended child belongs under p", got.EndedSessions)
+		t.Fatalf("ended: %+v; want only ws-other", got.EndedSessions)
 	}
 }
 
@@ -129,6 +137,27 @@ func TestDashboardCountsAChildSessionUnderItsParent(t *testing.T) {
 	}
 }
 
+// A helper's own helper counts on the top session, not as a row.
+func TestDashboardCountsAGrandchildUnderTheTopSession(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.store.Enable("test")
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.Local)
+	fixedUsageClock(t, now)
+	at := now.Add(-time.Hour).Format(time.RFC3339)
+	writeUsageLedger(t, e.store.dir,
+		usageRecord{T: at, SID: "pm", Prov: "anthropic", Name: "Global PM", In: 100, Out: 10},
+		usageRecord{T: at, SID: "kid", Prov: "anthropic", Name: "helper", In: 40, Out: 4},
+		usageRecord{T: at, SID: "grandkid", Prov: "anthropic", Name: "helper's helper", In: 2, Out: 1},
+	)
+	if err := os.WriteFile(filepath.Join(e.store.dir, sessionParentsFile), []byte(`{"kid":"pm","grandkid":"kid"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := readDash(t, e, admin, "?days=7")
+	if len(d.Sessions) != 1 || d.Sessions[0].SID != "pm" || d.Sessions[0].In != 142 || d.Sessions[0].Children != 2 {
+		t.Fatalf("rows %+v; want one row pm with both helpers' tokens and childSessions 2", d.Sessions)
+	}
+}
+
 // A child never pushes a notification of its own: push reads the same
 // role-cut list (forRole) the app does, and the child is folded there.
 func TestAChildSessionIsNotPushedOnItsOwn(t *testing.T) {
@@ -141,6 +170,24 @@ func TestAChildSessionIsNotPushedOnItsOwn(t *testing.T) {
 	items := pushItems(d.svc.forRole(Identity{Role: RoleAdmin}, snap), nil)
 	if len(items) != 1 || items[0].Ref != dlgPM {
 		t.Fatalf("push items %+v; want the PM's finished turn only", items)
+	}
+}
+
+// Nothing a child does pushes on its own, its parent listed or not: a
+// finished turn, a question, being blocked.
+func TestAChildSessionNeverPushes(t *testing.T) {
+	d := newDlgEnv(t)
+	at := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	for _, role := range []string{RoleAdmin, RoleUser} {
+		snap := Snapshot{Sessions: []Session{
+			{SessionID: "kid-done", DisplayName: "helper", Live: true, Status: StatusIdle, LastEventAt: &at, ParentSession: "gone-parent"},
+			{SessionID: "kid-ask", DisplayName: "helper", Live: true, Status: StatusIdle, ParentSession: dlgPM,
+				Prompt: &Prompt{Question: "Proceed?", Options: []PromptOption{{N: 1, Label: "Yes"}}}},
+			{SessionID: "kid-blocked", DisplayName: "helper", Live: true, AgentState: "blocked", ParentSession: "kid-ask"},
+		}}
+		if items := pushItems(d.svc.forRole(Identity{Role: role}, snap), nil); len(items) != 0 {
+			t.Fatalf("%s: push items %+v; a child must push nothing", role, items)
+		}
 	}
 }
 
