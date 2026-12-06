@@ -167,7 +167,7 @@ func TestAskAnswerInputAddsAnswersByQuestion(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got struct {
-		Questions []json.RawMessage  `json:"questions"`
+		Questions []json.RawMessage `json:"questions"`
 		Answers   map[string]string `json:"answers"`
 	}
 	if err := json.Unmarshal(in, &got); err != nil {
