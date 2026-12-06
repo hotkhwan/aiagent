@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.20.4 (2026-12-06)
+
+- fix(sessions): auto-close stops a resting child left running after its tmux session was closed (its parent is the tmux server and no pane holds it, so nobody can type to it any more): `kill -TERM` to its own pid, only while that pid has the start time the session was seen with. A process under any other parent (a terminal app) is left alone.
+
 ## v1.20.3 (2026-12-06)
 
 - fix(sessions): auto-close also stops a resting child session that runs in a terminal aiagent did not open (an admin session's helper in its own `tmux new-session`), which has no stop route of its own: its tmux session is closed, and only when that tmux session holds this one agent and nothing else (one pane, no other agent in it). Otherwise it is left as it is.
