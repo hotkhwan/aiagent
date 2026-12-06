@@ -32,10 +32,19 @@ import (
 // AgentTools is what the MCP server needs from the aiagent service.
 type AgentTools interface {
 	Sessions(ctx context.Context) ([]PeerSession, error)
-	Delegate(ctx context.Context, session, task string, attachments []string) (Delegation, error)
+	Delegate(ctx context.Context, req DelegateRequest) (Delegation, error)
 	FileReview(ctx context.Context, req AgentReview) (AgentReviewResult, error)
 	Result(ctx context.Context, taskID string, wait time.Duration) (Delegation, error)
 	Report(ctx context.Context, taskID, text string, files []string) (Delegation, error)
+}
+
+// DelegateRequest is what delegate asks for: an existing session, or a new
+// one opened for the task.
+type DelegateRequest struct {
+	Session     string      `json:"session,omitempty"`
+	Task        string      `json:"task"`
+	Attachments []string    `json:"attachments,omitempty"`
+	NewSession  *NewSession `json:"newSession,omitempty"`
 }
 
 // PeerSession is one session a caller may hand work to.
@@ -103,14 +112,21 @@ var agentTools = []agentTool{
 	},
 	{
 		Name: "delegate",
-		Description: "Hand a task to another session (by id or name from list_sessions). It arrives there as a message that names this session as the one who asked. " +
+		Description: "Hand a task to another session (by id or name from list_sessions), or open a new session just for it with new_session. It arrives there as a message that names this session as the one who asked. " +
 			"Returns a task_id. Results come back to this session as a message; get_result shows the state. " +
-			"For pictures ask a Codex session, and ask it to save the files and file them for review.",
+			"For pictures ask a Codex session, and ask it to save the files and file them for review. " +
+			"A session opened with new_session belongs to this one: the app shows it under this session, not in the list.",
 		InputSchema: object(map[string]any{
-			"session":     strProp("id or name of the target session"),
+			"session": strProp("id or name of the target session (or use new_session)"),
+			"new_session": object(map[string]any{
+				"agent":     map[string]any{"type": "string", "enum": []string{"codex", "claude", "agy"}, "description": "which agent to open"},
+				"workspace": strProp("workspace to open it in (default: this session's)"),
+				"name":      strProp("a short name for it"),
+				"worktree":  map[string]any{"type": "boolean", "description": "work in its own git worktree (default false)"},
+			}, "agent"),
 			"task":        strProp("what to do, in plain words; include everything the other session needs"),
 			"attachments": listProp("optional absolute paths of files the task refers to (reference pictures and so on)"),
-		}, "session", "task"),
+		}, "task"),
 	},
 	{
 		Name: "file_review",
@@ -261,13 +277,14 @@ func (s *agentMCPServer) call(ctx context.Context, name string, raw json.RawMess
 		raw = json.RawMessage("{}")
 	}
 	var a struct {
-		Session     string   `json:"session"`
-		Task        string   `json:"task"`
-		Attachments []string `json:"attachments"`
-		TaskID      string   `json:"task_id"`
-		WaitSeconds int      `json:"wait_seconds"`
-		Text        string   `json:"text"`
-		Files       []string `json:"files"`
+		Session     string      `json:"session"`
+		Task        string      `json:"task"`
+		Attachments []string    `json:"attachments"`
+		NewSession  *NewSession `json:"new_session"`
+		TaskID      string      `json:"task_id"`
+		WaitSeconds int         `json:"wait_seconds"`
+		Text        string      `json:"text"`
+		Files       []string    `json:"files"`
 		AgentReview
 	}
 	if err := json.Unmarshal(raw, &a); err != nil {
@@ -285,10 +302,10 @@ func (s *agentMCPServer) call(ctx context.Context, name string, raw json.RawMess
 		}
 		v = map[string]any{"sessions": list}
 	case "delegate":
-		if strings.TrimSpace(a.Session) == "" || strings.TrimSpace(a.Task) == "" {
-			return toolError("delegate needs session and task")
+		if (strings.TrimSpace(a.Session) == "") == (a.NewSession == nil) || strings.TrimSpace(a.Task) == "" {
+			return toolError("delegate needs a task and either session or new_session")
 		}
-		v, err = s.tools.Delegate(ctx, a.Session, a.Task, a.Attachments)
+		v, err = s.tools.Delegate(ctx, DelegateRequest{Session: a.Session, Task: a.Task, Attachments: a.Attachments, NewSession: a.NewSession})
 	case "file_review":
 		if strings.TrimSpace(a.Title) == "" {
 			return toolError("file_review needs a title")

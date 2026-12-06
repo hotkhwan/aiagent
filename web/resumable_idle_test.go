@@ -109,8 +109,9 @@ func TestResumableFinishedMainAgentIsIdle(t *testing.T) {
 	if got.StateDead != "เสร็จแล้ว" {
 		t.Errorf("a finished non-resumable reads เสร็จแล้ว, got %q", got.StateDead)
 	}
-	if got.RouteWake != "ปลุกเมื่อส่ง" {
-		t.Errorf("a resumable session's route reads ปลุกเมื่อส่ง, got %q", got.RouteWake)
+	// owner, 2026-12-06: plain words, never "wake"
+	if got.RouteWake != "พัก · ส่งแล้วทำงานต่อเอง" {
+		t.Errorf("a resumable session's route reads พัก · ส่งแล้วทำงานต่อเอง, got %q", got.RouteWake)
 	}
 	if got.WakeActor == nil {
 		t.Fatalf("a resumable session must be an actor in the village")

@@ -205,7 +205,7 @@ func (c *Collector) relayForAnswer(ctx context.Context, ss *Session, name string
 	}
 	if _, err := c.tmux(ctx, "has-session", "-t", "="+name); err != nil {
 		if err := c.openRelay(ctx, ss, name, dir); err != nil {
-			return "", &APIError{statusShown, "AIAGENT_RELAY_FAILED", "เปิด relay ไม่สำเร็จ: " + err.Error()}
+			return "", &APIError{statusShown, "AIAGENT_RELAY_FAILED", "ส่งให้ agent ไม่สำเร็จ: " + err.Error()}
 		}
 	} else {
 		// a relay opened by a send, or by an older build, may be shorter
@@ -230,7 +230,7 @@ func (c *Collector) relayForAnswer(ctx context.Context, ss *Session, name string
 			// its own Enter to confirm would pass for the question
 			return "", ErrConflict(c.relayTrustReason(ctx, name, dir))
 		case strings.Contains(plain, agentViewBox):
-			return "", ErrConflict("relay อยู่ที่หน้ารายการ agent ไม่ใช่ในบทสนทนา ให้ลองตอบใหม่อีกครั้ง")
+			return "", ErrConflict("หน้าต่างของ agent อยู่ที่หน้ารายการ agent ไม่ใช่ในบทสนทนา ให้ลองตอบใหม่อีกครั้ง")
 		case onDialog(plain):
 			return pane, nil
 		case dialogCutOff(plain):
@@ -246,7 +246,7 @@ func (c *Collector) relayForAnswer(ctx context.Context, ss *Session, name string
 
 // relayCutReason: the dialog is on the relay pane but its bottom rows (the
 // key hints, "Chat about this") are not, so no key can be checked against it.
-const relayCutReason = "คำถามยังเปิดอยู่ แต่ส่วนล่างของคำถามล้นขอบล่างของหน้าต่าง relay จึงตอบจากเว็บไม่ได้ ให้ตอบในเทอร์มินัลที่เปิด session นี้"
+const relayCutReason = "คำถามยังเปิดอยู่ แต่ส่วนล่างของคำถามล้นขอบล่างของหน้าต่างของ agent จึงตอบจากเว็บไม่ได้ ให้ตอบในเทอร์มินัลที่เปิด session นี้"
 
 // dialogCutOff reports an AskUserQuestion dialog whose bottom is missing from
 // the screen: it reads as one once the key hints are put back under it. Only

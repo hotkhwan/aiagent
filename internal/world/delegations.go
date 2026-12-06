@@ -72,8 +72,13 @@ type Delegation struct {
 	// FromPid and ToPid are the two sessions' agent processes. A session's
 	// id can change while it runs (a new Codex session is named by its
 	// process until its conversation file exists; /clear), the process not.
-	FromPid     int                `json:"fromPid,omitempty"`
-	ToPid       int                `json:"toPid,omitempty"`
+	FromPid int `json:"fromPid,omitempty"`
+	ToPid   int `json:"toPid,omitempty"`
+	// ToTmux is the tmux session of a worker delegate opened itself: its id
+	// is the spawn's "ws-…" until its CLI names it, and no pid is known yet.
+	ToTmux string `json:"toTmux,omitempty"`
+	// Opened: delegate opened the worker for this task (a child session).
+	Opened      bool               `json:"opened,omitempty"`
 	Task        string             `json:"task"`
 	Attachments []string           `json:"attachments,omitempty"`
 	Status      string             `json:"status"` // sent | in_review | revise | approved | done | failed
@@ -94,7 +99,9 @@ type DelegationReview struct {
 }
 
 // isWorker: caller is the session the task was handed to.
-func (d *Delegation) isWorker(caller *Session) bool { return sameParty(caller, d.To, d.ToPid) }
+func (d *Delegation) isWorker(caller *Session) bool {
+	return sameParty(caller, d.To, d.ToPid) || (d.ToTmux != "" && caller.managedTmux == d.ToTmux)
+}
 
 // isAsker: caller is the session that handed the task over.
 func (d *Delegation) isAsker(caller *Session) bool { return sameParty(caller, d.From, d.FromPid) }
@@ -516,9 +523,10 @@ func (s *Service) handleMCPSessions(c fiber.Ctx, caller *Session) error {
 
 func (s *Service) handleMCPDelegate(c fiber.Ctx, caller *Session) error {
 	var b struct {
-		Session     string   `json:"session"`
-		Task        string   `json:"task"`
-		Attachments []string `json:"attachments"`
+		Session     string      `json:"session"`
+		Task        string      `json:"task"`
+		Attachments []string    `json:"attachments"`
+		NewSession  *NewSession `json:"newSession"`
 	}
 	if err := c.Bind().Body(&b); err != nil {
 		return s.fail(c, ErrBadRequest(`expected {"session", "task"}`))
@@ -537,6 +545,9 @@ func (s *Service) handleMCPDelegate(c fiber.Ctx, caller *Session) error {
 		if !filepath.IsAbs(a) || strings.ContainsAny(a, "\n\r\x00") || len(a) > 1024 {
 			return s.fail(c, ErrBadRequest("attachments are absolute file paths"))
 		}
+	}
+	if b.NewSession != nil {
+		return s.delegateToNewSession(c, caller, task, b.Attachments, *b.NewSession)
 	}
 	target, err := findPeer(s.mcpPeers(c.Context(), caller), b.Session)
 	if err != nil {
@@ -571,6 +582,78 @@ func (s *Service) handleMCPDelegate(c fiber.Ctx, caller *Session) error {
 		return s.fail(c, err)
 	}
 	return c.JSON(okEnv(d))
+}
+
+// NewSession is delegate's request to open a session for the task.
+type NewSession struct {
+	Agent     string `json:"agent"` // claude | codex | agy
+	Workspace string `json:"workspace,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Worktree  bool   `json:"worktree,omitempty"`
+}
+
+// delegateToNewSession opens a session for the task, with the task as its
+// first message and the caller as its parent: it is folded under the caller
+// (childsessions.go) and answers it like any worker.
+func (s *Service) delegateToNewSession(c fiber.Ctx, caller *Session, task string, attachments []string, ns NewSession) error {
+	prov, ok := normalizeSpawnProvider(ns.Agent)
+	if !ok {
+		return s.fail(c, ErrBadRequest("new_session.agent is claude, codex or agy"))
+	}
+	ctx := c.Context()
+	role := RoleAdmin
+	if !s.protections(ctx).covers(caller.SessionID) && s.hasUsers() {
+		// a session a user may command opens what a user may open
+		if !s.businessForUser(Identity{Role: RoleUser}).Allows(prov) {
+			return s.fail(c, &APIError{403, "AIAGENT_ADMIN_ONLY", "opening a " + prov + " session is for the admin here"})
+		}
+		role = RoleUser
+	}
+	if !s.allowWake(mcpIdentity(caller.SessionID), time.Now()) {
+		return s.fail(c, &APIError{429, "AIAGENT_SLOW_DOWN", "3 sessions opened or woken a minute at most; try again shortly"})
+	}
+	ws := strings.TrimSpace(ns.Workspace)
+	if ws == "" {
+		ws = caller.Workspace
+	}
+	idHex, _ := randomHex(6)
+	now := time.Now().UTC()
+	d := Delegation{ID: "t" + idHex, From: caller.SessionID, FromName: sessionLabel(caller), FromPid: caller.Pid,
+		Task: task, Attachments: attachments, Status: "sent", Opened: true, CreatedAt: now, UpdatedAt: now}
+	name := strings.TrimSpace(ns.Name)
+	if name == "" {
+		name = truncateRunes(task, 40)
+	}
+	worktree := ns.Worktree
+	err := s.mcpAudited(caller, "aiagent.mcpDelegate", []string{"new:" + prov, ws, task}, func() error {
+		res, err := s.Collector.CreateSession(ctx, CreateSessionRequest{Workspace: ws, Provider: prov, Name: name, Worktree: &worktree,
+			Prompt: delegateMessage(d), Role: role, Parent: caller.SessionID})
+		if err != nil {
+			return err
+		}
+		d.To, d.ToName, d.ToTmux = res.SessionID, res.DisplayName, res.TmuxSession
+		s.Collector.countOrigin(res.SessionID, originPM)
+		return s.addDelegation(d)
+	})
+	if err != nil {
+		return s.fail(c, err)
+	}
+	return c.JSON(okEnv(d))
+}
+
+// hasUsers reports a user token (or a user's phone) that can sign in: only
+// then can a person other than the admin command an unprotected session.
+func (s *Service) hasUsers() bool {
+	st, err := s.Store.Load()
+	if err != nil {
+		return true // cannot tell: the stricter rule
+	}
+	for _, u := range st.Users {
+		if u.Hash != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // handleMCPReview links a review the caller filed to the task it answers and

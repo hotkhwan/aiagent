@@ -783,11 +783,11 @@ func (s *Service) wakeForMessage(c fiber.Ctx, id string) (bool, error) {
 		return false, ErrConflict("session นี้ปักหมุดเป็นของผู้ดูแล ข้อความจึงไม่เปิดมันต่อเอง — กด \"เปิดต่อ\" ก่อน แล้วส่งงานอีกครั้ง")
 	}
 	if !s.allowWake(identity(c), time.Now()) {
-		return false, &APIError{429, "AIAGENT_SLOW_DOWN", "ปลุก session ได้ 3 ครั้งต่อนาที รอสักครู่แล้วลองใหม่"}
+		return false, &APIError{429, "AIAGENT_SLOW_DOWN", "ส่งงานให้ agent ที่พักอยู่ได้ 3 ครั้งต่อนาที รอสักครู่แล้วลองใหม่"}
 	}
 	sub, ph := subject(c), paramsHash(id)
 	if err := s.Auditor.Write(audit.Record{Event: "intent", RPC: "aiagent.sessionWake", AdminSub: sub, ParamsHash: ph}); err != nil {
-		return false, &APIError{500, "AIAGENT_AUDIT_FAILED", "เขียนบันทึก audit ไม่ได้ จึงไม่ปลุก session"}
+		return false, &APIError{500, "AIAGENT_AUDIT_FAILED", "เขียนบันทึก audit ไม่ได้ จึงยังไม่ได้ส่ง"}
 	}
 	woken, err := s.Collector.WakeSession(ctx, id)
 	rec := audit.Record{Event: "result", RPC: "aiagent.sessionWake", AdminSub: sub, ParamsHash: ph, Result: "ok"}
