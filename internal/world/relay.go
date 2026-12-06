@@ -25,6 +25,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -600,7 +601,7 @@ func (c *Collector) relayWait(ctx context.Context, name, dir string) (bool, stri
 			// The folder-trust dialog draws its own ❯ beside "No, exit": typed
 			// text and Enter there would close the session, not message it.
 			if strings.Contains(screen, trustDialog) {
-				return false, trustReason(dir)
+				return false, c.relayTrustReason(ctx, name, dir)
 			}
 			// Any other question or menu draws a ❯ beside its highlighted
 			// option too, and Enter there picks that option.
@@ -741,12 +742,122 @@ func dialogReason(name string) string {
 
 // trustReason tells the operator where to answer the trust question. It is
 // answered for them only under a trusted root (trust.go): trusting a folder
-// lets the CLI run its code.
-func trustReason(dir string) string {
+// lets the CLI run its code. root is the trusted root the folder is under, or
+// "" when there is none: the two need different words, since a folder under a
+// root is one aiagent has already said Yes for.
+func trustReason(dir, root string) string {
 	if dir == "" {
 		return "Claude Code ถามว่าเชื่อถือโฟลเดอร์นี้หรือไม่ ให้เปิด session ในเทอร์มินัลหนึ่งครั้งแล้วเลือก Yes"
 	}
+	if root != "" {
+		return "Claude Code ถามว่าเชื่อถือโฟลเดอร์นี้หรือไม่: " + dir + " ทั้งที่โฟลเดอร์นี้อยู่ใต้ trusted root " + root + " และ ~/.claude.json บันทึกว่าเชื่อถือแล้ว aiagent ตอบ Yes ให้ไม่สำเร็จ ให้ตอบคำถามนี้ในเว็บหรือแอป (เลือก \"Yes, I trust this folder\") ข้อความที่ส่งไว้จะรอจนตอบแล้วจึงส่ง"
+	}
 	return "Claude Code ถามว่าเชื่อถือโฟลเดอร์นี้หรือไม่: " + dir + " ซึ่งไม่อยู่ใต้ trusted root ให้ตอบคำถามนี้ในเว็บหรือแอป (เลือก \"Yes, I trust this folder\" ถ้าเชื่อถือ) ข้อความที่ส่งไว้จะรอจนตอบแล้วจึงส่ง หรือเพิ่มโฟลเดอร์ด้วย `aiagent trust-roots add <folder>`"
+}
+
+// relayTrustReason is trustReason for the question on the relay pane: it names
+// the folder the question shows (falling back to dir) and says whether a
+// trusted root covers it.
+func (c *Collector) relayTrustReason(ctx context.Context, name, dir string) string {
+	screen, _ := c.tmux(ctx, "capture-pane", "-p", "-t", "="+name+":")
+	if f := trustDialogFolder(sgrRE.ReplaceAllString(screen, "")); f != "" {
+		dir = f
+	}
+	return trustReason(dir, c.trustRootOf(dir))
+}
+
+// trustRootOf is the configured trusted root that covers dir, or "".
+func (c *Collector) trustRootOf(dir string) string {
+	if c.TrustedRoots == nil || dir == "" {
+		return ""
+	}
+	for _, r := range c.TrustedRoots() {
+		if _, ok := trustForms(dir, []string{r}); ok {
+			return r
+		}
+	}
+	return ""
+}
+
+// trustDialogFolder is the folder Claude Code's trust question names: the
+// first line after "Accessing workspace:" that is not blank. It is "" unless
+// that line is an absolute path followed by a blank line; a path wider than
+// the pane wraps, and its first row alone would name a different folder.
+func trustDialogFolder(plain string) string {
+	lines := strings.Split(plain, "\n")
+	for i, l := range lines {
+		if strings.TrimSpace(l) != "Accessing workspace:" {
+			continue
+		}
+		for j := i + 1; j < len(lines); j++ {
+			f := strings.TrimSpace(lines[j])
+			if f == "" {
+				continue
+			}
+			if !filepath.IsAbs(f) || j+1 >= len(lines) || strings.TrimSpace(lines[j+1]) != "" {
+				return ""
+			}
+			return filepath.Clean(f)
+		}
+		return ""
+	}
+	return ""
+}
+
+// answerTrustUnderRoot says Yes to the trust question on the relay pane when
+// the folder it names is under a trusted root: the owner trusted every folder
+// there in advance (docs/INSTALL.md, "Trusted roots"). Claude Code can ask
+// although ~/.claude.json already has that folder trusted (the Mac mini,
+// 2026-12-06: a worktree under /Volumes/EXTDisk/Projects); a new attach may
+// ask the same, so the question is answered rather than the pane replaced.
+// Keys are pressed only through menuDriver, which checks the menu and its
+// cursor before each one. It reports whether the question went away.
+func (c *Collector) answerTrustUnderRoot(ctx context.Context, name string) bool {
+	pane := "=" + name + ":"
+	screen, err := c.tmux(ctx, "capture-pane", "-e", "-p", "-t", pane)
+	if err != nil {
+		return false
+	}
+	plain := sgrRE.ReplaceAllString(screen, "")
+	folder := trustDialogFolder(plain)
+	root := c.trustRootOf(folder)
+	if root == "" {
+		return false
+	}
+	p := readMenu(plain)
+	yes := 0
+	if p != nil {
+		for _, o := range p.Options {
+			if strings.Contains(o.Label, "Yes, I trust this folder") {
+				yes = o.N
+			}
+		}
+	}
+	if yes == 0 {
+		return false
+	}
+	d := &menuDriver{
+		read:  func() (string, error) { return c.tmux(ctx, "capture-pane", "-e", "-p", "-t", pane) },
+		key:   func(k string) error { _, err := c.tmux(ctx, "send-keys", "-t", pane, k); return err },
+		sleep: c.sleep,
+		want:  p,
+	}
+	if err := d.pick(yes); err != nil {
+		log.Printf("trusted roots: could not answer Yes on %s for %s: %v", name, folder, err)
+		return false
+	}
+	log.Printf("trusted roots: answered Yes on %s for %s (under %s; Claude Code asked although it is trusted)", name, folder, root)
+	if c.OnTrust != nil {
+		c.OnTrust(folder, []string{folder}, nil) // audited as aiagent.autoTrust
+	}
+	for i := 0; i < 20; i++ {
+		s, _ := c.tmux(ctx, "capture-pane", "-p", "-t", pane)
+		if !strings.Contains(s, trustDialog) {
+			return true
+		}
+		c.sleep(250 * time.Millisecond)
+	}
+	return false
 }
 
 // relayAwaitsTrust reports a live relay pane on the trust question that
@@ -770,8 +881,10 @@ func (c *Collector) relayAwaitsTrust(ctx context.Context, name, dir string) bool
 	if !strings.Contains(screen, trustDialog) {
 		return false
 	}
-	_, changed := c.trustFolder(dir)
-	return !changed
+	if _, changed := c.trustFolder(dir); changed {
+		return false
+	}
+	return !c.answerTrustUnderRoot(ctx, name)
 }
 
 // promptIsTrust reports the folder-trust question read as a menu.
@@ -884,7 +997,7 @@ func (c *Collector) relaySend(ctx context.Context, ss *Session, message string) 
 	// A trust question aiagent may not answer stays for the operator, who
 	// answers it from the web or the phone; the message waits in the outbox.
 	if c.relayAwaitsTrust(ctx, name, dir) {
-		return &APIError{409, "AIAGENT_RELAY_DIALOG", trustReason(dir)}
+		return &APIError{409, "AIAGENT_RELAY_DIALOG", c.relayTrustReason(ctx, name, dir)}
 	}
 	// A relay left on the trust question by an earlier try blocked every later
 	// send (owner, 2026-11-22: "ส่งให้ agent" did nothing). It never loaded the
@@ -965,6 +1078,12 @@ func (c *Collector) relaySend(ctx context.Context, ss *Session, message string) 
 			if _, changed := c.trustFolder(dir); changed {
 				trustRetried = true
 				_, _ = c.tmux(ctx, "kill-session", "-t", "="+name)
+				attempt--
+				continue
+			}
+			// Asked although the folder is trusted: answer it under a root.
+			if c.answerTrustUnderRoot(ctx, name) {
+				trustRetried = true
 				attempt--
 				continue
 			}
