@@ -104,6 +104,8 @@ var EN = {
   'จบ session แล้ว': 'Session ended',
   'รอคุณตอบ': 'Waiting for you',
   'เสร็จแล้ว': 'Done',
+  'ทำอยู่ ': 'running ',
+  'เงียบไป': 'Went quiet',
   'กำลังทำ': 'In progress',
   'รอคุณตัดสินใจ': 'Awaiting your decision',
   'เสร็จ รอตรวจ': 'Done, awaiting review',
@@ -775,7 +777,7 @@ var EN = {
   ' ไฟล์ — รับเฉพาะ PNG, JPEG, GIF, WebP และไม่เกิน 10 รูป': ' file(s) — PNG, JPEG, GIF and WebP only, up to 10',
 
   // the session list, which is the home screen
-  ' ตัวช่วย': ' helper',
+  ' ตัวช่วย': ' sub-agents',
   ' รอตรวจ': ' to review',
   'ยังไม่มี agent ที่ออนไลน์': 'No agent is online yet',
   'ยังไม่มี': 'None',

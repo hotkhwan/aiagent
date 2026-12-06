@@ -853,7 +853,14 @@ func (s *Service) handleCreateSession(c fiber.Ctx) error {
 		body.Role = RoleUser
 	}
 	return s.mutate(c, "aiagent.sessionCreate", []string{body.Workspace, body.Provider, body.Model, body.Name, body.Prompt}, func() (any, error) {
-		return s.Collector.CreateSession(c.Context(), body)
+		res, err := s.Collector.CreateSession(c.Context(), body)
+		out := createSessionAnswer{CreateSessionResult: res}
+		// a first prompt is a command; opening a session alone is not
+		if err == nil && strings.TrimSpace(body.Prompt) != "" {
+			s.countCommand(c, res.SessionID)
+			out.CommandSID = res.SessionID
+		}
+		return out, err
 	})
 }
 
@@ -872,20 +879,35 @@ func (s *Service) handleMission(c fiber.Ctx) error {
 			if ae, ok := err.(*APIError); ok && ae.Status == fiber.StatusConflict {
 				res, serr := s.Collector.spawnForMission(c.Context(), body.Provider, body.Task)
 				if serr == nil {
-					return fiber.Map{
+					out := fiber.Map{
 						"workspace": res.Workspace,
 						"sessionId": res.SessionID,
 						"workDir":   res.WorkDir,
 						"branch":    res.Branch,
 						"provider":  res.Provider,
-					}, nil
+					}
+					s.commandSent(c, out, res.SessionID)
+					return out, nil
 				}
 				// the routing 409 alone hid why no session opened
 				return fiber.Map{"workspace": ws}, missionSpawnError(ae, serr)
 			}
 		}
-		return fiber.Map{"runId": runID, "workspace": ws}, err
+		out := fiber.Map{"runId": runID, "workspace": ws}
+		if err == nil {
+			s.commandSent(c, out, s.runCommandSid(c, ws, runID))
+		}
+		return out, err
 	})
+}
+
+// runCommandSid is where a command to an agcmd job is counted: the session
+// running its workspace, or the run itself when none is known.
+func (s *Service) runCommandSid(c fiber.Ctx, workspace, runID string) string {
+	if sid := s.Collector.workspaceSession(c.Context(), workspace); sid != "" {
+		return sid
+	}
+	return runID
 }
 
 // missionSpawnError joins the routing conflict with the reason the fallback
@@ -928,11 +950,11 @@ func (s *Service) handleMessage(c fiber.Ctx) error {
 			// The web's workspace chat posts here (web/app.js). agcmd dispatch
 			// never calls this route, so a send here is counted as human.
 			s.Collector.countOrigin(id, originHuman)
-			s.countCommand(c, id)
 			delivery = s.Collector.AwaitDelivery(c.Context(), id, body.Message, sentAt)
 		}
-		// sessionId lets the main service count a send it forwarded here
-		return fiber.Map{"workspace": body.Workspace, "delivery": delivery, "sessionId": s.Collector.workspaceSession(c.Context(), body.Workspace)}, nil
+		out := fiber.Map{"workspace": body.Workspace, "delivery": delivery, "sessionId": s.Collector.workspaceSession(c.Context(), body.Workspace)}
+		s.commandSent(c, out, s.Collector.workspaceSession(c.Context(), body.Workspace))
+		return out, nil
 	})
 }
 
@@ -945,7 +967,16 @@ func (s *Service) handleAnswer(c fiber.Ctx) error {
 	}
 	id := c.Params("id")
 	return s.mutate(c, "aiagent.answer", []string{id, body.Answer}, func() (any, error) {
-		return fiber.Map{"runId": id}, s.Collector.Answer(c.Context(), id, body.Answer)
+		if err := s.Collector.Answer(c.Context(), id, body.Answer); err != nil {
+			return fiber.Map{"runId": id}, err
+		}
+		out := fiber.Map{"runId": id}
+		ws := ""
+		if rf, err := s.Collector.loadRun(id); err == nil {
+			ws = rf.Workspace
+		}
+		s.commandSent(c, out, s.runCommandSid(c, ws, id))
+		return out, nil
 	})
 }
 
@@ -1059,17 +1090,19 @@ func (s *Service) handleSessionMessage(c fiber.Ctx) error {
 			if qerr != nil {
 				return nil, qerr
 			}
-			s.countCommand(c, id)
-			return fiber.Map{"sessionId": id, "queued": true, "pendingId": p.ID, "woken": woken}, nil
+			out := fiber.Map{"sessionId": id, "queued": true, "pendingId": p.ID, "woken": woken}
+			s.commandSent(c, out, id)
+			return out, nil
 		}
 		if err != nil {
 			return fiber.Map{"sessionId": id, "via": how}, err
 		}
 		s.Collector.countOrigin(id, originHuman)
-		s.countCommand(c, id)
 		// tmux exiting 0 is not delivery; the transcript is the evidence.
 		delivery := s.Collector.AwaitDelivery(c.Context(), id, body.Message, sentAt)
-		return fiber.Map{"sessionId": id, "via": how, "delivery": delivery, "woken": woken}, nil
+		out := fiber.Map{"sessionId": id, "via": how, "delivery": delivery, "woken": woken}
+		s.commandSent(c, out, id)
+		return out, nil
 	})
 }
 
@@ -1345,6 +1378,9 @@ func (s *Service) handleReviewDecision(c fiber.Ctx) error {
 		out := fiber.Map{"reviewId": id, "reply": reply, "via": ""}
 		if sent != nil {
 			out["via"], out["delivery"], out["queued"] = sent.Via, sent.Delivery, sent.Queued
+			if err == nil {
+				s.commandSent(c, out, sent.SessionID)
+			}
 		}
 		return out, err
 	})
@@ -1360,12 +1396,12 @@ func (s *Service) deliverReview(ctx context.Context, r *Review, reply string) (R
 		if _, qerr := s.enqueue(sid, reply, r.ID, "", time.Now()); qerr != nil {
 			return ReviewSent{}, qerr
 		}
-		return ReviewSent{Via: "queued", Queued: true}, nil
+		return ReviewSent{Via: "queued", Queued: true, SessionID: sid}, nil
 	}
 	if err != nil {
 		return ReviewSent{}, err
 	}
-	return ReviewSent{Via: via, Delivery: s.Collector.AwaitDelivery(ctx, sid, reply, sentAt)}, nil
+	return ReviewSent{Via: via, Delivery: s.Collector.AwaitDelivery(ctx, sid, reply, sentAt), SessionID: sid}, nil
 }
 
 func (s *Service) handleModels(c fiber.Ctx) error {

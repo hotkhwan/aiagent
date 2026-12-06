@@ -97,9 +97,14 @@ type transcriptState struct {
 	cwd    string
 	// entrypoint of the transcript's latest line that names one
 	entrypoint string
-	lastTool   string
-	activity   string
-	lastStop   string
+	// read once from the transcript's head (transcriptOrigin): the entrypoint
+	// it was started with, and whether it is a sub-agent's (sidechain)
+	headRead  bool
+	born      string
+	sidechain bool
+	lastTool  string
+	activity  string
+	lastStop  string
 	// the turn the tail ends in: "" when the agent finished its reply
 	openTurn   string
 	openTurnAt time.Time
@@ -440,6 +445,12 @@ func (c *Collector) collectClaude(home, owner string, since time.Time, pt procTa
 			home:         home,
 		}
 		c.applyClaudeTranscript(p, &s, false)
+		// Never a session of its own: a sub-agent's transcript (it belongs
+		// under its parent, subagents.go), or a run a program started through
+		// the Agent SDK (claude-mem's observers: dozens a day).
+		if s.sidechain || sdkStarted(&s) {
+			continue
+		}
 		s.Cwd = cwdFromSlug(filepath.Base(filepath.Dir(p)), s.Cwd)
 		s.RepoID = repoID(s.Cwd)
 		s.DisplayName = "Claude · " + s.RepoID
@@ -486,7 +497,17 @@ func (c *Collector) applyClaudeTranscript(path string, s *Session, countUsage bo
 	if s.Cwd == "" {
 		s.Cwd = st.cwd
 	}
+	if !st.headRead {
+		st.born, st.sidechain = transcriptOrigin(readHead(path, 64<<10))
+		st.headRead = true
+	}
+	// how it was started, not how it was last continued: a person's session
+	// continued headlessly (claude -p --resume) appends sdk-cli lines
 	s.entrypoint = st.entrypoint
+	if st.born != "" {
+		s.entrypoint = st.born
+	}
+	s.sidechain = st.sidechain
 	s.Title = st.title
 	s.GitBranch = st.branch
 	s.LastTool = st.lastTool
@@ -508,7 +529,7 @@ func (c *Collector) applyClaudeTranscript(path string, s *Session, countUsage bo
 	}
 	if countUsage {
 		s.Usage = st.usage
-		s.SubAgents = c.subAgents(path, s.SessionID)
+		s.SubAgents, s.SubAgentTally = c.subAgents(path, s.SessionID)
 		s.Doing = c.jobDoing(s)
 	}
 	for _, pr := range st.prs {
@@ -523,4 +544,23 @@ func cwdFromSlug(slug, known string) string {
 		return known
 	}
 	return strings.ReplaceAll(slug, "-", "/")
+}
+
+// transcriptOrigin reads a transcript's first conversation line: the
+// entrypoint it was started with, and whether it is a sub-agent's own
+// transcript (isSidechain, or an agentId), which is never a session.
+func transcriptOrigin(head [][]byte) (entrypoint string, sidechain bool) {
+	for _, raw := range head {
+		var ln struct {
+			Type        string `json:"type"`
+			Entrypoint  string `json:"entrypoint"`
+			IsSidechain bool   `json:"isSidechain"`
+			AgentID     string `json:"agentId"`
+		}
+		if json.Unmarshal(raw, &ln) != nil || (ln.Type != "user" && ln.Type != "assistant") {
+			continue
+		}
+		return ln.Entrypoint, ln.IsSidechain || ln.AgentID != ""
+	}
+	return "", false
 }

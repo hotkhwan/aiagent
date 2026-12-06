@@ -41,6 +41,7 @@ type dashSession struct {
 	Out      int64          `json:"out"`
 	Commands map[string]int `json:"commands"`
 	Reviewed int            `json:"reviewed"`
+	Subs     int            `json:"subAgents"`
 }
 
 type dashBody struct {
@@ -154,7 +155,9 @@ func TestDashboardFoldsSubAgentTokensIntoTheirSession(t *testing.T) {
 	old := now.AddDate(0, 0, -10).Format(time.RFC3339)
 	writeUsageLedger(t, e.store.dir,
 		usageRecord{T: at, SID: "p1", Prov: "anthropic", Name: "builder", In: 100, Out: 10},
-		usageRecord{T: at, SID: "p1/agent-a", Parent: "p1", Prov: "anthropic", Name: "builder", In: 50, Out: 5},
+		usageRecord{T: at, SID: "p1/agent-a", Parent: "p1", Prov: "anthropic", Name: "builder", In: 30, Out: 3},
+		usageRecord{T: at, SID: "p1/agent-a", Parent: "p1", Prov: "anthropic", Name: "builder", In: 10, Out: 1},
+		usageRecord{T: at, SID: "p1/agent-b", Parent: "p1", Prov: "anthropic", Name: "builder", In: 10, Out: 1},
 		usageRecord{T: at, SID: "p2", Prov: "openai", Name: "codex", In: 7, Out: 3},
 		usageRecord{T: old, SID: "p3", Prov: "openai", Name: "old", In: 999, Out: 999},
 	)
@@ -167,6 +170,13 @@ func TestDashboardFoldsSubAgentTokensIntoTheirSession(t *testing.T) {
 	}
 	if d.Sessions[0].In != 150 || d.Sessions[0].Out != 15 {
 		t.Errorf("p1 = %+v, want its sub-agent folded in (150/15)", d.Sessions[0])
+	}
+	// owner, 2026-12-06: the parent's row says how many sub-agents it ran
+	if d.Sessions[0].Subs != 2 || d.Sessions[1].Subs != 0 {
+		t.Errorf("sub-agents p1 %d p2 %d, want 2 and 0", d.Sessions[0].Subs, d.Sessions[1].Subs)
+	}
+	if d.Active != 2 {
+		t.Errorf("sessionsActive = %d, want 2: a sub-agent is not a session", d.Active)
 	}
 	if len(d.ByDay) != 7 {
 		t.Errorf("byDay = %d rows, want 7", len(d.ByDay))

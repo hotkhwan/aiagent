@@ -321,6 +321,8 @@ type ReviewSent struct {
 	Via      string // "relay aiagent-…", "… (resume)", "queued"
 	Delivery string // DeliveryAcked | DeliveryUnknown; empty when queued
 	Queued   bool   // the agent was busy: the outbox types it in later
+	// SessionID is the session the answer went to (the command ledger's key)
+	SessionID string
 }
 
 // ReviewDeliver types an answer into the review's session. The session is

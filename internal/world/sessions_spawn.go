@@ -62,6 +62,14 @@ type CreateSessionResult struct {
 	DisplayName string `json:"displayName"`
 }
 
+// createSessionAnswer is POST /sessions' answer: CommandSID names the session
+// when a first prompt was sent, so a main service that forwarded the request
+// counts that command (forwardedSend).
+type createSessionAnswer struct {
+	CreateSessionResult
+	CommandSID string `json:"commandSid,omitempty"`
+}
+
 type managedSession struct {
 	ID          string    `json:"id"`
 	TmuxSession string    `json:"tmuxSession"`
