@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -204,5 +205,49 @@ func TestARestingChildInItsOwnTmuxIsClosedThere(t *testing.T) {
 	d.runner.parentPanes = "other\t1765000001\t5004\n"
 	if err := stopWorker(d); err == nil || len(killed(d)) != 0 {
 		t.Fatalf("not in tmux: err %v killed %v", err, killed(d))
+	}
+}
+
+// A child whose tmux session was closed while it kept running (its parent is
+// the tmux server, no pane holds it: nobody can type to it any more) is
+// stopped with SIGTERM to its own pid. A process under any other parent is not.
+func TestARestingChildLeftRunningAfterItsTmuxClosedIsStopped(t *testing.T) {
+	kills := func(d *dlgEnv) [][]string {
+		var out [][]string
+		d.runner.mu.Lock()
+		defer d.runner.mu.Unlock()
+		for _, c := range d.runner.calls {
+			if c[0] == "kill" {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	stopWorker := func(d *dlgEnv) error {
+		d.col.invalidate()
+		_, err := d.svc.stopChild(context.Background(), dlgWorker, d.col.Snapshot(context.Background()).Sessions)
+		return err
+	}
+
+	d := newDlgEnv(t)
+	fakeProcPPID(t, d.proc, "4999", "40", "1")
+	writeFile(t, filepath.Join(d.proc, "4999", "cmdline"), "/opt/homebrew/bin/tmux\x00new-session\x00-d\x00")
+	fakeProcPPID(t, d.proc, "5003", "52", "4999")
+	d.runner.parentPanes = "other\t1765000001\t5004\n"
+	if err := stopWorker(d); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	if k := kills(d); len(k) != 1 || strings.Join(k[0], " ") != "kill -TERM 5003" {
+		t.Fatalf("kills %v, want kill -TERM 5003", k)
+	}
+
+	// the same process under a terminal app: left alone
+	d = newDlgEnv(t)
+	fakeProcPPID(t, d.proc, "4999", "40", "1")
+	writeFile(t, filepath.Join(d.proc, "4999", "cmdline"), "/bin/zsh\x00-l\x00")
+	fakeProcPPID(t, d.proc, "5003", "52", "4999")
+	d.runner.parentPanes = "other\t1765000001\t5004\n"
+	if err := stopWorker(d); err == nil || len(kills(d)) != 0 {
+		t.Fatalf("a terminal's session: err %v kills %v", err, kills(d))
 	}
 }

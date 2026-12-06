@@ -20,6 +20,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -177,7 +178,7 @@ func (s *Service) stopChild(ctx context.Context, id string, sessions []Session) 
 		}
 	}
 	if name == "" {
-		return "", err
+		return c.stopOrphan(ctx, ss, pt, panes, err)
 	}
 	n := 0
 	for _, p := range panes {
@@ -199,6 +200,34 @@ func (s *Service) stopChild(ctx context.Context, id string, sessions []Session) 
 	}
 	c.invalidate()
 	return "tmux kill-session " + name, nil
+}
+
+// stopOrphan stops a child left running after its tmux session was closed:
+// its parent is the tmux server and no pane holds it, so nobody can type to
+// it. SIGTERM goes to its own pid, and only while that pid is still the
+// process the session was seen with (same start time). Anything else is left
+// as it is, with why (orig).
+func (c *Collector) stopOrphan(ctx context.Context, ss *Session, pt procTable, panes []parentPane, orig error) (string, error) {
+	pp, ok := pt[pt.parent(ss.Pid)]
+	if !ok || len(pp.argv) == 0 || filepath.Base(pp.argv[0]) != "tmux" {
+		return "", orig
+	}
+	for _, p := range panes {
+		if p.pid == ss.Pid {
+			return "", orig
+		}
+	}
+	if ss.procStart != "" {
+		if st, ok := pt.startTime(ss.Pid); !ok || st != ss.procStart {
+			return "", orig
+		}
+	}
+	pid := strconv.Itoa(ss.Pid)
+	if out, err := c.Runner.Run(ctx, "kill", "-TERM", pid); err != nil {
+		return "", &APIError{statusShown, "AIAGENT_STOP_FAILED", "หยุดไม่สำเร็จ: " + trimErr(string(out))}
+	}
+	c.invalidate()
+	return "kill -TERM " + pid, nil
 }
 
 // StartAutoClose closes finished child sessions once a minute.
