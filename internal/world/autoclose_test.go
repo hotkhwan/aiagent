@@ -158,3 +158,51 @@ func TestAutoCloseTickStopsARestingLiveChild(t *testing.T) {
 		t.Fatalf("stopped %v, want the resting child", stopped)
 	}
 }
+
+// A resting child in a terminal aiagent did not open (an admin session's
+// helper in its own tmux session) has no stop of its own: its tmux session
+// is closed, only when that session holds this one agent and nothing else.
+func TestARestingChildInItsOwnTmuxIsClosedThere(t *testing.T) {
+	killed := func(d *dlgEnv) []string {
+		var out []string
+		d.runner.mu.Lock()
+		defer d.runner.mu.Unlock()
+		for _, c := range d.runner.calls {
+			if len(c) > 3 && c[1] == "kill-session" {
+				out = append(out, c[3])
+			}
+		}
+		return out
+	}
+	stopWorker := func(d *dlgEnv) error {
+		d.col.invalidate()
+		_, err := d.svc.stopChild(context.Background(), dlgWorker, d.col.Snapshot(context.Background()).Sessions)
+		return err
+	}
+
+	d := newDlgEnv(t)
+	d.runner.parentPanes = "helper\t1765000000\t5003\nother\t1765000001\t5004\n"
+	if err := stopWorker(d); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	if k := killed(d); len(k) != 1 || k[0] != "=helper" {
+		t.Fatalf("killed %v, want only the helper's own tmux session", k)
+	}
+
+	// a tmux session with another window: not closed
+	d = newDlgEnv(t)
+	d.runner.parentPanes = "helper\t1765000000\t5003\nhelper\t1765000000\t5004\n"
+	if err := stopWorker(d); err == nil {
+		t.Fatal("a tmux session holding another agent was closed")
+	}
+	if k := killed(d); len(k) != 0 {
+		t.Fatalf("killed %v", k)
+	}
+
+	// not in tmux at all: refused, nothing killed
+	d = newDlgEnv(t)
+	d.runner.parentPanes = "other\t1765000001\t5004\n"
+	if err := stopWorker(d); err == nil || len(killed(d)) != 0 {
+		t.Fatalf("not in tmux: err %v killed %v", err, killed(d))
+	}
+}
