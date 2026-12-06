@@ -115,9 +115,9 @@ function canMessage (sess) { return !!(sess.messageVia || resumable(sess)) }
 // so the composer offers Resume (resumeToSend) instead of a dead end.
 function resumeFirst (sess) { return !!sess && !sess.live && !!sess.resumeFirst }
 // routeName is the short route shown beside an agent: how a message reaches it
+// (owner, 2026-12-06: no machinery words; a message simply goes to the agent)
 function routeName (x) {
-  if (resumable(x) && !x.messageVia) return tr('ปลุกเมื่อส่ง')
-  return x.messageVia === 'relay' ? 'relay' : x.messageVia === 'managed' ? 'worktree' : 'agcmd ' + x.dispatchVia
+  return resumable(x) && !x.messageVia ? tr('พัก · ส่งแล้วทำงานต่อเอง') : tr('ส่งได้')
 }
 function stateText (sess) {
   if (cliDone(sess)) return statusLabel.completed
@@ -721,7 +721,7 @@ function renderComposerTargets () {
   // a user has one room, so their only agent is the obvious target
   // reading someone else's room: typing is off, so nothing meant for them
   // lands in the user's own agent
-  const look = isUser() && st.sel && st.sel.kind === 'session' && st.snap.sessions.find(x => x.sessionId === st.sel.id && !canMessage(x))
+  const look = isUser() && st.sel && st.sel.kind === 'session' && allSessions().find(x => x.sessionId === st.sel.id && !canMessage(x))
   $('askText').disabled = sel.disabled = $('askClip').disabled = !!look
   sel.value = look ? '' : stillThere ? cur : isUser() && live.length === 1 ? 'session:' + live[0].sessionId : ''
   updateComposerHint()
@@ -729,7 +729,7 @@ function renderComposerTargets () {
 
 function composerSession () {
   if (!st.sel || st.sel.kind !== 'session' || !st.snap) return null
-  const sess = st.snap.sessions.find(x => x.sessionId === st.sel.id)
+  const sess = allSessions().find(x => x.sessionId === st.sel.id)
   return sess && canMessage(sess) ? sess : null
 }
 
@@ -756,7 +756,7 @@ function updateComposerHint () {
     $('askGo').disabled = sendingIn.has($('askText'))
     return
   }
-  const rf = st.sel && st.sel.kind === 'session' && st.snap && st.snap.sessions.find(x => x.sessionId === st.sel.id)
+  const rf = st.sel && st.sel.kind === 'session' && st.snap && allSessions().find(x => x.sessionId === st.sel.id)
   if (resumeFirst(rf)) {
     // pinned by the admin: a message never wakes it, so one prominent Resume;
     // once it runs, the composer above takes the work
@@ -1386,7 +1386,7 @@ const animSpec = { walkR: [6, 0.62], walkL: [6, 0.62], work: [4, 0.9], think: [4
 // A look saved on the server is the same on every browser and for every role;
 // one picked before that existed stays in this browser.
 function sharedLook (id) {
-  const s = st.snap && st.snap.sessions && st.snap.sessions.find(x => x.sessionId === id)
+  const s = st.snap && st.snap.sessions && allSessions().find(x => x.sessionId === id)
   return s ? s.look || '' : ''
 }
 const charKey = id => 'aiagentChar:' + id
@@ -1407,7 +1407,7 @@ function charFor (id) {
 const lifted = new Set()
 function liftLook (id, c) {
   if (lifted.has(id)) return
-  const own = st.snap && st.snap.sessions && st.snap.sessions.find(x => x.sessionId === id)
+  const own = st.snap && st.snap.sessions && allSessions().find(x => x.sessionId === id)
   if (!own || own.look || own.readOnly || (own.protected && isUser())) return
   lifted.add(id)
   own.look = c
@@ -1423,7 +1423,7 @@ function repaintActor (act) {
 }
 
 function chooseChar (id, c) {
-  const own = st.snap && st.snap.sessions && st.snap.sessions.find(x => x.sessionId === id)
+  const own = st.snap && st.snap.sessions && allSessions().find(x => x.sessionId === id)
   if (own && !own.readOnly && !(own.protected && isUser())) {
     own.look = c
     api('/sessions/' + encodeURIComponent(id) + '/look', { method: 'POST', body: JSON.stringify({ look: c }) }).catch(e => toast(e.message))
@@ -1805,7 +1805,7 @@ async function updateMonitor (want) {
   for (const a of want.slice(0, 10)) {
     if (a.kind !== 'session') continue
     // only agents with something new since the last read
-    const sess = st.snap.sessions.find(x => x.sessionId === a.id)
+    const sess = allSessions().find(x => x.sessionId === a.id)
     const mark = sess ? (sess.lastEventAt || '') + '|' + sess.status : ''
     if (st.monMsgs[a.id] && st.monSeen[a.id] === mark) continue
     st.monSeen[a.id] = mark
@@ -1843,7 +1843,7 @@ function drawPopComposer (want) {
   const foot = $('screenPopFoot')
   const targets = want
     .filter(a => a.kind === 'session' && a.canTake)
-    .map(a => st.snap.sessions.find(s => s.sessionId === a.id))
+    .map(a => allSessions().find(s => s.sessionId === a.id))
     .filter(Boolean)
   const sig = targets.map(s => s.sessionId).join(',')
   if (foot.dataset.sig === sig) return
@@ -1887,7 +1887,7 @@ function drawPopComposer (want) {
 function drawSheetComposer () {
   const foot = $('panelPopFoot')
   const sess = composerSession()
-  const rf = !sess && st.sel && st.sel.kind === 'session' && st.snap && st.snap.sessions.find(x => x.sessionId === st.sel.id)
+  const rf = !sess && st.sel && st.sel.kind === 'session' && st.snap && allSessions().find(x => x.sessionId === st.sel.id)
   const busy = !!rf && st.resuming === rf.sessionId
   const sig = sess ? sess.sessionId : resumeFirst(rf) ? 'resume:' + rf.sessionId + (busy ? ':busy' : '') : ''
   if (foot.dataset.sig === sig) return
@@ -2128,7 +2128,7 @@ function sessionCard (sess) {
       : sess.status === 'completed' ? tr('เสร็จแล้ว')
         : sess.status === 'idle' ? tr('ว่าง')
           : activityLabel[sess.activityType]
-  const subs = subTallyText(sess)
+  const subs = [subTallyText(sess), childTallyText(sess)].filter(Boolean).join(' · ')
   const revs = openReviewsOf(sess.sessionId).length
   const ava = h('div', { class: 'ava' }, avatarFace(sess))
   ava.style.background = 'color-mix(in srgb, ' + agentColor(sess) + ' 18%, transparent)'
@@ -2147,7 +2147,7 @@ function sessionCard (sess) {
     commandsLine(sess) ? h('small', { class: 'note sCmds' }, commandsLine(sess)) : null),
   h('div', { class: 'sRight' },
     h('em', { class: 'pill ' + tone }, state),
-    resumable(sess) ? h('small', { class: 'sleepTag', title: tr('agent นี้หลับอยู่ — จะถูกปลุกเมื่อคุณส่งข้อความ') }, tr('หลับอยู่')) : null,
+    resumable(sess) ? h('small', { class: 'sleepTag', title: tr('agent นี้พักอยู่ — ส่งข้อความแล้ว agent จะทำงานต่อเอง') }, tr('หลับอยู่')) : null,
     h('span', { class: 'sNums' },
       pendingOf(sess.sessionId).length ? '⏳ ' + tr('รอส่ง ') + pendingOf(sess.sessionId).length + ' · ' : '',
       subs,
@@ -2267,7 +2267,7 @@ function renderList () {
 function targetFor (kind, id) {
   st.blockReason = ''
   if (kind === 'session') {
-    const sess = st.snap.sessions.find(x => x.sessionId === id)
+    const sess = allSessions().find(x => x.sessionId === id)
     if (sess && sess.dispatchVia) return sess.dispatchVia
     // a session the server routes to, or wakes, is a message target of its own
     // (composerSession), not a workspace; one to resume first offers Resume
@@ -2308,7 +2308,7 @@ function renderInspector () {
   const box = $('insp')
   const sel = st.sel
   if (sel && sel.kind === 'session') {
-    const sess = st.snap.sessions.find(x => x.sessionId === sel.id)
+    const sess = allSessions().find(x => x.sessionId === sel.id)
     if (sess) {
       const tab = st.tab || 'chat'
       const key = [sess.sessionId, charFor(sess.sessionId), tab, sess.prompt ? sess.prompt.question + sess.prompt.options.length + (sess.prompt.ask ? '|' + sess.prompt.ask.active + (sess.prompt.ask.review ? 'r' : '') + (sess.prompt.ask.questions || []).length + sess.prompt.ask.tabs.map(t => t.answered ? 1 : 0).join('') : '') : '', sess.status, sess.activityType, sess.messageVia, sess.stopVia, sess.live, sess.role, sess.pinnable, sess.pm, sess.model || ''].join('|')
@@ -2340,7 +2340,7 @@ function renderInspector () {
   if (!sel && st.filter) return box.replaceChildren(...filterPanel(st.filter).flat().filter(Boolean))
   if (sel && sel.kind === 'sub') {
     const [pid, sid] = sel.id.split(':')
-    const parent = st.snap.sessions.find(x => x.sessionId === pid)
+    const parent = allSessions().find(x => x.sessionId === pid)
     const sa = parent && (parent.subAgents || []).find(x => x.id === sid)
     if (sa) return box.replaceChildren(...subPanel(parent, sa).flat().filter(Boolean))
   }
@@ -2373,6 +2373,30 @@ function subPanel (parent, sa) {
     h('p', { class: 'note' }, tr('sub-agent ทำงานแทน agent แม่ และรายงานผลกลับไปที่ agent แม่ — สั่งงานแทรกไม่ได้ ถ้าจะสั่งให้พิมพ์ถึง agent แม่')),
     h('button', { type: 'button', class: 'pri', onclick: () => { st.tab = 'chat'; select('session', parent.sessionId) } }, tr('ไปที่ agent แม่: ') + parent.displayName)
   ]
+}
+
+// allSessions: the List's sessions and the ones folded under their parent
+// (a session another session opened), so a child's own page still opens.
+function allSessions () {
+  if (!st.snap) return []
+  return (st.snap.sessions || []).concat(st.snap.foldedSessions || [])
+}
+
+// childTallyText: "2 sessions it opened (1 working)" from the server's childTally
+function childTallyText (sess) {
+  const t = sess.childTally
+  const total = t ? (t.running || 0) + (t.done || 0) : 0
+  if (!total) return ''
+  return total + tr(' session ย่อย') + (t.running ? ' (' + tr('ทำอยู่ ') + t.running + ')' : '')
+}
+
+function childCards (sess) {
+  const kids = sess.childSessions || []
+  if (!kids.length) return null
+  return h('div', { class: 'subCards' }, kids.map(k => h('button', { type: 'button', class: 'subCard ' + (k.live ? 'run' : 'done'), onclick: () => { st.tab = 'chat'; select('session', k.sessionId) } },
+    h('div', { class: 'subTop' }, h('i'), h('b', null, k.name || k.sessionId), h('em', null, !k.live ? tr('เสร็จแล้ว') : k.status === 'running' ? tr('กำลังทำ') : tr('ว่าง'))),
+    h('small', null, (runtimeName[k.agent === 'codex' ? 'codexCli' : k.agent === 'claude' ? 'claudeCode' : ''] || k.agent || '') + (k.startedAt ? ' · ' + tr('เริ่ม') + ' ' + fmtTime(k.startedAt) : '')),
+    k.title ? h('p', null, k.title) : null)))
 }
 
 // subTally: how many sub-agents a main agent launched, running and finished
@@ -2474,9 +2498,13 @@ function sessionHeader (sess) {
         pmToggle(sess),
         (sess.subAgents || []).length
         ? h('button', { type: 'button', class: 'pill work subToggle' + (st.subsOpen ? ' on' : ''), 'aria-expanded': String(!!st.subsOpen), onclick: () => { st.subsOpen = !st.subsOpen; st.inspKey = ''; renderInspector() } }, subTallyText(sess) + ' ' + (st.subsOpen ? '▴' : '▾'))
-        : null),
+        : null,
+        (sess.childSessions || []).length
+          ? h('button', { type: 'button', class: 'pill work subToggle' + (st.kidsOpen ? ' on' : ''), 'aria-expanded': String(!!st.kidsOpen), onclick: () => { st.kidsOpen = !st.kidsOpen; st.inspKey = ''; renderInspector() } }, childTallyText(sess) + ' ' + (st.kidsOpen ? '▴' : '▾'))
+          : null),
       modelRow(sess), modeSwitch(sess)),
     st.subsOpen ? subCards(sess) : null,
+    st.kidsOpen ? childCards(sess) : null,
     promptBox(sess)
   ]
 }
@@ -2531,7 +2559,7 @@ function toggleNotices (sess, open) {
 }
 function closeNotices (focusBtn) {
   if (!st.noticesOpen) return
-  const sess = st.snap && st.snap.sessions.find(x => x.sessionId === st.noticesOpen)
+  const sess = st.snap && allSessions().find(x => x.sessionId === st.noticesOpen)
   st.noticesOpen = ''
   if (sess) refreshNotices(sess)
   const btn = document.querySelector('.notices .noticesBtn')
@@ -2793,10 +2821,8 @@ function sessionPanel (sess, tab) {
   let tokens = tr('ไม่ได้นับ')
   if (usage.source !== 'notCounted') tokens = num(usage.inputTokens) + tr(' เข้า · ') + num(usage.outputTokens) + tr(' ออก · cache ') + num(usage.cachedTokens) + (usage.complete ? '' : tr(' (กำลังนับ… ยังไม่ครบ)'))
   const tl = (st.detail && st.detail.session.sessionId === sess.sessionId) ? st.detail.timeline : null
-  const reach = resumable(sess) ? tr('ได้ — จะปลุก agent เมื่อส่งข้อความ')
-    : sess.messageVia === 'agcmd'
-      ? tr('ได้ — ผ่าน agcmd workspace ') + sess.dispatchVia + (ws ? ' (tmux ' + ws.tmuxSession + ')' : '')
-    : sess.messageVia === 'relay' ? tr('ได้ — ผ่าน relay (tmux aiagent-') + sess.sessionId.slice(0, 8) + tr(' ที่รัน claude attach)') : tr('ไม่ได้ — ') + (sess.messageBlocked || tr('ไม่มีช่องทางที่ปลอดภัย'))
+  const reach = resumable(sess) ? tr('ได้ — agent พักอยู่ ส่งแล้วจะทำงานต่อเอง')
+    : sess.messageVia ? tr('ได้') : tr('ไม่ได้ — ') + (sess.messageBlocked || tr('ไม่มีช่องทางที่ปลอดภัย'))
   return [
     ...sessionHeader(sess),
     sessionTabs(),
@@ -2886,7 +2912,7 @@ function drawSending (follow) {
   const top = log.scrollTop
   const lost = s.sent && s.delivery === 'unknown'
   log.append(h('div', { class: 'msg user sending' + (s.sent ? ' sent' : '') + (lost ? ' lost' : '') },
-    h('div', { class: 'who2' }, tr('ผู้ใช้') + ' · ' + (lost ? '⚠ ' + tr('ยังไม่ยืนยันว่าถึง agent') : s.sent ? tr('ส่งแล้ว') : s.waking ? tr('กำลังปลุก agent…') : tr('กำลังส่ง…'))),
+    h('div', { class: 'who2' }, tr('ผู้ใช้') + ' · ' + (lost ? '⚠ ' + tr('ยังไม่ยืนยันว่าถึง agent') : s.sent ? tr('ส่ง agent แล้ว') : tr('กำลังส่ง…'))),
     mdBody(s.text, 'body')))
   // a message just sent is shown; a reader scrolled up while it waits stays
   // where they are when the chat refreshes
@@ -3119,7 +3145,7 @@ async function sendChat (sess, ta, thumbs) {
   if (!text && !files.length) return
   st.confirmedChat = st.confirmedChat || {}
   if (!st.confirmedChat[sess.sessionId]) {
-    const how = resumable(sess) ? tr('agent นี้หลับอยู่ — บริการนี้จะปลุกให้ทำงานต่อ แล้วส่งข้อความนี้ให้') : sess.messageVia === 'relay' ? tr('บริการนี้จะเปิด claude attach ') + sess.sessionId.slice(0, 8) + tr(' ใน tmux ส่วนตัวแล้วพิมพ์ข้อความนี้ให้ (เหมือนคุณพิมพ์เอง)') : tr('ส่งผ่าน agcmd dispatch ') + sess.dispatchVia
+    const how = resumable(sess) ? tr('agent นี้พักอยู่ — ส่งแล้ว agent จะทำงานต่อเอง') : tr('ข้อความจะถึง agent เหมือนคุณพิมพ์เอง')
     if (!await confirmBox(tr('ส่งข้อความถึง ') + sess.displayName, how + tr(' · ยืนยันครั้งเดียวต่อ agent ในแท็บนี้'), text + (files.length ? tr('\n\n+ รูปแนบ ') + files.length + tr(' รูป') : ''), tr('ส่ง'))) return
     st.confirmedChat[sess.sessionId] = true
   }
@@ -3128,8 +3154,7 @@ async function sendChat (sess, ta, thumbs) {
     text = (text || tr('ดูไฟล์ที่แนบ')) + '\n\n' + attachLines(files)
   }
   const withPics = files.length ? tr(' พร้อมรูป ') + files.length + tr(' รูป') : ''
-  // a resumable agent is woken first (up to ~20 s), so the bubble says so until the send returns
-  const mine = st.sending = { sid: sess.sessionId, text, sent: false, at: Date.now(), waking: !sess.live }
+  const mine = st.sending = { sid: sess.sessionId, text, sent: false, at: Date.now() }
   drawSending()
   const ok = await act('/sessions/' + encodeURIComponent(sess.sessionId) + '/message', { message: text, sendId: draftSendId(ta, sess.sessionId + '\n' + text) }, r => r.queued
     ? sess.displayName + tr(' กำลังทำงานอยู่ — เก็บข้อความไว้ให้แล้ว จะส่งเองเมื่อว่าง') + withPics
@@ -3137,8 +3162,7 @@ async function sendChat (sess, ta, thumbs) {
       ? tr('พิมพ์ส่งให้ ') + sess.displayName + tr(' แล้ว') + withPics
       : r.delivery === 'held'
         ? sess.displayName + tr(' กำลังทำงานอยู่ — ข้อความอยู่ในคิวของ agent แล้ว จะอ่านเมื่อถึงคิว') + withPics
-        : tr('ส่งถึง ') + sess.displayName + tr(' แล้ว (') + (r.via || '') + ')' + (r.delivery === 'acked' ? tr(' · ยืนยันจาก transcript') : '') + withPics)
-  mine.waking = false
+        : tr('ส่ง agent แล้ว') + ': ' + sess.displayName + withPics)
   if (!ok && st.sending === mine) { st.sending = null; drawSending(); drawSuggest() }
   if (ok) {
     mine.sent = true
@@ -3264,7 +3288,7 @@ function adviceBody (day, rows) {
 function adviceRowNode (r) {
   if (r.empty) return h('p', { class: 'note' }, tr('ยังไม่มี agent ที่ใช้ token ใน 24 ชม. ที่ผ่านมา'))
   // the one-click switch needs a live session the box can type into; otherwise it is text only
-  const sess = r.button ? st.snap.sessions.find(x => x.sessionId === r.sid) : null
+  const sess = r.button ? allSessions().find(x => x.sessionId === r.sid) : null
   const canSwitch = !!(sess && sess.live && sess.messageVia)
   return h('div', { class: 'usageRow' }, h('b', null, r.name + ' · ' + modelName(r.model) + ' · ' + tokenText(r.tokens)),
     h('small', { class: 'note' }, canSwitch ? tr('เปลี่ยนเป็น Sonnet เพื่อยืดโควตา — กดปุ่มเองเท่านั้น') : tr('ลองใช้ model เล็กลง หรือส่งงานให้ agent ที่ไม่ค่อยใช้')),
@@ -3493,7 +3517,7 @@ async function switchMode (sess, btn) {
 }
 
 async function switchModel (sess, alias) {
-  const ok = await confirmBox(tr('เปลี่ยน model'), tr('จะพิมพ์ /model ') + alias + tr(' เข้า ') + sess.displayName + ' (' + (sess.messageVia === 'agcmd' ? 'agcmd ' + sess.dispatchVia : 'relay') + tr(') — มีผลกับข้อความถัดไปของ agent ตัวนี้'), tr('ปัจจุบัน: ') + modelName(sess.model) + ' → ' + modelName(alias), tr('เปลี่ยนเลย'))
+  const ok = await confirmBox(tr('เปลี่ยน model'), tr('จะพิมพ์ /model ') + alias + tr(' เข้า ') + sess.displayName + ' — ' + tr('มีผลกับข้อความถัดไปของ agent ตัวนี้'), tr('ปัจจุบัน: ') + modelName(sess.model) + ' → ' + modelName(alias), tr('เปลี่ยนเลย'))
   if (!ok) return
   await act('/sessions/' + encodeURIComponent(sess.sessionId) + '/model', { model: alias }, () => tr('เปลี่ยน ') + sess.displayName + tr(' เป็น ') + modelName(alias) + tr(' แล้ว'))
 }
@@ -3713,7 +3737,7 @@ async function resendStuck (sess, stuck) {
         ? tr('พิมพ์ส่งให้ ') + sess.displayName + tr(' แล้ว')
         : r.delivery === 'held'
           ? sess.displayName + tr(' กำลังทำงานอยู่ — ข้อความอยู่ในคิวของ agent แล้ว จะอ่านเมื่อถึงคิว')
-          : tr('ส่งถึง ') + sess.displayName + tr(' แล้ว (') + (r.via || '') + ')' + (r.delivery === 'acked' ? tr(' · ยืนยันจาก transcript') : ''))
+          : tr('ส่ง agent แล้ว') + ': ' + sess.displayName)
     if (!ok && st.sending === mine) {
       // Keep the message marked as stuck so the user can still retry or cancel.
       mine.sent = true
@@ -3813,7 +3837,7 @@ function openPages () {
   return (st.reviews || []).filter(r => r.status === 'open')
 }
 function sessOfReview (r) {
-  return r.sessionId ? st.snap.sessions.find(x => x.sessionId.startsWith(r.sessionId) || r.sessionId.startsWith(x.sessionId)) : null
+  return r.sessionId ? allSessions().find(x => x.sessionId.startsWith(r.sessionId) || r.sessionId.startsWith(x.sessionId)) : null
 }
 function reviewList (inPop) {
   const all = st.reviews || []
@@ -3891,7 +3915,7 @@ async function openReview (id) {
   }
   const sentText = res => res.queued
     ? tr('⏳ ') + (sess ? sess.displayName : tr('agent')) + tr(' กำลังทำงานอยู่ — เก็บข้อความไว้แล้ว จะพิมพ์ให้อัตโนมัติเมื่อว่าง')
-    : (res.delivery === 'unknown' ? tr('⚠ พิมพ์ให้ ') : tr('✅ ส่งให้ ')) + (sess ? sess.displayName : r.sessionId.slice(0, 8)) + tr(' แล้ว (') + res.via + ')' +
+    : (res.delivery === 'unknown' ? tr('⚠ พิมพ์ให้ ') + (sess ? sess.displayName : r.sessionId.slice(0, 8)) + tr(' แล้ว') : '✅ ' + tr('ส่ง agent แล้ว') + ': ' + (sess ? sess.displayName : r.sessionId.slice(0, 8))) +
       (res.delivery === 'acked' ? tr(' · agent ได้รับแล้ว') : res.delivery === 'held' ? tr(' · อยู่ในคิวของ agent แล้ว') : tr(' · ยังไม่ยืนยันว่าถึง agent — เปิด session ดูก่อนส่งซ้ำ'))
   // sent but not recorded: saying "send again" would type it twice
   const failText = e => e.code === 'AIAGENT_REVIEW_SENT_UNSAVED'
@@ -4182,7 +4206,7 @@ async function openReview (id) {
       r.cwd ? h('dt', null, tr('โฟลเดอร์')) : null, r.cwd ? h('dd', { class: 'mono' }, r.cwd) : null,
       r.sessionId ? h('dt', null, tr('session')) : null, r.sessionId ? h('dd', { class: 'mono' }, r.sessionId.slice(0, 8)) : null,
       r.sentAt ? h('dt', null, tr('ส่งให้ agent')) : null,
-      r.sentAt ? h('dd', null, fmtTime(r.sentAt) + ' · ' + (r.sentVia === 'queued' ? tr('รอส่งเมื่อ agent ว่าง') : r.sentVia + (r.delivery === 'acked' ? tr(' · ได้รับแล้ว') : r.delivery === 'held' ? tr(' · อยู่ในคิวของ agent แล้ว') : r.delivery === 'unknown' ? tr(' · ยังไม่ยืนยันว่าถึง agent') : ''))) : null),
+      r.sentAt ? h('dd', null, fmtTime(r.sentAt) + ' · ' + (r.sentVia === 'queued' ? tr('รอส่งเมื่อ agent ว่าง') : tr('ส่ง agent แล้ว') + (r.delivery === 'acked' ? tr(' · ได้รับแล้ว') : r.delivery === 'held' ? tr(' · อยู่ในคิวของ agent แล้ว') : r.delivery === 'unknown' ? tr(' · ยังไม่ยืนยันว่าถึง agent') : ''))) : null),
     r.summary ? h('p', null, r.summary) : null,
     status,
     note,
@@ -4597,7 +4621,7 @@ function reachCard () {
   const btns = ways.map(w => h('button', { type: 'button', class: 'ghost', 'aria-pressed': 'false', onclick: () => pick(w) }, w.label))
   const about = h('p', { class: 'note' })
   const text = h('pre', { class: 'reachText' })
-  const sel = h('select', { 'aria-label': tr('agent ที่จะส่งให้') }, ...targets.map(x => h('option', { value: x.sessionId }, x.displayName + ' · ' + (x.messageVia === 'relay' ? 'relay' : 'agcmd ' + x.dispatchVia))))
+  const sel = h('select', { 'aria-label': tr('agent ที่จะส่งให้') }, ...targets.map(x => h('option', { value: x.sessionId }, x.displayName)))
   let cur = ways[0]
   const copy = h('button', { type: 'button', class: 'ghost', onclick: e => copyText(cur.text, e.currentTarget) }, tr('คัดลอกคำสั่ง'))
   const send = targets.length ? h('button', { type: 'button', class: 'pri', onclick: () => sendReach(cur.text, targets, sel.value) }, tr('ส่งให้ agent')) : null
@@ -5698,7 +5722,7 @@ for (const [id, v] of views) $(id).addEventListener('click', () => goView(v))
 function followActor () {
   const id = st.follow
   if (!id) return null
-  const sess = st.snap.sessions.find(x => x.sessionId === id.split(':')[0])
+  const sess = allSessions().find(x => x.sessionId === id.split(':')[0])
   if (!sess || !sess.live) return null
   const a = actorsFor().find(x => x.id === id)
   return a ? Object.assign({ house: HOUSE }, a) : null
@@ -6314,7 +6338,8 @@ function dashSessionTable (d) {
       h('tbody', null, rows.map(r => h('tr', null,
         h('td', { class: 'dashWho' }, h('b', null, r.name), r.room ? [' ', h('span', { class: 'roleBadge' }, r.room)] : null,
           h('small', { class: 'note dashTopic' }, r.title || r.branch || '—'),
-          r.subAgents ? h('small', { class: 'note dashSubs' }, r.subAgents + tr(' ตัวช่วย') + ' (sub-agent)') : null),
+          r.subAgents ? h('small', { class: 'note dashSubs' }, r.subAgents + tr(' ตัวช่วย') + ' (sub-agent)') : null,
+          r.childSessions ? h('small', { class: 'note dashSubs' }, r.childSessions + tr(' session ย่อย')) : null),
         h('td', { class: 'num' }, tokenText(tokensOf(r)), dashBar(tokensOf(r) / max, 'in')),
         cell(r.commands.web), cell(r.commands.ios), cell(r.commands.android),
         h('td', { class: 'num note', title: tr('ไม่ทราบ') }, '—'),

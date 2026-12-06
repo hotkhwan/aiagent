@@ -26,8 +26,11 @@ type fakeTools struct {
 func (f *fakeTools) Sessions(context.Context) ([]PeerSession, error) {
 	return []PeerSession{{ID: "ws-codex", Name: "Codex", Agent: "codex", State: "idle", CanTake: true}}, nil
 }
-func (f *fakeTools) Delegate(_ context.Context, session, task string, att []string) (Delegation, error) {
-	f.delegated = append(f.delegated, session+"|"+task+"|"+strings.Join(att, ","))
+func (f *fakeTools) Delegate(_ context.Context, r DelegateRequest) (Delegation, error) {
+	f.delegated = append(f.delegated, r.Session+"|"+r.Task+"|"+strings.Join(r.Attachments, ","))
+	if r.NewSession != nil {
+		f.delegated[len(f.delegated)-1] += "|new:" + r.NewSession.Agent
+	}
 	return Delegation{ID: "t000000000001", Status: "sent"}, nil
 }
 func (f *fakeTools) FileReview(_ context.Context, r AgentReview) (AgentReviewResult, error) {

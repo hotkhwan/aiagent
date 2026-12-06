@@ -50,6 +50,19 @@ Tools: `list_sessions`, `delegate`, `file_review`, `get_result`,
   (`codex-proc-<pid>` → the rollout id), so a task also remembers both
   sessions' agent pids.
 
+Child sessions (v1.20.0): `delegate` with `new_session` opens a session for
+the task and makes the caller its parent; so does any tmux session started
+with `tmux new-session -e AIAGENT_PARENT_SESSION=<the opener's session id>`
+(a Claude Code session has its id in `$CLAUDE_CODE_SESSION_ID`). On Linux the
+agent process's own environment is read too; macOS lets no process read
+another's environment, so there only the tmux session's counts. A child is
+folded under its parent like a sub-agent (`internal/world/childsessions.go`):
+not in the list, the village, the Dashboard or push; the parent carries
+`childSessions` and `childTally`, the Dashboard counts its tokens on the
+parent's row, and `foldedSessions` lets the web open its page. The variable
+only changes where a session is shown, never what anyone may do with it; a
+child whose parent is not listed stays in the list.
+
 Not covered yet: room instances (`--listen systemd`) are reached only over a
 root-owned socket, so their sessions get no tools. Hosts with TLS on the
 listener also go without (the MCP client would have to trust the cert).

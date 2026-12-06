@@ -20,6 +20,9 @@ type Collector struct {
 	// AgentMCP gives the sessions this service starts the aiagent tools
 	// (delegations.go); nil starts them without.
 	AgentMCP *AgentMCPLaunch
+	// tmuxParents caches each tmux session's AIAGENT_PARENT_SESSION
+	// (childsessions.go); collectLocked holds the lock.
+	tmuxParents map[string]string
 	// Homes lists home directories to scan. Empty → /root plus every
 	// /home/* that contains .claude or .codex.
 	Homes    []string
@@ -309,6 +312,7 @@ func (c *Collector) collectLocked(ctx context.Context) Snapshot {
 	snap.Workspaces = c.workspaces(tm)
 	snap.Sessions = append(snap.Sessions, c.agySessions(ctx, tm)...)
 	snap.Sessions, snap.EndedSessions = c.mergeManaged(ctx, snap.Sessions, tm, pt)
+	c.markParents(ctx, snap.Sessions, pt)
 	for i := range snap.Sessions {
 		snap.Sessions[i].Commands = c.commandCounts(snap.Sessions[i].SessionID)
 	}
