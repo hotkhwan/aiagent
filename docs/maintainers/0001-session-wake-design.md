@@ -1,23 +1,123 @@
 # 0001 — Waking sessions without typing into tmux
 
-Status: **proposal + prototype** on branch `feat/headless-wake` (2026-12-06).
-Not merged, not released. The owner decides after reading this.
+Status: **phase 1 built** on branch `feat/headless-wake` (2026-12-06), behind
+`aiagent serve --wake=headless`, off by default. Not merged, not released. The
+owner decides when to turn it on (proposed: Mac mini first, for a week).
 
 ## สรุปสำหรับเจ้าของ (Thai summary)
 
-- ปัญหาทั้งหมดช่วงหลัง (v1.17.4 paste ไม่ติด, v1.17.6 ถาม trust ทุกครั้งที่ปลุกใน /root,
-  pane ถูกแทนที่ทุกครั้งที่ส่ง, "session นี้ไม่มีหน้าต่างที่เว็บเข้าถึงได้") มาจากทางเดียวกัน:
-  aiagent ปลุก session ด้วย tmux แล้ว "พิมพ์" เข้าไปและ "อ่านหน้าจอ" ว่าพิมพ์ติดไหม
-- ทางที่แนะนำ: session ที่จบแล้ว ให้ aiagent ปลุกเองเป็น `claude -p --resume <id>` แบบ
-  stream-json แล้วเปิด stdin ค้างไว้ ข้อความจากเว็บ/แอปเป็นบรรทัด JSON และคำถามขอสิทธิ์
-  มาเป็น JSON ตอบกลับเป็น JSON ไม่มีการพิมพ์ ไม่มีการอ่านหน้าจอ ไม่มีหน้า trust
-- เมื่อเจ้าของเปิด session เดียวกันในเทอร์มินัล ตัว headless จะหลีกทางเองภายใน ~2 วินาที
-  (Claude Code ไม่กันให้ จึงต้องกันเอง) และเทอร์มินัลเห็นประวัติครบ
-- ต้นแบบอยู่หลัง `aiagent serve --wake=headless` (ค่าเริ่มต้นยังเป็น tmux เหมือนเดิม)
-  ทดสอบจริงบน Mac แล้วครบทั้งวงจร
-- ยังขาดก่อนใช้จริงบนเซิร์ฟเวอร์: systemd sandbox ของ ata-core ทำให้ ~/.claude เขียนไม่ได้,
-  restart service แล้ว turn ที่ค้างจะหยุด, AskUserQuestion, ปุ่ม stop/model/mode
-  (รายละเอียดใน "Risks" และ "Migration")
+- ปัญหาทั้งหมดช่วงหลัง (paste ไม่ติด, ถาม trust ทุกครั้งที่ปลุก, "session นี้ไม่มีหน้าต่าง
+  ที่เว็บเข้าถึงได้") มาจากการที่ aiagent ปลุก session ด้วย tmux แล้ว "พิมพ์" และ "อ่านหน้าจอ"
+- phase 1: session ที่จบแล้วถูกปลุกเป็น `claude -p` ที่คุยกันด้วย JSON ถือไว้โดย
+  `aiagent wake-host` ใน tmux ภายในของ aiagent (ผู้ใช้ไม่เห็น) restart service แล้วงานไม่หาย
+- ทุกอย่างที่เว็บ/แอปทำได้กับ tmux ทำได้กับ headless: ข้อความไทยยาว รูป คำถามขอสิทธิ์
+  AskUserQuestion หยุด เปลี่ยน model เปลี่ยนโหมด และงาน `--bg` ที่จบแล้ว
+- ที่ยังใช้ tmux (ผู้ใช้ไม่เห็นความต่าง นอกจากอาจช้ากว่า): Codex, agy, งาน `--bg` ที่ process
+  ยังอยู่, ห้องของ `--os-users`, และเมื่อ headless เปิดไม่ขึ้น
+- สวิตช์ยังปิดเป็นค่าเริ่มต้น (`--wake=headless`)
+
+## Phase 1 (2026-12-06): what is built
+
+Design principle (owner, 2026-12-06): the person only ever uses the app or the
+web. They never open a terminal, never see tmux, never answer a CLI dialog,
+never need to know a session "went to background". Any session they can see,
+they can message, and it answers. A power user opening the CLI is an edge case
+handled silently (handover), never a required step.
+
+### Wake host
+
+```
+web/app ──HTTP──> aiagent serve ──unix socket──> aiagent wake-host ──stdin/stdout──> claude -p --resume <id> (stream-json)
+                   (systemd)        <state>/headless/<id>.sock   (tmux session aiagent-host-<short>,
+                                                                  in the service's tmux server)
+```
+
+- `serve` starts `aiagent wake-host` with `tmux new-session -d` in its own tmux
+  server (on the servers that is `aiagent-tmux@`, outside the service's
+  systemd sandbox, like the relay's `claude --bg`), so the CLI writes
+  `~/.claude` as the owner's terminal does (risk 1 below) and a service restart
+  does not end a turn (risk 2): the new service finds the socket. Nobody looks
+  at that tmux session; its only process is the host, and it closes with it.
+- The host holds the single-writer flock, the handover (another holder in
+  `~/.claude/sessions` → deny an open question, interrupt, let go) and the idle
+  close (15 min), even while the service is down. It answers the service only
+  once the CLI has answered the SDK's `initialize` request (0.25 s on 2.1.325):
+  a CLI that cannot run headless never takes a message, and the service wakes
+  that session through the tmux relay instead (`Collector.wake`).
+- A woken session starts with the model and permission mode its transcript last
+  had (`--model`, `--permission-mode`), so auto mode stays auto.
+- Socket protocol: one JSON line each way per connection: `state`, `send`
+  (a user line, pictures as image blocks), `answer` (allow/deny, the tool input
+  to run with, a deny reason), `control` (`interrupt`, `set_model`,
+  `set_permission_mode`), `stop`.
+
+### What the web and app do over headless
+
+| action | over headless | over the tmux relay (fallback) |
+|---|---|---|
+| message (long Thai text) | one stream-json user line | bracketed paste, read back |
+| picture | image block from the upload folder (≤ 3 MB; bigger stays a path) | path in the text |
+| permission question | `can_use_tool` → Yes/No card → `control_response` | screen read, keys |
+| AskUserQuestion | the whole ask card, every question at once; answers keyed by question (several picks and typed text joined by ", "); "Chat about this" denies with a reason | screen read, keys |
+| stop | host stop: deny, interrupt, close; next message wakes it | `claude stop` |
+| model | `set_model` | `/model` typed |
+| mode (Shift+Tab) | `set_permission_mode`, cycling default → acceptEdits → plan → auto | BTab |
+| finished `--bg` job (no process) | woken headless like any finished session | `claude attach` relay |
+| session open in a terminal | message waits in the outbox; goes, woken headless, once that window closes | refused (read-only) |
+
+Still the tmux relay, with no difference to the person except speed: a `--bg`
+job whose process is still running (the relay attaches as a client, never a
+second writer), Codex, agy, agcmd workspaces, `--os-users` rooms (refused with
+`--wake=headless` until phase 2), and any session whose headless start fails.
+
+### Permissions: interactive terminal vs headless `-p` (measured on 2.1.325)
+
+| | terminal (TUI) | headless `-p` | how aiagent handles it |
+|---|---|---|---|
+| OS user, `~/.claude` settings, plugins | the owner's | the same (same user, same home, started from the same tmux server) | — |
+| permission mode (auto, acceptEdits, plan, bypass) | what the session was in | the CLI's default unless told | the host passes the transcript's last `permissionMode`; auto and bypass both start without extra flags |
+| allow / deny lists | apply | apply (`Bash(echo allowlisted*)` ran without a question) | — |
+| a question that needs the person | a dialog on the screen | `can_use_tool` to the host | shown on the web/app card, answered from there |
+| workspace trust dialog | asked in an untrusted folder | **never asked** | only sessions that already ran in that folder are woken (the person trusted it then, or it is under a trusted root) |
+| hooks | run | run (SessionStart hooks fired) | — |
+| MCP servers (user, plugin, claude.ai connectors) | load | load (listed in `init`) | project `.mcp.json` servers that need approval: not measured |
+| sub-agents (Agent tool) | run | run; the result comes back as a later turn | the host keeps stdin open, so that turn lands |
+| background tasks (`run_in_background`) | run | run; completion starts a turn by itself | counted as busy until its `result` |
+| skills, custom `/commands`, `/rename` | work | work (`slash_commands` in `init`; `/rename` measured) | — |
+| TUI-only commands (`/config`, `/login`, ...) | work | not available | the web has its own buttons for model, mode, stop, name |
+| a terminal opens the same session | refuses or copies | Claude Code does not stop a second writer | the host hands over within ~2 s |
+
+### End-to-end run (2026-12-06, this Mac, Claude Code 2.1.325, model haiku)
+
+A separate `aiagent serve --listen 127.0.0.1:8899 --state-dir /tmp/hw-state
+--wake=headless`, throwaway sessions in `/tmp/hw-e2e3`, `/tmp/hw-e2e4` and
+`/tmp/hw-e2e5` started on a separate tmux server (`-L hwtest`). Nothing was
+typed into the owner's panes.
+
+1. Thai message from the web to a finished session → `via: headless, woken:
+   true` in 1.6 s; Thai reply with the codeword it was told before. Model and
+   mode came back as they were (`--model claude-haiku-5-5 --permission-mode auto`).
+2. Picture uploaded and sent → "สีแดง" with no tool call (image block).
+3. Mode button → default; model button → sonnet, then haiku (`headless
+   set_model`).
+4. Permission question → card "Claude ขอใช้ Bash: ..." → Yes from the web →
+   file written, reply DONE.
+5. AskUserQuestion with two questions (one choice, multi-select) → the whole
+   ask card; answered with typed Thai text and S + L → the agent repeated both.
+6. Stop while counting to 400 → cut at 70, host ended "stopped from the web";
+   the next message woke it again.
+7. Service restarted (kill + start) while a 25 s build ran → the build finished
+   and the reply reached the web. Service restarted with a permission
+   question open → the question was still on the card after the restart, Yes
+   ran the command.
+8. A `claude --bg` job that finished and was parked → message from the web →
+   `via: headless` in 2 s, it remembered its codeword.
+9. `claude --resume` of a woken session in a terminal → the host let go ("handover");
+   a web message meanwhile was queued, and delivered 14 s after the terminal
+   closed.
+10. A CLI that refuses `-p` (a wrapper) → "headless wake did not start ...;
+    waking it through tmux" in the log, the reply came back through the relay
+    in 5 s.
 
 ## The problem, from this codebase
 
@@ -184,11 +284,12 @@ after (b) has run for a while.
 
 ## Migration
 
-0. **This branch** — `serve --wake=headless`, default `tmux`, refused with
-   `--os-users`. Mac mini only, by hand.
-1. **Hardening**: `aiagent wake-host` in tmux (risks 1, 2); AskUserQuestion
-   (4); stop/model/mode (5); route daemon "done" jobs to headless (8); fall
-   back to tmux on a failed start (7). Run on the Mac mini for a week.
+0. Prototype — done.
+1. **Phase 1 — done on this branch** (2026-12-06): wake host in tmux (risks 1,
+   2), AskUserQuestion (4), stop/model/mode (5), parked "done" jobs (9), tmux
+   fallback on a failed start (7), redacted tool input (8), no terminal/tmux
+   instructions anywhere a normal user reads. Next: run on the Mac mini for a
+   week (`--wake=headless` in its launchd plist).
 2. **Servers**: enable in rooms (`--listen systemd`), then the root
    instance; lift the `--os-users` refusal. Make `headless` the default for
    Claude Code; `--wake=tmux` stays as the switch back.

@@ -536,6 +536,16 @@ func TestASessionOpenOnTheComputerTakesAMessageLater(t *testing.T) {
 			t.Fatalf("the reason asks nothing of the person: %q", heldElsewhere)
 		}
 	}
+	// one this service woke before keeps "sdk-cli" in its transcript, and is
+	// still the owner's session
+	_ = os.MkdirAll(c.Headless.dir(), 0o700)
+	_ = os.WriteFile(filepath.Join(c.Headless.dir(), wakeTestSID+".woken"), nil, 0o600)
+	w := s
+	w.MessageVia, w.entrypoint = "", "sdk-cli"
+	c.decideMessage(&w)
+	if w.MessageVia != "later" {
+		t.Fatalf("a session this service woke: via=%q blocked=%q", w.MessageVia, w.MessageBlocked)
+	}
 	off := &Collector{}
 	o := Session{RuntimeType: "claudeCode", Kind: "interactive", Live: true, Cwd: "/tmp/x", SessionID: wakeTestSID}
 	o.home = off.serviceHome()
