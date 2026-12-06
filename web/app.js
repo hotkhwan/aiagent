@@ -2184,7 +2184,7 @@ function endedState (e) {
 function endedCard (e) {
   const lines = e.lastLines && e.lastLines.length
     ? h('pre', { class: 'endedLines' }, e.lastLines.join('\n'))
-    : h('small', { class: 'note' }, e.gone ? tr('tmux ปิด session นี้ไปแล้ว (เช่น เครื่องรีสตาร์ต) จึงไม่มีข้อความสุดท้ายให้ดู') : tr('ไม่มีข้อความบนหน้าจอ'))
+    : h('small', { class: 'note' }, e.gone ? tr('session นี้ปิดไปแล้ว (เช่น เครื่องรีสตาร์ต) จึงไม่มีข้อความสุดท้ายให้ดู') : tr('ไม่มีข้อความบนหน้าจอ'))
   return h('div', { class: 'sCard static endedCard', 'data-sid': e.sessionId },
     h('div', { class: 'sMain' },
       h('b', null, e.displayName),
@@ -2550,7 +2550,7 @@ function promptBox (sess) {
     p.readOnly ? h('small', null, p.note || '') : null,
     // a menu driven with keys: the whole screen and the keys that move in it
     view.keypad ? menuKeys(sess, view.screen) : null,
-    ...(view.showOptions ? p.options : []).map(o => h('button', { type: 'button', class: 'ghost', disabled: !!o.needsText || !!p.readOnly, title: o.needsText ? tr('ข้อนี้ต้องพิมพ์ข้อความ ตอบใน terminal') : '', onclick: () => pick(o) },
+    ...(view.showOptions ? p.options : []).map(o => h('button', { type: 'button', class: 'ghost', disabled: !!o.needsText || !!p.readOnly, title: o.needsText ? tr('ข้อนี้ต้องพิมพ์ข้อความ: เลือก No แล้วส่งข้อความบอก agent แทน') : '', onclick: () => pick(o) },
       h('b', null, o.n + '. ' + o.label), o.detail ? h('small', null, o.detail) : null)))
 }
 
@@ -2682,7 +2682,7 @@ function askBox (sess, p) {
     const missing = qs.filter(q => !askAnswered(state.picks[q.tab])).map(q => q.header)
     let why = ''
     if (missing.length) why = tr('ยังไม่ได้ตอบ: ') + missing.join(', ')
-    else if (!othersDone) why = tr('มีคำถามที่ต้องตอบใน terminal ก่อน')
+    else if (!othersDone) why = tr('มีคำถามที่หน้านี้อ่านไม่ได้ กด “คุยเรื่องนี้” แล้วพิมพ์คำตอบเป็นข้อความแทน')
     else if (a.review && !qs.length && a.unanswered) why = tr('ยังมีคำถามที่ยังไม่ได้ตอบ')
     sendBtn.disabled = !!why
     note.textContent = why
@@ -2775,6 +2775,9 @@ function sessionPanel (sess, tab) {
   if (usage.source !== 'notCounted') tokens = num(usage.inputTokens) + tr(' เข้า · ') + num(usage.outputTokens) + tr(' ออก · cache ') + num(usage.cachedTokens) + (usage.complete ? '' : tr(' (กำลังนับ… ยังไม่ครบ)'))
   const tl = (st.detail && st.detail.session.sessionId === sess.sessionId) ? st.detail.timeline : null
   const reach = resumable(sess) ? tr('ได้ — จะปลุก agent เมื่อส่งข้อความ')
+    : sess.messageVia === 'later' ? tr('ได้ — session นี้เปิดอยู่บนคอมพิวเตอร์ ข้อความจะรอและส่งให้เองเมื่อหน้านั้นปิด')
+    // how it is reached is a diagnostic: a user only needs to know it is
+    : sess.messageVia && (isUser() || !['agcmd', 'relay'].includes(sess.messageVia)) ? tr('ได้')
     : sess.messageVia === 'agcmd'
       ? tr('ได้ — ผ่าน agcmd workspace ') + sess.dispatchVia + (ws ? ' (tmux ' + ws.tmuxSession + ')' : '')
     : sess.messageVia === 'relay' ? tr('ได้ — ผ่าน relay (tmux aiagent-') + sess.sessionId.slice(0, 8) + tr(' ที่รัน claude attach)') : tr('ไม่ได้ — ') + (sess.messageBlocked || tr('ไม่มีช่องทางที่ปลอดภัย'))
@@ -2791,13 +2794,13 @@ function sessionPanel (sess, tab) {
       h('dt', null, tr('เหตุการณ์ล่าสุด')), h('dd', null, ago(sess.lastEventAt)),
       h('dt', null, tr('หลักฐาน')), h('dd', null, (evidenceLabel[sess.liveEvidence] || sess.liveEvidence) + (sess.pid ? ' · pid ' + sess.pid : '')),
       h('dt', null, tr('ส่งข้อความจากเว็บ')), h('dd', null, reach),
-      h('dt', null, tr('ดูในเครื่อง')), h('dd', null, localCmd(sess)),
+      isUser() ? null : h('dt', null, tr('ดูในเครื่อง')), isUser() ? null : h('dd', null, localCmd(sess)),
       h('dt', null, 'Tokens'), h('dd', null, tokens),
       commandsLine(sess) ? h('dt', null, tr('คำสั่งที่ส่ง')) : null, commandsLine(sess) ? h('dd', null, commandsLine(sess)) : null,
       h('dt', null, tr('เครื่องมือล่าสุด')), h('dd', null, sess.lastTool || '—')
     ),
     sess.live && sess.stopVia
-      ? h('button', { type: 'button', class: 'warn', onclick: () => doStop(sess) }, sess.stopVia === 'claudeStop' ? tr('หยุด agent (claude stop)') : tr('หยุด agent (agcmd restart)'))
+      ? h('button', { type: 'button', class: 'warn', onclick: () => doStop(sess) }, isUser() || sess.stopVia === 'headlessStop' ? tr('หยุด agent') : sess.stopVia === 'claudeStop' ? tr('หยุด agent (claude stop)') : tr('หยุด agent (agcmd restart)'))
       : (sess.live && sess.stopBlocked ? h('p', { class: 'note' }, tr('หยุดจากเว็บไม่ได้: ') + sess.stopBlocked) : null),
     sess.prs && sess.prs.length ? h('div', { class: 'btns' }, sess.prs.map(pr => h('a', { href: pr.url, target: '_blank', rel: 'noopener noreferrer', class: 'pill' }, 'PR #' + pr.number + ' · ' + pr.repository))) : null,
     subList(sess),
@@ -2814,7 +2817,8 @@ function commandsLine (sess) {
 }
 
 function localCmd (sess) {
-  const cmd = sess.dispatchVia ? 'agcmd attach ' + sess.dispatchVia : sess.kind === 'bg' ? 'claude attach ' + sess.sessionId.slice(0, 8) : ''
+  // a headless wake hands over by itself when the session is opened (admin only)
+  const cmd = sess.dispatchVia ? 'agcmd attach ' + sess.dispatchVia : sess.messageVia === 'headless' ? 'claude --resume ' + sess.sessionId : sess.kind === 'bg' ? 'claude attach ' + sess.sessionId.slice(0, 8) : ''
   if (!cmd) return tr('เปิดอยู่ในเทอร์มินัล/VS Code ของผู้ใช้')
   return h('span', { class: 'cmd' }, h('code', null, cmd), h('button', { type: 'button', class: 'ghost copy', onclick: e => { copyText(cmd, e.currentTarget) } }, tr('คัดลอก')))
 }
@@ -3100,7 +3104,10 @@ async function sendChat (sess, ta, thumbs) {
   if (!text && !files.length) return
   st.confirmedChat = st.confirmedChat || {}
   if (!st.confirmedChat[sess.sessionId]) {
-    const how = resumable(sess) ? tr('agent นี้หลับอยู่ — บริการนี้จะปลุกให้ทำงานต่อ แล้วส่งข้อความนี้ให้') : sess.messageVia === 'relay' ? tr('บริการนี้จะเปิด claude attach ') + sess.sessionId.slice(0, 8) + tr(' ใน tmux ส่วนตัวแล้วพิมพ์ข้อความนี้ให้ (เหมือนคุณพิมพ์เอง)') : tr('ส่งผ่าน agcmd dispatch ') + sess.dispatchVia
+    const how = resumable(sess) ? tr('agent นี้หลับอยู่ — บริการนี้จะปลุกให้ทำงานต่อ แล้วส่งข้อความนี้ให้')
+      : sess.messageVia === 'later' ? tr('session นี้เปิดอยู่บนคอมพิวเตอร์ — ข้อความจะรอและส่งให้เองเมื่อหน้านั้นปิด')
+      : isUser() || !['agcmd', 'relay'].includes(sess.messageVia) ? tr('บริการนี้จะส่งข้อความนี้ให้ agent')
+      : sess.messageVia === 'relay' ? tr('บริการนี้จะเปิด claude attach ') + sess.sessionId.slice(0, 8) + tr(' ใน tmux ส่วนตัวแล้วพิมพ์ข้อความนี้ให้ (เหมือนคุณพิมพ์เอง)') : tr('ส่งผ่าน agcmd dispatch ') + sess.dispatchVia
     if (!await confirmBox(tr('ส่งข้อความถึง ') + sess.displayName, how + tr(' · ยืนยันครั้งเดียวต่อ agent ในแท็บนี้'), text + (files.length ? tr('\n\n+ รูปแนบ ') + files.length + tr(' รูป') : ''), tr('ส่ง'))) return
     st.confirmedChat[sess.sessionId] = true
   }
@@ -3221,6 +3228,8 @@ function overviewPanel () {
 function quotaAdvice () {
   const qs = st.snap.quotas.filter(q => q.providerId === 'anthropic')
   if (qs.every(q => q.confidence === 'unknown')) {
+    // setting up the status line is the admin's job on the computer
+    if (isUser()) return null
     return h('div', { class: 'advice' }, h('b', null, tr('เปิดการอ่าน % ของ Claude')),
       h('p', null, tr('Claude Code ส่งตัวเลข % ให้เฉพาะ status line — ตั้งครั้งเดียวใน ~/.claude/settings.json:')),
       h('code', null, '"statusLine": {"type": "command", "command": "aiagent statusline"}'),
@@ -4183,7 +4192,7 @@ async function openReview (id) {
         toast(failText(err), true)
       } finally { btn.disabled = false }
     }) } }, tr('ส่งซ้ำ'))) : null,
-    canSend && !(sess && sess.live) ? h('p', { class: 'note' }, tr('session นี้ไม่ได้รันอยู่ — กดส่งแล้ว aiagent จะเปิด session ต่อ (claude --resume) ในโฟลเดอร์ของมันแล้วพิมพ์ข้อความให้')) : null,
+    canSend && !(sess && sess.live) ? h('p', { class: 'note' }, tr('session นี้ไม่ได้รันอยู่ — กดส่งแล้ว aiagent จะปลุก session นี้ในโฟลเดอร์ของมันแล้วส่งข้อความให้')) : null,
     out].filter(Boolean))
   paint()
   try {
@@ -5486,7 +5495,8 @@ function doAnswer (run, answer) {
 
 async function doStop (sess) {
   const short = sess.sessionId.slice(0, 8)
-  const how = sess.stopVia === 'claudeStop'
+  const how = isUser() || sess.stopVia === 'headlessStop' ? tr('หยุดงานที่ agent นี้กำลังทำ บทสนทนายังเก็บไว้ ส่งข้อความใหม่เมื่อไหร่ก็ทำต่อได้')
+    : sess.stopVia === 'claudeStop'
     ? tr('จะรัน claude stop ') + short + tr(' — หยุด background session นี้ บทสนทนายังเก็บไว้ เปิดต่อได้ด้วย claude attach ') + short
     : tr('จะรัน agcmd restart ') + sess.dispatchVia + tr(' — ส่ง Escape ขัดงานรอบนี้ โปรแกรม agent ยังเปิดอยู่และสั่งต่อได้')
   if (!await confirmBox(tr('หยุด ') + sess.displayName + '?', how, sess.title || '', tr('หยุด agent'))) return

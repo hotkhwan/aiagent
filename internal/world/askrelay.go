@@ -191,7 +191,7 @@ func (c *Collector) relayLook(ctx context.Context, ss *Session, name string) {
 func (c *Collector) relayForAnswer(ctx context.Context, ss *Session, name string) (string, error) {
 	pane := "=" + name + ":"
 	if c.heldElsewhere(ctx, ss, name) {
-		return "", &APIError{409, "AIAGENT_RELAY_HELD", "session นี้เปิดอยู่ใน Claude Code ที่เทอร์มินัลหรือ VS Code อยู่แล้ว ให้ตอบคำถามจากที่นั่น"}
+		return "", &APIError{409, "AIAGENT_RELAY_HELD", heldElsewhereAnswer}
 	}
 	dir := c.resumeDir(ss)
 	if dead, _ := c.relayDead(ctx, name); dead {
@@ -246,7 +246,7 @@ func (c *Collector) relayForAnswer(ctx context.Context, ss *Session, name string
 
 // relayCutReason: the dialog is on the relay pane but its bottom rows (the
 // key hints, "Chat about this") are not, so no key can be checked against it.
-const relayCutReason = "คำถามยังเปิดอยู่ แต่ส่วนล่างของคำถามล้นขอบล่างของหน้าต่าง relay จึงตอบจากเว็บไม่ได้ ให้ตอบในเทอร์มินัลที่เปิด session นี้"
+const relayCutReason = "คำถามยังเปิดอยู่ แต่ยาวเกินกว่าที่อ่านได้ จึงตอบจากที่นี่ไม่ได้ กด หยุด แล้วส่งข้อความบอก agent แทน"
 
 // dialogCutOff reports an AskUserQuestion dialog whose bottom is missing from
 // the screen: it reads as one once the key hints are put back under it. Only

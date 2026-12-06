@@ -327,7 +327,7 @@ func (c *Collector) SubmitLoginCode(ctx context.Context, provider, code string) 
 	}
 	name := loginSessions[provider]
 	if _, err := c.tmux(ctx, "send-keys", "-t", "="+name+":", "-l", "--", code); err != nil {
-		return &APIError{statusShown, "AIAGENT_LOGIN_FAILED", "พิมพ์เข้าเทอร์มินัลไม่สำเร็จ"}
+		return &APIError{statusShown, "AIAGENT_LOGIN_FAILED", "ส่งรหัสเข้าระบบไม่สำเร็จ ลองอีกครั้ง"}
 	}
 	c.sleep(300 * time.Millisecond)
 	_, err := c.tmux(ctx, "send-keys", "-t", "="+name+":", "Enter")

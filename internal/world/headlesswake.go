@@ -140,7 +140,7 @@ func (h *HeadlessWake) Start(sid, dir, model, mode string) error {
 		return nil
 	}
 	if heldByOther(h.Home, sid, 0) {
-		return ErrConflict(heldElsewhere)
+		return errHeldElsewhere()
 	}
 	if !hostModelRE.MatchString(model) {
 		model = ""
@@ -190,7 +190,18 @@ func (h *HeadlessWake) Start(sid, dir, model, mode string) error {
 
 // heldElsewhere: the session is open in Claude Code on the computer. Said
 // without asking the person to do anything there.
-const heldElsewhere = "session นี้กำลังเปิดใช้อยู่บนคอมพิวเตอร์ ส่งจากที่นี่ได้อีกครั้งเมื่อหน้านั้นปิดแล้ว"
+const heldElsewhere = "session นี้กำลังเปิดใช้อยู่บนคอมพิวเตอร์ ข้อความจะรอและส่งให้เองเมื่อหน้านั้นปิด"
+
+// errHeldElsewhere: the session is open in Claude Code on the computer; a
+// message for it waits in the outbox (isRelayBusy).
+func errHeldElsewhere() error { return &APIError{409, codeHeldElsewhere, heldElsewhere} }
+
+const codeHeldElsewhere = "AIAGENT_HELD_ELSEWHERE"
+
+func isHeld(err error) bool {
+	var ae *APIError
+	return errors.As(err, &ae) && ae.Code == codeHeldElsewhere
+}
 
 // isHeadlessStart: err says the headless wake did not start at all.
 func isHeadlessStart(err error) bool {

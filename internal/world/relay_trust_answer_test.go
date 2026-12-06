@@ -111,7 +111,7 @@ func TestASendKeepsTheTrustQuestionForTheOwner(t *testing.T) {
 func TestANotLiveRelaySessionWithoutAPaneIsNotAnAnswerTarget(t *testing.T) {
 	e := doneJobEnv(t)
 	err := e.col.AnswerPrompt(context.Background(), doneJob, 1)
-	if err == nil || !strings.Contains(err.Error(), "ไม่มีหน้าต่าง") {
+	if err == nil || !strings.Contains(err.Error(), "ไม่ได้ถามอะไร") {
 		t.Fatalf("err = %v", err)
 	}
 	if len(relayStarts(e)) != 0 {

@@ -231,7 +231,20 @@ func (s *Service) FlushOutbox(ctx context.Context, now time.Time) int {
 			continue
 		}
 		s.auditOutbox("intent", p, nil)
-		_, err := s.Collector.SendToSession(ctx, p.SessionID, p.Message)
+		var err error
+		if s.Collector.Headless != nil && s.Collector.wakeNeeded(ctx, p.SessionID) {
+			// held for a window on the computer that has closed since:
+			// wake it headless first, as a message from the web does, but
+			// never a session the admin pinned (wakeForMessage)
+			if s.protections(ctx).covers(p.SessionID) {
+				err = ErrConflict("session นี้ปักหมุดเป็นของผู้ดูแล ข้อความจึงไม่เปิดมันต่อเอง")
+			} else {
+				_, err = s.Collector.WakeSession(ctx, p.SessionID)
+			}
+		}
+		if err == nil {
+			_, err = s.Collector.SendToSession(ctx, p.SessionID, p.Message)
+		}
 		if isRelayBusy(err) {
 			// One refusal is enough: the rest for that session are refused
 			// too, and each attempt costs the relay's full readiness wait.
@@ -258,7 +271,7 @@ func isRelayBusy(err error) bool {
 		return false
 	}
 	switch ae.Code {
-	case "AIAGENT_RELAY_NOT_READY", "AIAGENT_DIALOG", "AIAGENT_RELAY_DIALOG":
+	case "AIAGENT_RELAY_NOT_READY", "AIAGENT_DIALOG", "AIAGENT_RELAY_DIALOG", codeHeldElsewhere:
 		return true
 	}
 	return false

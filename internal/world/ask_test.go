@@ -737,11 +737,11 @@ func TestSessionAnswerAPI(t *testing.T) {
 		code int
 		msg  string
 	}{
-		{`{"option":2}`, 409, "หน้าต่าง"}, // reached AnswerPrompt: no pane for this session
+		{`{"option":2}`, 409, "ไม่ได้ถามอะไร"}, // reached AnswerPrompt: nothing to answer
 		{`{"option":0}`, 400, "option"},
 		{`{"option":2,"ask":{"tabs":["A"],"chat":true}}`, 400, "either"},
 		{`{"ask":{"tabs":["A"],"answers":[{"tab":0,"question":"q"}]}}`, 400, "ยังไม่ได้เลือก"},
-		{`{"ask":{"tabs":["A"],"answers":[{"tab":0,"question":"q","options":["Secret answer"]}]}}`, 409, "หน้าต่าง"},
+		{`{"ask":{"tabs":["A"],"answers":[{"tab":0,"question":"q","options":["Secret answer"]}]}}`, 409, "ไม่ได้ถามอะไร"},
 	} {
 		nextWrite(e)
 		code, m, body := e.do(t, "POST", path, tok, c.body)

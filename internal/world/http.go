@@ -1039,15 +1039,18 @@ func (s *Service) handleSessionMessage(c fiber.Ctx) error {
 		// A finished session is started first (wake.go), so the message goes
 		// to a session that is running. "woken" says it was started for this.
 		woken, err := s.wakeForMessage(c, id)
-		if err != nil {
+		if err != nil && !isHeld(err) {
 			return fiber.Map{"sessionId": id}, err
 		}
 		sentAt := s.Collector.now()
-		how, err := s.Collector.SendToSession(c.Context(), id, body.Message)
+		how := ""
+		if err == nil {
+			how, err = s.Collector.SendToSession(c.Context(), id, body.Message)
+		}
 		// An agent that is mid-task cannot be typed into. Rather than lose
 		// the message — the picture it refers to is already uploaded — hold
 		// it and let the outbox deliver it when the session is free.
-		if ae, ok := err.(*APIError); ok && ae.Code == "AIAGENT_RELAY_NOT_READY" {
+		if ae, ok := err.(*APIError); ok && (ae.Code == "AIAGENT_RELAY_NOT_READY" || ae.Code == codeHeldElsewhere) {
 			p, qerr := s.enqueue(id, body.Message, "", originHuman, time.Now())
 			if qerr != nil {
 				return nil, qerr

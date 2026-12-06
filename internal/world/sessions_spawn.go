@@ -264,7 +264,7 @@ func (c *Collector) CreateSession(ctx context.Context, req CreateSessionRequest)
 func (c *Collector) spawnDied(ctx context.Context, tmuxName string) string {
 	out, err := c.tmux(ctx, "list-panes", "-t", "="+tmuxName+":", "-F", "#{pane_dead} #{pane_current_command} #{pane_dead_status} #{pane_pid}")
 	if err != nil {
-		return "session ใน tmux หายไปแล้ว"
+		return "session นี้ปิดไปแล้ว"
 	}
 	f := strings.Fields(strings.SplitN(strings.TrimSpace(out), "\n", 2)[0])
 	dead := len(f) > 0 && f[0] == "1"
@@ -773,7 +773,7 @@ func (c *Collector) mergeManaged(ctx context.Context, sessions []Session, tm tmu
 			s.Title = "ยังไม่ได้ login"
 		case paneOnDialog(screen, m.Provider == "agy"):
 			s.Prompt = p
-			s.Status, s.Title = StatusNeedsInput, "รอคำตอบในหน้าต่าง tmux"
+			s.Status, s.Title = StatusNeedsInput, "รอคำตอบ — ตอบที่การ์ดของ session นี้"
 		case m.Provider == "agy" && agyBusy(screen):
 			s.Status = StatusRunning
 		}
@@ -815,7 +815,7 @@ func (c *Collector) sendManaged(ctx context.Context, tmuxSession, message string
 	}
 	cmd := tm.agentCmd[tmuxSession]
 	if !agentReady(cmd) {
-		return ErrConflict("หน้าต่างนี้กำลังรัน " + cmd + " ซึ่งไม่ใช่ CLI ของ AI agent จึงไม่พิมพ์เข้าไป")
+		return ErrConflict("agent นี้ไม่ได้ทำงานอยู่ (กำลังรัน " + cmd + ") จึงไม่ส่งข้อความเข้าไป")
 	}
 	pane := tmuxPane(tmuxSession)
 	tmux := func(args ...string) (string, error) { return c.tmux(ctx, args...) }

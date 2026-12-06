@@ -516,3 +516,31 @@ func TestNilHeadlessWakeIsOff(t *testing.T) {
 		t.Fatal("a nil wake is off")
 	}
 }
+
+// Owner, 2026-12-06: any session the person can see, they can message. With
+// headless wake on, a session open in Claude Code on the computer takes a
+// message into the outbox; it goes, woken headless, once that window closes.
+func TestASessionOpenOnTheComputerTakesAMessageLater(t *testing.T) {
+	c := &Collector{Headless: NewHeadlessWake("claude", shortTemp(t), shortTemp(t))}
+	s := Session{RuntimeType: "claudeCode", Kind: "interactive", Live: true, Cwd: "/tmp/x", SessionID: wakeTestSID}
+	s.home = c.serviceHome()
+	c.decideMessage(&s)
+	if s.MessageVia != "later" || s.MessageBlocked != "" {
+		t.Fatalf("via=%q blocked=%q", s.MessageVia, s.MessageBlocked)
+	}
+	if err := errHeldElsewhere(); !isRelayBusy(err) || !isHeld(err) {
+		t.Fatal("a held session's message waits in the outbox")
+	}
+	for _, w := range []string{"เทอร์มินัล", "terminal", "tmux", "ปิดที่นั่น"} {
+		if strings.Contains(heldElsewhere, w) {
+			t.Fatalf("the reason asks nothing of the person: %q", heldElsewhere)
+		}
+	}
+	off := &Collector{}
+	o := Session{RuntimeType: "claudeCode", Kind: "interactive", Live: true, Cwd: "/tmp/x", SessionID: wakeTestSID}
+	o.home = off.serviceHome()
+	off.decideMessage(&o)
+	if o.MessageVia != "" {
+		t.Fatalf("with headless off nothing changes: via=%q", o.MessageVia)
+	}
+}

@@ -727,7 +727,7 @@ type askDriver struct {
 }
 
 func askStop(msg string) error {
-	return &APIError{409, "AIAGENT_ANSWER_STOPPED", msg + " จึงหยุดไว้ ไม่ได้กดอะไรต่อ ให้ดูหน้าจอ agent แล้วตอบใหม่"}
+	return &APIError{409, "AIAGENT_ANSWER_STOPPED", msg + " จึงหยุดไว้ ไม่ได้กดอะไรต่อ ให้โหลดหน้าใหม่แล้วตอบอีกครั้ง"}
 }
 
 func (d *askDriver) look() (*AskDialog, error) {
@@ -929,7 +929,7 @@ func (d *askDriver) clearText(s *AskDialog) (*AskDialog, error) {
 	stray, header := askRow(s), s.Header
 	stuck := func() error {
 		return askStop("ช่อง \"Type something\" ของคำถามข้อ \"" + header + "\" มีข้อความค้างอยู่ที่ไม่ได้พิมพ์จากเว็บ: \"" +
-			truncateRunes(Redact(stray), 80) + "\" และลบให้ไม่ได้ ให้เปิดเทอร์มินัลของ agent ลบข้อความนั้นก่อน")
+			truncateRunes(Redact(stray), 80) + "\" และลบให้ไม่ได้ กด หยุด แล้วส่งข้อความใหม่")
 	}
 	s, err := d.moveTo(s, item)
 	if err != nil {

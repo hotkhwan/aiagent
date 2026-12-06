@@ -230,7 +230,7 @@ func TestMenuDriverStopsWithoutEnterWhenTheScreenDisagrees(t *testing.T) {
 	// a menu that needs typing is refused before any key
 	for _, f := range []string{"permissions", "permissions_list", "effort"} {
 		s := &simMenu{lines: strings.Split(sgrRE.ReplaceAllString(menuFixture(t, f), ""), "\n")}
-		if err := s.driver().pick(1); !errors.As(err, &api) || api.Status != 409 || !strings.Contains(api.Msg, "เทอร์มินัล") || len(s.pressed) != 0 {
+		if err := s.driver().pick(1); !errors.As(err, &api) || api.Status != 409 || !strings.Contains(api.Msg, "กด หยุด") || strings.Contains(api.Msg, "เทอร์มินัล") || len(s.pressed) != 0 {
 			t.Errorf("%s: %v %v", f, err, s.pressed)
 		}
 	}

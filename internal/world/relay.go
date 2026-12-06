@@ -71,8 +71,13 @@ func (c *Collector) decideMessage(ss *Session) {
 		ss.MessageVia = "channel"
 	case ss.RuntimeType == "claudeCode" && ss.Kind == "bg":
 		ss.MessageBlocked = "background session ของผู้ใช้ " + ss.Owner + " — บริการนี้ส่งได้เฉพาะ session ของตัวเอง"
+	case c.Headless != nil && ss.RuntimeType == "claudeCode" && ss.home == c.serviceHome() &&
+		sessionUUIDRE.MatchString(ss.SessionID) && !sdkStarted(ss):
+		// open in Claude Code on the computer: a message waits in the outbox
+		// and goes, woken headless, once that window closes (outbox.go)
+		ss.MessageVia = "later"
 	default:
-		ss.MessageBlocked = "เปิดอยู่ในเทอร์มินัล/VS Code (interactive) — ไม่มีวิธีพิมพ์เข้าเทอร์มินัลของคนอื่นอย่างปลอดภัย จึงดูได้อย่างเดียว"
+		ss.MessageBlocked = "session นี้กำลังเปิดใช้อยู่บนคอมพิวเตอร์ จึงดูได้อย่างเดียวจนกว่าหน้านั้นจะปิด"
 	}
 }
 
@@ -136,6 +141,8 @@ func (c *Collector) SendToSession(ctx context.Context, id, message string) (stri
 		return "channel", c.Channels.Send(target.SessionID, message)
 	case "headless":
 		return "headless", c.Headless.Send(target.SessionID, message)
+	case "later":
+		return "", errHeldElsewhere()
 	}
 	return "", ErrConflict(target.MessageBlocked)
 }
@@ -436,7 +443,7 @@ func (c *Collector) wakeInBackground(ctx context.Context, ss *Session, dir strin
 	if m[1] != ss.jobShort() {
 		_, _ = c.Runner.Run(cctx, c.ClaudeBin(), "stop", m[1])
 		_, _ = c.Runner.Run(cctx, c.ClaudeBin(), "rm", m[1])
-		return ErrConflict("session นี้เปิดอยู่ใน Claude Code อีกที่ (เทอร์มินัลหรือ VS Code) จึงทำต่อจากที่นี่ไม่ได้ ให้ปิดที่นั่นก่อน หรือส่งจากที่นั่น")
+		return ErrConflict("session นี้กำลังเปิดใช้อยู่บนคอมพิวเตอร์ จึงทำต่อจากที่นี่ไม่ได้จนกว่าหน้านั้นจะปิด")
 	}
 	return nil
 }
@@ -780,7 +787,7 @@ func agyOnDialog(plain string) bool {
 const dialogReasonPrefix = "Claude Code กำลังแสดงคำถามหรือเมนู"
 
 func dialogReason(name string) string {
-	return dialogReasonPrefix + " ใน session นี้ ถ้าพิมพ์จะกลายเป็นคำตอบ ให้เปิดด้วย `tmux attach -t " + name + "` แล้วตอบหรือกด Esc จากนั้นส่งใหม่"
+	return dialogReasonPrefix + " ใน session นี้ ตอบคำถามนั้นที่การ์ดของ session นี้ก่อน แล้วส่งข้อความนี้อีกครั้ง"
 }
 
 // trustReason tells the operator where to answer the trust question. It is
@@ -790,12 +797,12 @@ func dialogReason(name string) string {
 // root is one aiagent has already said Yes for.
 func trustReason(dir, root string) string {
 	if dir == "" {
-		return "Claude Code ถามว่าเชื่อถือโฟลเดอร์นี้หรือไม่ ให้เปิด session ในเทอร์มินัลหนึ่งครั้งแล้วเลือก Yes"
+		return "Claude Code ถามว่าเชื่อถือโฟลเดอร์นี้หรือไม่ ให้ตอบคำถามนี้ที่การ์ดของ session นี้ (เลือก \"Yes, I trust this folder\" ถ้าเชื่อถือ) ข้อความที่ส่งไว้จะรอจนตอบแล้วจึงส่ง"
 	}
 	if root != "" {
-		return "Claude Code ถามว่าเชื่อถือโฟลเดอร์นี้หรือไม่: " + dir + " ทั้งที่โฟลเดอร์นี้อยู่ใต้ trusted root " + root + " และ ~/.claude.json บันทึกว่าเชื่อถือแล้ว aiagent ตอบ Yes ให้ไม่สำเร็จ ให้ตอบคำถามนี้ในเว็บหรือแอป (เลือก \"Yes, I trust this folder\") ข้อความที่ส่งไว้จะรอจนตอบแล้วจึงส่ง"
+		return "Claude Code ถามว่าเชื่อถือโฟลเดอร์นี้หรือไม่: " + dir + " ทั้งที่โฟลเดอร์นี้อยู่ใต้ trusted root " + root + " และ ~/.claude.json บันทึกว่าเชื่อถือแล้ว aiagent ตอบ Yes ให้ไม่สำเร็จ ให้ตอบคำถามนี้ที่การ์ดของ session นี้ (เลือก \"Yes, I trust this folder\") ข้อความที่ส่งไว้จะรอจนตอบแล้วจึงส่ง"
 	}
-	return "Claude Code ถามว่าเชื่อถือโฟลเดอร์นี้หรือไม่: " + dir + " ซึ่งไม่อยู่ใต้ trusted root ให้ตอบคำถามนี้ในเว็บหรือแอป (เลือก \"Yes, I trust this folder\" ถ้าเชื่อถือ) ข้อความที่ส่งไว้จะรอจนตอบแล้วจึงส่ง หรือเพิ่มโฟลเดอร์ด้วย `aiagent trust-roots add <folder>`"
+	return "Claude Code ถามว่าเชื่อถือโฟลเดอร์นี้หรือไม่: " + dir + " ซึ่งไม่อยู่ใต้ trusted root ให้ตอบคำถามนี้ที่การ์ดของ session นี้ (เลือก \"Yes, I trust this folder\" ถ้าเชื่อถือ) ข้อความที่ส่งไว้จะรอจนตอบแล้วจึงส่ง"
 }
 
 // relayTrustReason is trustReason for the question on the relay pane: it names
@@ -1033,8 +1040,7 @@ func (c *Collector) relaySend(ctx context.Context, ss *Session, message string) 
 	name := relayName(short)
 	defer c.lockSend("relay:" + name)()
 	if c.heldElsewhere(ctx, ss, name) {
-		return &APIError{409, "AIAGENT_RELAY_HELD", "session นี้เปิดอยู่ใน Claude Code ที่เทอร์มินัลหรือ VS Code อยู่แล้ว " +
-			"ถ้าเปิด relay ซ้ำ เครื่องนั้นจะเปิด session ต่อไม่ได้ ให้ส่งข้อความจากที่นั่น หรือปิดที่นั่นก่อนแล้วส่งใหม่"}
+		return &APIError{409, "AIAGENT_RELAY_HELD", "session นี้กำลังเปิดใช้อยู่บนคอมพิวเตอร์ ส่งจากที่นี่ได้เมื่อหน้านั้นปิดแล้ว"}
 	}
 	dir := c.resumeDir(ss)
 	// A trust question aiagent may not answer stays for the operator, who
@@ -1159,9 +1165,7 @@ func (c *Collector) relaySend(ctx context.Context, ss *Session, message string) 
 	case *ErrNotSubmitted:
 		return errNotSubmittedFor(err)
 	case *ErrTypedIntoDialog:
-		ae := typedIntoDialogError()
-		ae.Msg += " (`tmux attach -t " + name + "`)"
-		return ae
+		return typedIntoDialogError()
 	default:
 		return &APIError{statusShown, "AIAGENT_RELAY_FAILED", "พิมพ์ข้อความเข้า agent ไม่สำเร็จ"}
 	}

@@ -88,7 +88,7 @@ func (c *Collector) panePrompt(ctx context.Context, ss *Session, key string) {
 			}
 		}
 	}
-	ss.Status, ss.Title = StatusNeedsInput, "รอคำตอบที่หน้าจอ agent (ถามสิทธิ์หรือเมนู) — admin เปิด tmux ตอบ หรือกด หยุด แล้วส่งใหม่"
+	ss.Status, ss.Title = StatusNeedsInput, "รอคำตอบ (ถามสิทธิ์หรือเมนู) — ตอบที่การ์ดของ session นี้ หรือกด หยุด แล้วส่งใหม่"
 }
 
 var (
@@ -209,9 +209,9 @@ func boxLine(t string) bool {
 }
 
 const (
-	noteTyping = "เมนูนี้มีช่องค้นหาหรือต้องพิมพ์ เลือกจากเว็บไม่ได้ ให้ตอบในเทอร์มินัล (tmux attach) หรือกด Esc ที่นั่น"
-	noteNoList = "เมนูนี้ไม่ใช่รายการให้เลือก (เช่นแถบเลื่อน) เลือกจากเว็บไม่ได้ ให้ตอบในเทอร์มินัล (tmux attach) หรือกด Esc ที่นั่น"
-	noteLong   = "เมนูนี้ยาวเกิน 9 ข้อ เลือกจากเว็บไม่ได้ ให้ตอบในเทอร์มินัล (tmux attach)"
+	noteTyping = "เมนูนี้มีช่องค้นหาหรือต้องพิมพ์ จึงเลือกจากที่นี่ไม่ได้ กด หยุด แล้วส่งข้อความบอก agent แทน"
+	noteNoList = "เมนูนี้ไม่ใช่รายการให้เลือก (เช่นแถบเลื่อน) จึงเลือกจากที่นี่ไม่ได้ กด หยุด แล้วส่งข้อความบอก agent แทน"
+	noteLong   = "เมนูนี้ยาวเกิน 9 ข้อ จึงเลือกจากที่นี่ไม่ได้ กด หยุด แล้วส่งข้อความบอก agent แทน"
 )
 
 var (
@@ -527,7 +527,7 @@ func (c *Collector) answerTarget(ctx context.Context, id string) (pane string, u
 	// 2026-12-05). What the snapshot read on that pane is answerable.
 	relayAsks := target != nil && target.MessageVia == "relay" && target.Prompt != nil
 	if target == nil || !target.Live && !relayAsks {
-		return "", nil, ErrConflict("session นี้ไม่มีหน้าต่างที่เว็บเข้าถึงได้")
+		return "", nil, ErrConflict(noQuestionNow)
 	}
 	if target.managedTmux != "" {
 		return tmuxPane(target.managedTmux), c.lockSend("managed:" + target.managedTmux), nil
@@ -535,7 +535,7 @@ func (c *Collector) answerTarget(ctx context.Context, id string) (pane string, u
 	if target.DispatchVia != "" {
 		w, ok := c.lookupWorkspace(target.DispatchVia)
 		if !ok {
-			return "", nil, ErrConflict("session นี้ไม่มีหน้าต่างที่เว็บเข้าถึงได้")
+			return "", nil, ErrConflict(noQuestionNow)
 		}
 		return tmuxPane(w.session), c.lockSend("ws:" + w.session), nil
 	}
@@ -550,8 +550,16 @@ func (c *Collector) answerTarget(ctx context.Context, id string) (pane string, u
 		}
 		return pane, unlock, nil
 	}
-	return "", nil, ErrConflict("session นี้ไม่มีหน้าต่างที่เว็บเข้าถึงได้")
+	return "", nil, ErrConflict(heldElsewhereAnswer)
 }
+
+// noQuestionNow: the session asks nothing any more (it ended, or the question
+// closed). heldElsewhereAnswer: it asks on the computer it is open on, which
+// the web cannot answer for. Neither asks the person to open anything.
+const (
+	noQuestionNow       = "ตอนนี้ agent ไม่ได้ถามอะไรอยู่แล้ว (session ปิดไปแล้ว หรือคำถามปิดไปแล้ว)"
+	heldElsewhereAnswer = "session นี้กำลังเปิดใช้อยู่บนคอมพิวเตอร์ คำถามนี้จึงตอบจากที่นี่ไม่ได้"
+)
 
 // AnswerPrompt picks choice n of the question the session's pane shows. An
 // AskUserQuestion dialog of one question goes through the ask driver
@@ -655,7 +663,7 @@ func (d *menuDriver) pick(n int) error {
 		return ErrBadRequest("ไม่มีตัวเลือกนี้")
 	}
 	if p.Options[n-1].NeedsText {
-		return ErrConflict("ตัวเลือกนี้ต้องพิมพ์ข้อความ ให้ตอบในเทอร์มินัล")
+		return ErrConflict("ตัวเลือกนี้ต้องพิมพ์ข้อความ ให้เลือก No แล้วส่งข้อความบอก agent ว่าอยากให้ทำอะไรแทน")
 	}
 	for {
 		cur := menuCursor(p)

@@ -45,7 +45,7 @@ func (e *ErrOnDialog) Error() string {
 type ErrTypedIntoDialog struct{ Text string }
 
 func (e *ErrTypedIntoDialog) Error() string {
-	return "a question opened in the agent CLI as the text was typed, and the text is in its answer field; clear it in the terminal"
+	return "a question opened in the agent as the text was typed, and the text is in its answer field; press Stop and send it again"
 }
 
 // Typer types one message into one pane.

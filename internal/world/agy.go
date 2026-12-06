@@ -59,7 +59,7 @@ func (c *Collector) agySessions(ctx context.Context, tm tmuxState) []Session {
 			s.Title = "ยังไม่ได้ login"
 		case paneOnDialog(screen, true):
 			s.Prompt = p
-			s.Status, s.Title = StatusNeedsInput, "รอคำตอบในหน้าต่าง tmux"
+			s.Status, s.Title = StatusNeedsInput, "รอคำตอบ — ตอบที่การ์ดของ session นี้"
 		case agyBusy(screen):
 			s.Status = StatusRunning
 		}
