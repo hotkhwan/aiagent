@@ -336,6 +336,8 @@ func serve(args []string) {
 	// a room's own instance collects what its sandboxed agent leaves in its
 	// work folder (reviews, capture requests)
 	svc.StartSpool(context.Background())
+	// child sessions that finished are taken off the lists by themselves
+	svc.StartAutoClose(context.Background())
 	// Relay v0: its own goroutine, so a relay that is down never touches serving.
 	if err := relayclient.Start(context.Background(), relayclient.Options{URL: *relayURL, ServerID: *relayID, Echo: *relayEcho, StateDir: dir}); err != nil {
 		log.Fatalf("relay: %v", err)

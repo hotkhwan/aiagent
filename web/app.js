@@ -2196,6 +2196,14 @@ async function doRemoveEnded (e) {
   act('/sessions/' + encodeURIComponent(e.sessionId) + '/remove', null, () => tr('ลบ ') + e.displayName + tr(' ออกจากรายการแล้ว'))
 }
 
+// doRemoveStopped: a stopped session off the lists; its conversation stays on
+// the machine and it is listed again once it runs
+async function doRemoveStopped (sess) {
+  if (!await confirmBox(tr('ลบ ') + nameOf(sess) + tr(' ออกจากรายการ?'), tr('session นี้หยุดแล้ว จะเอาออกจากรายการ บทสนทนายังเก็บไว้ในเครื่อง ถ้าเปิดใช้อีกจะกลับมาในรายการเอง'), sess.title || '', tr('ลบออกจากรายการ'))) return
+  const ok = await act('/sessions/' + encodeURIComponent(sess.sessionId) + '/remove', null, () => tr('ลบ ') + nameOf(sess) + tr(' ออกจากรายการแล้ว'))
+  if (ok) back()
+}
+
 // restartCommand is what starts a workspace's agent again on this machine,
 // for an admin's Details; "session:window" names a window of a session.
 function restartCommand (w) {
@@ -2494,6 +2502,7 @@ function sessionHeader (sess) {
         h('p', null, runtimeName[sess.runtimeType] + ' · ' + (sess.repoId || '—')))),
       h('div', { class: 'state' }, stateDot, stateText(sess),
         !sess.live && sess.runtimeType === 'claudeCode' && sess.cwd ? h('button', { type: 'button', class: 'pill work', title: tr('เปิดบทสนทนานี้ต่อ โดยไม่พิมพ์ข้อความเข้าไป'), onclick: () => doResume(sess) }, tr('เปิดต่อ')) : null,
+        !sess.live && !isUser() ? h('button', { type: 'button', class: 'ghost', title: tr('เอาออกจากรายการ บทสนทนายังเก็บไว้ในเครื่อง'), onclick: () => doRemoveStopped(sess) }, tr('ลบออกจากรายการ')) : null,
         adminToggle(sess),
         pmToggle(sess),
         (sess.subAgents || []).length
