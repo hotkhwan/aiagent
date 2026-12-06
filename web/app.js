@@ -179,7 +179,7 @@ function nameOf (sess) {
   return sess.protected && !isUser() ? 'admin · ' + sess.displayName.replace(/\s*\(admin\)$/, '') : sess.displayName
 }
 function showMenu (role) {
-  for (const id of ['viewPM', 'viewTasks', 'viewBrief', 'releaseBtn', 'newSessBtn']) $(id).hidden = role !== 'admin'
+  for (const id of ['viewPM', 'viewTasks', 'releaseBtn', 'newSessBtn']) $(id).hidden = role !== 'admin'
   // Users need the account button too so they can sign out (and sign into their
   // own AI accounts when Business Mode is enabled).
   $('accountsBtn').hidden = !role
@@ -189,7 +189,9 @@ function showMenu (role) {
 // a vibe user: own agents only, no PM, no task board (the server refuses both)
 function isUser () { return !!st.me && st.me.role === 'user' }
 // st.as: the user whose workspace an admin is looking at
-function authHeaders (as) { as = st.as || as; return as ? { 'X-Aiagent-Token': st.token, 'X-Aiagent-As': as } : { 'X-Aiagent-Token': st.token } }
+// X-Aiagent-Client names the web page as the channel of a command (the
+// Dashboard counts commands by channel); the token decides what it may do.
+function authHeaders (as) { as = st.as || as; return as ? { 'X-Aiagent-Token': st.token, 'X-Aiagent-As': as, 'X-Aiagent-Client': 'web' } : { 'X-Aiagent-Token': st.token, 'X-Aiagent-Client': 'web' } }
 function viewAs (name) {
   st.as = name
   st.snap = null; quotaBaseline = null; st.accSig = ''; st.models = null; st.sel = null
@@ -283,7 +285,7 @@ async function poll () {
       showMenu(st.me.role)
       showPreview()
       safeSet(roleKey, st.me.role, safeLocal(tokenKey))
-      if (isUser() && (st.view === 'pm' || st.view === 'tasks' || st.view === 'brief')) setView('list')
+      if (isUser() && (st.view === 'pm' || st.view === 'tasks')) setView('list')
     }
     st.snap = await api('/snapshot')
     st.lastOk = Date.now()
@@ -530,7 +532,7 @@ function render () {
   renderNavBadges()
   if (st.view === 'map') renderMap()
   else if (st.view === 'tasks') renderTasks()
-  else if (st.view === 'brief') renderBrief()
+  else if (st.view === 'dash') renderDash()
   else if (st.view === 'pm') renderPM()
   else if (st.view === 'review') renderTaskReview()
   else renderList()
@@ -5625,7 +5627,7 @@ const views = [
   ['viewList', 'list', 'list'],
   ['viewPM', 'pm', 'pm'],
   ['viewTasks', 'tasks', 'tasks'],
-  ['viewBrief', 'brief', 'brief'],
+  ['viewDash', 'dash', 'dash'],
   ['viewReview', 'review', 'review']
 ]
 function setView (view) {
@@ -5644,7 +5646,7 @@ function setView (view) {
   document.body.classList.toggle('listView', view !== 'map')
   // The PM and review pages bring their own side column, so the detail panel
   // steps aside and the page gets the whole width.
-  document.body.classList.toggle('fullView', view === 'pm' || view === 'review' || view === 'brief')
+  document.body.classList.toggle('fullView', view === 'pm' || view === 'review' || view === 'dash')
   if (view === 'pm') {
     // The composer follows the page: here it talks to the PM, not to whoever
     // was selected in the village.
@@ -5671,7 +5673,7 @@ try {
   const saved = localStorage.getItem('aiagentView')
   const role = st.token ? safeGet(roleKey) : ''
   showMenu(role)
-  const adminOnly = saved === 'pm' || saved === 'tasks' || saved === 'brief'
+  const adminOnly = saved === 'pm' || saved === 'tasks'
   setView(views.some(row => row[1] === saved) && (role === 'admin' || !adminOnly) ? saved : 'list')
 } catch (e) { setView('list') }
 for (const [id, v] of views) $(id).addEventListener('click', () => goView(v))
@@ -6153,10 +6155,11 @@ function quietLine (a) {
   return tr('agent เงียบตั้งแต่ ') + ago(a.heartbeatAt) + tr(' — อาจหยุดไปแล้ว')
 }
 
-// ---------- Evening Brief (admin) ----------
-// One page from GET /brief: what the day changed, what is verified, what waits
-// on a decision, what the providers cost and how much of that is known. A
-// number nobody recorded reads Unknown. No progress bar, no percentage of done.
+// ---------- Dashboard ----------
+// One page from GET /dashboard: tokens, sessions, commands by channel and
+// reviews over 1, 7 or 30 days, then one row per session. The admin sees every
+// session and the task records; a user token sees its own sessions (the server
+// cuts it). A number nobody measured reads Unknown; nothing is estimated.
 const briefStatusLabel = {
   assigned: tr('มอบหมายแล้ว'),
   running: tr('กำลังทำ'),
@@ -6177,114 +6180,178 @@ const briefNextLabel = {
   retry: tr('ลองใหม่หรือยกเลิก'),
   rework: tr('รอแก้ตามที่ขอ')
 }
-const briefResultLabel = { passed: tr('ผ่าน'), failed: tr('ไม่ผ่าน'), notRun: tr('ยังไม่ได้รัน'), unknown: tr('ไม่ทราบ') }
-const briefCache = { at: 0, data: null, error: false, loading: false }
+const dashCache = { days: 7, at: 0, data: null, error: false, loading: 0 }
 
-function loadBrief (force) {
-  if (briefCache.loading || (!force && briefCache.at && Date.now() - briefCache.at < 30000)) return briefCache
-  briefCache.loading = true
-  api('/brief').then(
-    d => { briefCache.data = d; briefCache.error = false },
-    e => { if (!e || e.message !== 'auth') briefCache.error = true }
-  ).then(() => { briefCache.loading = false; briefCache.at = Date.now(); if (st.view === 'brief') render() })
-  return briefCache
-}
-
-function renderBrief () {
-  const entry = loadBrief(false)
-  patch($('brief'),
-    h('div', { class: 'briefHead' },
-      h('h2', null, tr('สรุปเย็น')),
-      h('button', { type: 'button', class: 'ghost', onclick: () => { loadBrief(true); render() } }, tr('รีเฟรช'))),
-    ...(entry.data ? briefBody(entry.data) : [h('p', { class: 'note' }, entry.error ? tr('โหลดไม่สำเร็จ') : tr('กำลังโหลด…'))]))
-}
-
-// briefMinutesText: recorded human minutes, or Unknown. 0 is a recorded value.
-function briefMinutesText (hm) {
-  if (!hm || hm.recorded == null) return tr('ไม่ทราบ')
-  return durationText(hm.recorded) + ' · ' + hm.tasksWithMinutes + '/' + hm.tasksTotal
-}
-
-// briefUsageRows: one row per provider. Tokens come from the usage ledger and
-// quota from the provider's own reading; a provider with neither is Unknown.
-function briefUsageRows (u) {
-  const prov = (u && u.byProvider) || []
-  const quotas = (u && u.quotas) || []
-  const ids = ['anthropic', 'openai', 'google']
-  for (const x of prov.map(p => p.prov).concat(quotas.map(q => q.providerId))) if (!ids.includes(x)) ids.push(x)
-  return ids.map(id => {
-    const p = prov.find(x => x.prov === id)
-    const qs = quotas.filter(q => q.providerId === id)
-    const actual = qs.filter(q => q.confidence === 'actual' && q.usedPercent != null)
-    return {
-      name: providerName[id] || id,
-      tokens: p ? tokenText(tokensOf(p)) : tr('ไม่ทราบ'),
-      quota: actual.length ? actual.map(q => windowName(q.windowMinutes) + ' ' + Math.round(q.usedPercent) + '%').join(', ') : tr('ไม่ทราบ'),
-      source: (actual[0] || qs[0] || {}).source || ''
-    }
+function loadDash (force) {
+  const days = dashCache.days
+  if (dashCache.loading === days || (!force && dashCache.at && dashCache.data && dashCache.data.days === days && Date.now() - dashCache.at < 30000)) return dashCache
+  dashCache.loading = days
+  api('/dashboard?days=' + days).then(
+    d => { if (dashCache.days === days) { dashCache.data = d; dashCache.error = false } },
+    e => { if (dashCache.days === days && (!e || e.message !== 'auth')) dashCache.error = true }
+  ).then(() => {
+    if (dashCache.loading === days) dashCache.loading = 0
+    dashCache.at = Date.now()
+    if (st.view === 'dash') render()
   })
+  return dashCache
 }
 
-function briefUsage (u) {
-  const rows = briefUsageRows(u)
-  const tk = u.tasks || {}
-  const names = (u.notCounted || []).map(p => providerName[p] || p.charAt(0).toUpperCase() + p.slice(1))
+function setDashDays (n) {
+  if (dashCache.days === n) return
+  dashCache.days = n
+  dashCache.data = null
+  dashCache.error = false
+  loadDash(true)
+  render()
+}
+
+function renderDash () {
+  const entry = loadDash(false)
+  const d = entry.data && entry.data.days === entry.days ? entry.data : null
+  patch($('dash'),
+    h('div', { class: 'dashHead' },
+      h('h2', null, 'Dashboard', h('span', { class: 'dashSub' }, ' | ' + tr('ภาพรวมการใช้งานทีม Agent'))),
+      h('div', { class: 'dashRange', role: 'group', 'aria-label': tr('ช่วงเวลา') },
+        [1, 7, 30].map(n => h('button', { type: 'button', class: n === entry.days ? 'on' : null, 'aria-pressed': String(n === entry.days), onclick: () => setDashDays(n) }, tr(n + ' วัน'))),
+        h('button', { type: 'button', class: 'ghost', onclick: () => { loadDash(true); render() } }, tr('รีเฟรช')))),
+    ...(d ? dashBody(d) : [h('p', { class: 'note' }, entry.error ? tr('โหลดไม่สำเร็จ') : tr('กำลังโหลด…'))]))
+}
+
+// dashSum: the commands of one channel map, every channel added
+function dashSum (m) { let n = 0; for (const k in (m || {})) n += Number(m[k]) || 0; return n }
+
+// dashPct: a whole-number share, or '' when there is nothing to share
+function dashPct (n, total) { return total > 0 ? Math.round(n * 100 / total) + '%' : '' }
+
+// dashSince: the "counted since" note, only while counting started inside the
+// range (before that, the range has commands nobody counted)
+function dashSince (d) {
+  if (!d.commandsSince) return tr('ไม่ทราบ')
+  return Date.parse(d.commandsSince) > Date.parse(d.rangeStart) ? tr('เริ่มเก็บตั้งแต่ ') + d.commandsSince.slice(0, 10) : ''
+}
+
+// dashChannelRows: the channels a person sends from, measured or Unknown.
+// The app's rows from an older release (no platform) and other tokens show
+// only when they have commands.
+function dashChannelRows (d) {
+  const c = d.commands || {}
+  const rows = [
+    { key: 'web', label: 'Web', n: c.web || 0 },
+    { key: 'ios', label: 'iOS', n: c.ios || 0 },
+    { key: 'android', label: 'Android', n: c.android || 0 }
+  ]
+  if (c.app) rows.push({ key: 'app', label: tr('แอป (ไม่ทราบระบบ)'), n: c.app })
+  rows.push({ key: 'terminal', label: 'Terminal', n: d.terminal == null ? null : d.terminal })
+  if (c.api) rows.push({ key: 'api', label: tr('อื่น ๆ (API)'), n: c.api })
+  return rows
+}
+
+// dashBar: a horizontal bar; its length is set through the CSSOM because the
+// page's CSP forbids style attributes.
+function dashBar (frac, cls) {
+  const fill = h('span', { class: 'dashFill ' + (cls || '') })
+  fill.style.width = Math.max(0, Math.min(100, frac * 100)) + '%'
+  return h('span', { class: 'dashTrack', 'aria-hidden': 'true' }, fill)
+}
+
+function dashTile (label, value, sub) {
+  return h('div', { class: 'dashTile' }, h('small', null, label), h('b', null, value), sub ? h('small', { class: 'note' }, sub) : null)
+}
+
+// dashDayChart: tokens per day, input and output stacked, the total over each
+// bar. A 30-day range labels every fifth day and the biggest bar only.
+function dashDayChart (days) {
+  const max = Math.max(1, ...days.map(x => tokensOf(x)))
+  const many = days.length > 7
+  const top = days.reduce((m, x, i) => tokensOf(x) > tokensOf(days[m]) ? i : m, 0)
+  const cols = days.map((x, i) => {
+    const total = tokensOf(x)
+    const seg = (v, cls) => { const e = h('span', { class: 'dashSeg ' + cls }); e.style.height = (v / max * 100) + '%'; return e }
+    const bar = h('span', { class: 'dashStack' }, seg(x.out || 0, 'out'), seg(x.in || 0, 'in'))
+    const label = total && (!many || i === top) ? tokenText(total) : ''
+    return h('div', { class: 'dashCol', title: x.day + ' · Input ' + tokenText(x.in) + ' · Output ' + tokenText(x.out) },
+      h('small', { class: 'dashVal' }, label), bar,
+      h('small', { class: 'dashDay' }, !many || i % 5 === 0 || i === days.length - 1 ? x.day.slice(5) : ''))
+  })
+  const sum = days.reduce((a, x) => { a.in += x.in || 0; a.out += x.out || 0; return a }, { in: 0, out: 0 })
+  return h('figure', { class: 'dashChart' },
+    h('div', { class: 'dashLegend' },
+      h('span', null, h('i', { class: 'sw in' }), 'Input'), h('span', null, h('i', { class: 'sw out' }), 'Output')),
+    h('div', { class: 'dashCols', role: 'img', 'aria-label': tr('token รายวัน') + ': Input ' + tokenText(sum.in) + ', Output ' + tokenText(sum.out) }, cols))
+}
+
+function dashSessionTable (d) {
+  const rows = d.sessions || []
+  if (!rows.length) return h('p', { class: 'note' }, tr('ยังไม่มีการใช้งานในช่วงนี้'))
+  const other = rows.some(r => (r.commands.app || 0) + (r.commands.api || 0) > 0)
+  const max = Math.max(1, ...rows.map(r => tokensOf(r)))
+  const cell = n => h('td', { class: 'num' }, String(n || 0))
+  return h('div', { class: 'dashTableWrap' },
+    h('table', { class: 'runs dashTable' },
+      h('thead', null, h('tr', null, ['Session', 'Tokens', 'Web', 'iOS', 'Android', 'Terminal'].concat(other ? [tr('อื่น ๆ')] : [], [tr('ตรวจแล้ว')]).map(c => h('th', null, c)))),
+      h('tbody', null, rows.map(r => h('tr', null,
+        h('td', { class: 'dashWho' }, h('b', null, r.name), r.room ? [' ', h('span', { class: 'roleBadge' }, r.room)] : null,
+          h('small', { class: 'note dashTopic' }, r.title || r.branch || '—')),
+        h('td', { class: 'num' }, tokenText(tokensOf(r)), dashBar(tokensOf(r) / max, 'in')),
+        cell(r.commands.web), cell(r.commands.ios), cell(r.commands.android),
+        h('td', { class: 'num note', title: tr('ไม่ทราบ') }, '—'),
+        other ? cell((r.commands.app || 0) + (r.commands.api || 0)) : null,
+        cell(r.reviewed))))))
+}
+
+function dashRecords (rec) {
+  const missions = rec.missions || []
+  const need = rec.needsDecision || []
+  return h('section', { class: 'dashSec' }, h('h3', null, tr('งานที่บันทึกไว้ (task records)')),
+    missions.length ? missions.map(m => h('div', { class: 'card briefRow' }, h('b', null, m.missionId || '—'),
+      h('small', { class: 'note' }, Object.keys(m.counts).map(k => (briefStatusLabel[k] || k) + ' ' + m.counts[k]).join(' · '))))
+      : h('p', { class: 'note' }, tr('ไม่มีงานที่บันทึกไว้ — agent บันทึกด้วยคำสั่ง aiagent records')),
+    need.length ? [h('small', { class: 'note' }, tr('รอตัดสินใจ / ติดขัด / ไม่สำเร็จ')), ...need.map(briefTaskRow)] : null)
+}
+
+function dashBody (d) {
+  const t = d.totals || {}
+  const cmds = dashSum(d.commands)
+  const rv = d.reviews || {}
+  const checked = (rv.approved || 0) + (rv.revise || 0)
+  const ch = dashChannelRows(d)
+  const chMax = Math.max(1, ...ch.map(r => r.n || 0))
+  const rvAll = checked + (rv.open || 0)
+  const notCounted = (d.notCounted || []).map(p => providerName[p] || p.charAt(0).toUpperCase() + p.slice(1))
+  const since = dashSince(d)
   return [
-    h('table', { class: 'runs' },
-      h('thead', null, h('tr', null, [tr('ผู้ให้บริการ'), tr('token วันนี้'), 'Quota', tr('ที่มา')].map(c => h('th', null, c)))),
-      h('tbody', null, rows.map(r => h('tr', null, h('td', null, r.name), h('td', null, r.tokens), h('td', null, r.quota), h('td', { class: 'note' }, r.source))))),
-    names.length ? h('p', { class: 'note' }, tr('ไม่มีตัวเลข token จาก') + ' ' + names.join(', ')) : null,
-    h('p', { class: 'note' }, tr('token บนงานที่บันทึกไว้: ') + (tk.inputTokens == null && tk.outputTokens == null ? tr('ไม่ทราบ')
-      : tr('เข้า') + ' ' + (tk.inputTokens == null ? tr('ไม่ทราบ') : tokenText(tk.inputTokens)) + ' · ' + tr('ออก') + ' ' + (tk.outputTokens == null ? tr('ไม่ทราบ') : tokenText(tk.outputTokens)))),
-    h('p', { class: 'note' }, tr('ตัวเลข token เป็นค่าประมาณจาก transcript ไม่ใช่ใบแจ้งหนี้ · ตัวเลข quota เป็น % ของแต่ละเจ้า เทียบหรือรวมกันไม่ได้'))
+    h('div', { class: 'dashTiles' },
+      dashTile(tr('Tokens รวม'), tokenText(tokensOf(t)), 'Input ' + tokenText(t.in) + ' · Output ' + tokenText(t.out)),
+      dashTile(tr('เซสชันที่ใช้งาน'), String(d.sessionsActive || 0), null),
+      dashTile(tr('คำสั่งทั้งหมด'), String(cmds), since || null),
+      dashTile(tr('ตรวจแล้ว'), String(checked), tr('อนุมัติ') + ' ' + (rv.approved || 0) + ' · ' + tr('ขอแก้') + ' ' + (rv.revise || 0))),
+    h('section', { class: 'dashSec' }, h('h3', null, tr('token รายวัน')), dashDayChart(d.byDay || [])),
+    h('div', { class: 'dashTwo' },
+      h('section', { class: 'dashSec' }, h('h3', null, tr('การใช้งานตามช่องทางคำสั่ง')),
+        ch.map(r => h('div', { class: 'dashRow' },
+          h('span', { class: 'dashLbl' }, r.label),
+          r.n == null ? h('span', { class: 'dashTrack' }) : dashBar(r.n / chMax, 'in'),
+          h('span', { class: 'dashNum' }, r.n == null ? tr('ไม่ทราบ') : r.n + (cmds ? ' · ' + dashPct(r.n, cmds) : '')))),
+        h('p', { class: 'note' }, (since ? since + ' · ' : '') + tr('Terminal: คำสั่งที่พิมพ์ใน CLI เองแยกจากที่ aiagent พิมพ์ให้ไม่ได้ จึงไม่ทราบ'))),
+      h('section', { class: 'dashSec' }, h('h3', null, tr('ผลการรีวิว')),
+        [['approved', tr('อนุมัติ'), 'ok'], ['revise', tr('ขอแก้'), 'warn'], ['open', tr('รอตรวจ'), 'wait']].map(([k, label, cls]) =>
+          h('div', { class: 'dashRow' }, h('span', { class: 'dashLbl' }, label), dashBar((rv[k] || 0) / Math.max(1, rvAll), cls),
+            h('span', { class: 'dashNum' }, (rv[k] || 0) + (rvAll ? ' · ' + dashPct(rv[k] || 0, rvAll) : '')))),
+        h('p', { class: 'note' }, tr('อนุมัติ/ขอแก้ นับที่ตอบในช่วงนี้ · รอตรวจ นับทั้งหมดที่ยังเปิดอยู่')))),
+    h('section', { class: 'dashSec' }, h('h3', null, tr('การใช้งานรายเซสชัน')), dashSessionTable(d)),
+    d.records ? dashRecords(d.records) : null,
+    h('p', { class: 'note' }, tr('token จาก transcript ของ agent ไม่ใช่ใบแจ้งหนี้ · ไม่มีข้อมูลจะแสดง ไม่ทราบ ไม่ประมาณเอง') +
+      (notCounted.length ? ' · ' + tr('ไม่มีตัวเลข token จาก') + ' ' + notCounted.join(', ') : ''))
   ]
 }
 
-// briefEvidence: the proofs of one task. A ref is a link only when it is a web
-// address; a file path or a commit stays plain text.
-function briefEvidence (items) {
-  return (items || []).map(e => {
-    const web = /^https?:\/\//.test(e.ref || '')
-    const ref = web ? h('a', { href: e.ref, target: '_blank', rel: 'noopener noreferrer' }, e.ref) : h('code', null, e.ref)
-    return h('div', { class: 'briefEv' },
-      h('span', { class: 'tpill' }, e.type),
-      ref,
-      e.revision ? h('small', { class: 'note', title: e.revision }, ' · ' + e.revision.slice(0, 12)) : h('small', { class: 'note' }, ' · ' + tr('ไม่มี revision')),
-      h('span', { class: 'briefRes r-' + e.result }, briefResultLabel[e.result] || e.result))
-  })
-}
-
-function briefTaskRow (t, withEvidence) {
+function briefTaskRow (t) {
   return h('div', { class: 'card briefRow' },
     h('b', null, t.taskId), h('span', null, ' · ' + t.goal + ' '),
     h('span', { class: 'tpill s-' + t.status }, briefStatusLabel[t.status] || t.status),
     t.next ? h('small', { class: 'note' }, tr('ต้องตัดสินใจ: ') + (briefNextLabel[t.next] || t.next)) : null,
-    t.note ? h('small', { class: 'note' }, t.note) : null,
-    withEvidence ? (t.evidence && t.evidence.length ? briefEvidence(t.evidence) : h('small', { class: 'note' }, tr('ยังไม่มีหลักฐาน'))) : null)
-}
-
-function briefBody (d) {
-  const none = text => h('p', { class: 'note' }, text)
-  const missions = d.missions || []
-  const nothing = !missions.length && !(d.verified || []).length && !(d.needsDecision || []).length && !(d.next || []).length
-  return [
-    h('p', { class: 'note' }, d.day + ' · ' + tr('สรุปจากบันทึกงานในเครื่องนี้เท่านั้น ไม่ประมาณเอง')),
-    nothing ? none(tr('ยังไม่มีบันทึกงาน — PM เพิ่มได้ผ่าน API ของ admin')) : null,
-    h('section', { class: 'briefSec' }, h('h3', null, tr('ภารกิจวันนี้และสิ่งที่เปลี่ยน')),
-      missions.length ? missions.map(m => h('div', { class: 'card briefRow' }, h('b', null, m.missionId || '—'),
-        h('small', { class: 'note' }, Object.keys(m.counts).map(k => (briefStatusLabel[k] || k) + ' ' + m.counts[k]).join(' · '))))
-        : none(tr('ไม่มีภารกิจ')),
-      (d.changedToday || []).length ? [h('small', { class: 'note' }, tr('เปลี่ยนวันนี้')), ...d.changedToday.map(t => briefTaskRow(t, false))] : null),
-    h('section', { class: 'briefSec' }, h('h3', null, tr('งานที่ยืนยันหลักฐานแล้ว')),
-      (d.verified || []).length ? d.verified.map(t => briefTaskRow(t, true)) : none(tr('ยังไม่มีงานที่ยืนยันหลักฐาน'))),
-    h('section', { class: 'briefSec' }, h('h3', null, tr('รอตัดสินใจ / ติดขัด / ไม่สำเร็จ')),
-      (d.needsDecision || []).length ? d.needsDecision.map(t => briefTaskRow(t, false)) : none(tr('ไม่มีอะไรรอคุณ'))),
-    h('section', { class: 'briefSec' }, h('h3', null, tr('การใช้ผู้ให้บริการและ quota')), briefUsage(d.usage || {})),
-    h('section', { class: 'briefSec' }, h('h3', null, tr('เวลาของคน')), h('p', null, briefMinutesText(d.humanMinutes)),
-      h('p', { class: 'note' }, tr('แสดงเฉพาะเวลาที่บันทึกไว้จริง'))),
-    h('section', { class: 'briefSec' }, h('h3', null, tr('งานถัดไป')),
-      (d.next || []).length ? d.next.map(t => briefTaskRow(t, false)) : none(tr('ยังไม่มีงานที่วางแผนไว้')))
-  ]
+    t.note ? h('small', { class: 'note' }, t.note) : null)
 }
 
 function taskPill (status) {

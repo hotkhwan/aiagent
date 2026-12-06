@@ -3,6 +3,11 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.18.0 (2026-12-06)
+
+- feat(web): the Evening Brief tab ("สรุปเย็น") is replaced by a Dashboard for every role: tokens (input · output) per day over 1, 7 or 30 days, active sessions, commands by channel (Web, iOS, Android; Terminal shows Unknown), review results (approved, changes requested, waiting) and one row per session with its tokens, channels, reviews and topic (the session's title or branch). A sub-agent's tokens are counted once, under the session that launched it. The admin sees every session and the task records that waited on a decision; a user token, and its phone, sees its own sessions (`GET /dashboard`, the same cut as `/usage`). Nothing is estimated: what is not measured reads Unknown. `GET /brief` stays for the app before 1.26.
+- feat(server): each command a person sends is counted by channel in a new local ledger, `command-ledger.jsonl` (counters only, never the text; 0600; 90 days), from this release on; the Dashboard says "counted since" the day it began. The web page and the app name themselves with `X-Aiagent-Client`; a paired phone is always the app, a browser a phone signed in is the web, any other token is "api". On an `--os-users` host the main service counts a command it forwards to a room, and the room does not count it again.
+
 ## v1.17.7 (2026-12-06)
 
 - fix(relay): a message sent from the web to a background session whose folder is under a trusted root no longer fails with "Claude Code ถามว่าเชื่อถือโฟลเดอร์นี้หรือไม่ … ซึ่งไม่อยู่ใต้ trusted root". Claude Code 2.1.325 asked the folder-trust question on `claude attach` for a worktree (…/LittleDays/.claude/worktrees/T-0001-A1) that ~/.claude.json already trusted, and aiagent, having nothing new to write, left it for the owner and said the folder was outside every root. When the folder the question names is under a trusted root, aiagent now answers "Yes, I trust this folder" itself (audited as `aiagent.autoTrust`), as docs/INSTALL.md says it does; outside every root, the home folder included, the owner still answers. If answering fails, the message says the folder is under a root.

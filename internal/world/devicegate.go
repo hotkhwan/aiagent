@@ -36,6 +36,8 @@ var deviceRoutes = map[string][]string{
 		// token count. Reading only; machine settings stay off phones.
 		`/pm`, `/tasks`, `/tasks/[A-Za-z0-9._-]+`, `/tasks/[A-Za-z0-9._-]+/review`,
 		`/runs/[A-Za-z0-9._-]+/log`, `/usage`,
+		// the Dashboard is read-only; a user's phone gets its own sessions
+		`/dashboard`,
 	},
 	"PUT":    {`/faces/(account|settings)`, `/faces/sessions/[A-Za-z0-9-]+`},
 	"DELETE": {`/faces/account`, `/faces/sessions/[A-Za-z0-9-]+`},
