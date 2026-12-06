@@ -2,7 +2,7 @@
 //
 // `aiagent records`: the task and evidence records written on this machine.
 // It opens the same file as the service (task_records.go, under the same
-// flock) and applies the same rules, so the Evening Brief shows a write at
+// flock) and applies the same rules, so the Dashboard shows a write at
 // once. No network and no token: who may write is who may write the state
 // directory (0700, file 0600), the machine's own user. A phone never can.
 // Nothing in a record is run. Every write is audited like the admin API's,

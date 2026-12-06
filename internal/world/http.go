@@ -169,6 +169,10 @@ type Service struct {
 	recs     *recordStore
 	recsOnce sync.Once
 
+	// cmds is the command ledger the Dashboard reads (command_ledger.go)
+	cmds     *commandLedger
+	cmdsOnce sync.Once
+
 	// bg tracks background PM calls so tests and shutdown can wait for them.
 	bg       sync.WaitGroup
 	agentsMu sync.Mutex
@@ -560,6 +564,7 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Post("/policy/autoapprove", s.handleSetAutoApprove)
 	api.Post("/policy/idle", s.handleSetIdle)
 	api.Get("/usage", s.handleUsage)
+	api.Get("/dashboard", s.handleDashboard)
 	api.Post("/codex/model", s.handleCodexModel)
 	api.Post("/reviews/:id/view", s.handleReviewTicket)
 	api.Get("/reviews/:id/code", s.handleReviewCode)
@@ -923,9 +928,11 @@ func (s *Service) handleMessage(c fiber.Ctx) error {
 			// The web's workspace chat posts here (web/app.js). agcmd dispatch
 			// never calls this route, so a send here is counted as human.
 			s.Collector.countOrigin(id, originHuman)
+			s.countCommand(c, id)
 			delivery = s.Collector.AwaitDelivery(c.Context(), id, body.Message, sentAt)
 		}
-		return fiber.Map{"workspace": body.Workspace, "delivery": delivery}, nil
+		// sessionId lets the main service count a send it forwarded here
+		return fiber.Map{"workspace": body.Workspace, "delivery": delivery, "sessionId": s.Collector.workspaceSession(c.Context(), body.Workspace)}, nil
 	})
 }
 
@@ -1052,12 +1059,14 @@ func (s *Service) handleSessionMessage(c fiber.Ctx) error {
 			if qerr != nil {
 				return nil, qerr
 			}
+			s.countCommand(c, id)
 			return fiber.Map{"sessionId": id, "queued": true, "pendingId": p.ID, "woken": woken}, nil
 		}
 		if err != nil {
 			return fiber.Map{"sessionId": id, "via": how}, err
 		}
 		s.Collector.countOrigin(id, originHuman)
+		s.countCommand(c, id)
 		// tmux exiting 0 is not delivery; the transcript is the evidence.
 		delivery := s.Collector.AwaitDelivery(c.Context(), id, body.Message, sentAt)
 		return fiber.Map{"sessionId": id, "via": how, "delivery": delivery, "woken": woken}, nil
