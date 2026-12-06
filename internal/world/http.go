@@ -140,6 +140,11 @@ type Service struct {
 	setup        setupCache // setup.go: the setup wizard's status, kept 5 s
 	pushSource   func(context.Context, Identity) ([]PushItem, error)
 	push         pushState
+	// auto-close of finished child sessions (autoclose.go); closeStopFn
+	// stands in for Collector.Stop in tests
+	closeStopFn func(context.Context, string) (string, error)
+	closeMu     sync.Mutex
+	closeFailed map[string]time.Time
 	// Duties records what each room is for (roomduties.go); nil without rooms.
 	Duties  *RoomDuties
 	roomRev roomReviewCache

@@ -3,6 +3,12 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.20.2 (2026-12-06)
+
+- fix(sessions): a stopped session that aiagent did not open can be removed from the list. Before, only a session opened from aiagent (`aiagent-ws-*`) had a remove; any other stopped session stayed listed for the rest of the day, and the app had no remove at all. `POST /sessions/:id/remove` now takes such a session off every list (List, village, app, push) through `session-dismissed.json`; its transcript stays on disk, and it is listed again once it runs. A running session is refused (409). The web's session page and the app (1.27.1+54) offer "ลบออกจากรายการ" on a stopped session (admin).
+- feat(sessions): finished child sessions close by themselves. Once a minute, a session with a parent whose process is gone is taken off the lists, and one that has rested (idle or done, no question waiting, not blocked) for 30 minutes is stopped through its own stop route, then taken off. A child at work or waiting on a person is never touched; a stop that fails is not tried again for an hour. Each close is audited as `aiagent.autoClose`.
+- fix(sessions): a sub-agent finished for 30 minutes leaves its main agent's card: neither listed nor counted (a busy session's card said "143 sub-agents", all long finished). Its tokens stay on the Dashboard.
+
 ## v1.20.1 (2026-12-06)
 
 - fix(sessions): a session with a parent is never a card, a row or a push of its own, wherever its parent is. Before, a helper whose parent was not listed, or whose parent was itself a helper, stayed in the List and could notify. Now every session with a parent (from `AIAGENT_PARENT_SESSION` or moved under one by the admin) is taken out of the List, the ended list, the village and the push items on the server, so older app builds get it too. It is shown on the session at the top of its parents when that one is listed, otherwise nowhere; its own page still opens. The Dashboard counts a helper's helper on the top session.
