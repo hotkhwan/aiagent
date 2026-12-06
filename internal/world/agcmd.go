@@ -584,6 +584,9 @@ func (c *Collector) Stop(ctx context.Context, sessionID string) (string, error) 
 		return "", ErrNotFound("ไม่พบ session ที่เปิดอยู่ด้วยรหัสนี้")
 	}
 	switch target.StopVia {
+	case "headlessStop":
+		defer c.invalidate()
+		return "headless stop", c.Headless.Stop(target.SessionID)
 	case "managedStop":
 		return "tmux kill-session " + target.managedTmux, c.stopManaged(ctx, target.managedTmux)
 	case "agcmdRestart":

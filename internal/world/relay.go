@@ -158,6 +158,11 @@ func (c *Collector) SetModel(ctx context.Context, id, alias string) (string, err
 			return "", ErrConflict("สลับโมเดลจากเว็บได้เฉพาะ session ของ Claude Code")
 		}
 	}
+	if c.Headless.Live(id) {
+		// the CLI's set_model control request: nothing is typed
+		defer c.invalidate()
+		return "headless set_model", c.Headless.SetModel(id, alias)
+	}
 	return c.SendToSession(ctx, id, "/model "+alias)
 }
 
@@ -235,8 +240,38 @@ func sdkStarted(ss *Session) bool {
 // with a fresh snapshot under the session's lock.
 func (c *Collector) wakeNeeded(ctx context.Context, id string) bool {
 	t := c.lookupSession(ctx, id, false)
-	return t != nil && !t.reachable() && c.wakeable(t)
+	return t != nil && (!t.reachable() || c.headlessTakes(t)) && c.wakeable(t)
 }
+
+// headlessTakes: with headless wake on, a background job the daemon keeps as
+// done (no process holds it) is woken headless like any finished session,
+// rather than attached through a relay pane.
+func (c *Collector) headlessTakes(ss *Session) bool {
+	return c.Headless != nil && !ss.Live && ss.RuntimeType == "claudeCode" &&
+		ss.Kind == "bg" && ss.AgentState == "done" && ss.home == c.serviceHome()
+}
+
+// wake starts a finished session for a message: headless when it is on,
+// and the tmux relay when it is off or the headless start fails outright.
+func (c *Collector) wake(ctx context.Context, ss *Session) error {
+	dir := c.resumeDir(ss)
+	if c.Headless != nil {
+		err := c.Headless.Start(ss.SessionID, dir, ss.Model, lastPermissionMode(ss.sourcePath))
+		if !isHeadlessStart(err) {
+			return err
+		}
+		log.Printf("headless wake of %s did not start (%v); waking it through tmux", shortID(ss.SessionID), err)
+		if c.headlessTakes(ss) {
+			// a done job is reached by attach: nothing to start
+			return errRelayReaches
+		}
+	}
+	return c.wakeInBackground(ctx, ss, dir)
+}
+
+// errRelayReaches: the headless wake did not start, and the relay reaches the
+// session as it is (a background job kept as done).
+var errRelayReaches = errors.New("the relay reaches this session")
 
 // sessionByID reads the session from a fresh snapshot, nil when unknown.
 func (c *Collector) sessionByID(ctx context.Context, id string) *Session {
@@ -280,21 +315,19 @@ func (c *Collector) WakeSession(ctx context.Context, id string) (bool, error) {
 	if target == nil {
 		return false, ErrNotFound("ไม่พบ session รหัสนี้")
 	}
-	if target.reachable() {
+	if target.reachable() && !c.headlessTakes(target) {
 		return true, nil
 	}
 	if !c.wakeable(target) {
 		return false, ErrConflict("session นี้ปลุกจากที่นี่ไม่ได้ จึงส่งข้อความไม่ได้")
 	}
-	if c.Headless != nil {
-		if err := c.Headless.Start(target.SessionID, c.resumeDir(target)); err != nil {
-			return false, err
-		}
-	} else if err := c.wakeInBackground(ctx, target, c.resumeDir(target)); err != nil {
+	if err := c.wake(ctx, target); errors.Is(err, errRelayReaches) {
+		return true, nil
+	} else if err != nil {
 		return false, err
 	}
 	for i := 0; i < wakeRounds; i++ {
-		if t := c.sessionByID(ctx, id); t != nil && t.reachable() {
+		if t := c.sessionByID(ctx, id); t != nil && t.reachable() && !c.headlessTakes(t) {
 			return true, nil
 		}
 		if !c.waitRound(ctx) {
@@ -351,11 +384,7 @@ func (c *Collector) ResumeSession(ctx context.Context, id string) (string, error
 		}
 	}
 	defer c.lockSend("relay:" + relayName(short))()
-	if c.Headless != nil {
-		if err := c.Headless.Start(target.SessionID, c.resumeDir(target)); err != nil {
-			return "", err
-		}
-	} else if err := c.wakeInBackground(ctx, target, c.resumeDir(target)); err != nil {
+	if err := c.wake(ctx, target); err != nil && !errors.Is(err, errRelayReaches) {
 		return "", err
 	}
 	c.invalidate()

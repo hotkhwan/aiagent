@@ -479,6 +479,9 @@ func (c *Collector) decideStop(ss *Session) {
 		return
 	}
 	switch {
+	case ss.RuntimeType == "claudeCode" && c.Headless.Live(ss.SessionID):
+		// woken headless: its host stops it, and the next message wakes it
+		ss.StopVia = "headlessStop"
 	case ss.managedTmux != "":
 		ss.StopVia = "managedStop"
 	case ss.inPane != "":
