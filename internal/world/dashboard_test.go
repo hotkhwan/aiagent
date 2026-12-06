@@ -42,6 +42,7 @@ type dashSession struct {
 	Commands map[string]int `json:"commands"`
 	Reviewed int            `json:"reviewed"`
 	Subs     int            `json:"subAgents"`
+	Children int            `json:"childSessions"`
 }
 
 type dashBody struct {

@@ -31,3 +31,29 @@ func TestSubAgentTallyText(t *testing.T) {
 		t.Errorf("subTallyText = %q, want %q", got, want)
 	}
 }
+
+// Owner, 2026-12-06: a session another session opened is folded under it like
+// a sub-agent. The card counts them; the panel lists them, each opening its
+// own page (found among the folded sessions the server sends).
+func TestChildSessionsAreCountedOnTheParent(t *testing.T) {
+	app := readWebFile(t, "app.js")
+	if !strings.Contains(jsFunc(t, app, "sessionCard"), "childTallyText(sess)") {
+		t.Error("the List card must show how many sessions it opened")
+	}
+	if !strings.Contains(jsFunc(t, app, "sessionHeader"), "childCards(sess)") {
+		t.Error("the panel must list the sessions it opened")
+	}
+	if !strings.Contains(jsFunc(t, app, "allSessions"), "foldedSessions") {
+		t.Error("a folded session's page must be found")
+	}
+	var got []string
+	runChipJS(t, []string{"childTallyText"}, `console.log(JSON.stringify([
+  childTallyText({ childTally: { running: 1, done: 1 } }),
+  childTallyText({ childTally: { running: 0, done: 3 } }),
+  childTallyText({})
+]))`, &got)
+	want := []string{"2 session ย่อย (ทำอยู่ 1)", "3 session ย่อย", ""}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("childTallyText = %q, want %q", got, want)
+	}
+}

@@ -33,10 +33,14 @@ type DashboardSession struct {
 	Reviewed int            `json:"reviewed"`
 	// SubAgents is how many sub-agents the session ran in the range; their
 	// tokens are already in In and Out. A sub-agent is never a row.
-	SubAgents int    `json:"subAgents,omitempty"`
-	LastAt    string `json:"lastAt,omitempty"`
-	last      time.Time
-	owner     string
+	SubAgents int `json:"subAgents,omitempty"`
+	// ChildSessions is how many sessions this one opened that worked in the
+	// range (childsessions.go); their tokens, commands and reviews are
+	// counted here. A child session is never a row.
+	ChildSessions int    `json:"childSessions,omitempty"`
+	LastAt        string `json:"lastAt,omitempty"`
+	last          time.Time
+	owner         string
 }
 
 func (s *Service) handleDashboard(c fiber.Ctx) error {
@@ -82,6 +86,20 @@ func (s *Service) buildDashboard(c fiber.Ctx, days int, visible func(usageRecord
 		return at, err == nil && !at.Before(start)
 	}
 
+	// a session another session opened is counted under that session
+	parents := s.Collector.SessionParents()
+	childSeen := map[string]bool{}
+	up := func(sid string) string {
+		if p := parents[sid]; p != "" && p != sid {
+			if !childSeen[sid] {
+				childSeen[sid] = true
+				row(p).ChildSessions++
+			}
+			return p
+		}
+		return sid
+	}
+
 	// tokens, a sub-agent's under its parent; the ledger also says whose
 	// room a session is, which the command ledger does not repeat
 	where := map[string]usageRecord{}
@@ -98,14 +116,14 @@ func (s *Service) buildDashboard(c fiber.Ctx, days int, visible func(usageRecord
 		if !ok || !visible(u) {
 			continue
 		}
-		r := row(sid)
+		r := row(up(sid))
 		r.In += u.In
 		r.Out += u.Out
 		if u.Parent != "" && !subSeen[u.SID] {
 			subSeen[u.SID] = true
 			r.SubAgents++
 		}
-		if u.Parent == "" && !at.Before(r.last) {
+		if u.Parent == "" && r.SID == sid && !at.Before(r.last) {
 			r.last, r.Name, r.Prov, r.Model, r.Room, r.owner = at, u.Name, u.Prov, u.Model, u.Room, u.Owner
 		}
 	}
@@ -139,7 +157,7 @@ func (s *Service) buildDashboard(c fiber.Ctx, days int, visible func(usageRecord
 			continue
 		}
 		commands[cr.Ch]++
-		r := row(cr.SID)
+		r := row(up(cr.SID))
 		r.Commands[cr.Ch]++
 		if r.Room == "" {
 			r.Room = w.Room
@@ -168,7 +186,7 @@ func (s *Service) buildDashboard(c fiber.Ctx, days int, visible func(usageRecord
 		case rv.DecidedAt != nil && !rv.DecidedAt.Before(start):
 			reviews[rv.Status]++
 			if rv.SessionID != "" {
-				row(rv.SessionID).Reviewed++
+				row(up(rv.SessionID)).Reviewed++
 			}
 		}
 	}
