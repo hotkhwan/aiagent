@@ -191,7 +191,6 @@ func stdinLog(home string) string {
 	return string(b)
 }
 
-
 func startFake(t *testing.T, env ...string) (h *HeadlessWake, home string) {
 	t.Helper()
 	home = shortTemp(t)
