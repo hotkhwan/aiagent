@@ -39,6 +39,7 @@
 //	POST /aiagent/api/sessions/:id/remove token (admin) — dismiss an ended
 //	                                   spawned session: kill its aiagent-ws-*
 //	                                   tmux session, drop its record
+//	POST /aiagent/api/sessions/:id/parent token (admin) — {parent: id|""} put a session under another, or back in the list (adopt.go)
 //	POST /aiagent/api/sessions/:id/resume token — start a stopped session on its
 //	                                   own conversation, in the background
 //	                                   (claude --bg --resume); nothing typed
@@ -546,6 +547,7 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Post("/sessions/:id/look", s.handleSessionLook)
 	api.Post("/sessions/:id/mode", s.handleSessionMode)
 	api.Post("/sessions/:id/admin", s.handleSessionAdmin)
+	api.Post("/sessions/:id/parent", s.handleSessionParent)
 	s.mountFaces(api)
 	s.mountEnvironments(api)
 	api.Post("/messages", s.handleMessage)

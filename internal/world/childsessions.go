@@ -64,33 +64,63 @@ type parentPane struct {
 	pid     int
 }
 
-// markParents sets ParentSession on the live sessions started with one, and
-// remembers it.
+// markParents sets ParentSession on the sessions started with one, or put
+// under one by the admin (adopt.go), and remembers it. The parent is named by
+// its full id: a short one (the id `claude attach` knows a background job by,
+// which an admin session passes on) is looked up among the sessions.
 func (c *Collector) markParents(ctx context.Context, sessions []Session, pt procTable) {
 	var panes []parentPane
 	panesRead := false
+	adopted := c.adoptions()
 	for i := range sessions {
 		ss := &sessions[i]
-		if !ss.Live || ss.Pid <= 1 {
-			continue
-		}
-		parent := c.procParentEnv(ss.Pid)
-		if parent == "" {
-			if !panesRead {
-				panes, panesRead = c.tmuxPanes(ctx), true
-			}
-			for _, p := range panes {
-				if p.pid > 1 && pt.descendsFrom(ss.Pid, p.pid) {
-					parent = c.tmuxParentEnv(ctx, p)
-					break
+		parent, chosen := adopted[ss.SessionID]
+		if !chosen && ss.Live && ss.Pid > 1 {
+			parent = c.procParentEnv(ss.Pid)
+			if parent == "" {
+				if !panesRead {
+					panes, panesRead = c.tmuxPanes(ctx), true
+				}
+				for _, p := range panes {
+					if p.pid > 1 && pt.descendsFrom(ss.Pid, p.pid) {
+						parent = c.tmuxParentEnv(ctx, p)
+						break
+					}
 				}
 			}
 		}
+		parent = resolveParent(sessions, parent)
 		if parent != "" && parent != ss.SessionID && parentIDRE.MatchString(parent) {
 			ss.ParentSession = parent
 		}
 	}
-	c.rememberParents(sessions)
+	c.rememberParents(sessions, adopted)
+}
+
+// resolveParent names a parent by the full id of the session it is: the id
+// itself, or the one session whose id or background job starts with it (eight
+// characters at least). Anything else is returned as it is.
+func resolveParent(sessions []Session, parent string) string {
+	if len(parent) < 8 {
+		return parent
+	}
+	found := ""
+	for i := range sessions {
+		ss := &sessions[i]
+		if ss.SessionID == parent {
+			return parent
+		}
+		if strings.HasPrefix(ss.SessionID, parent) || ss.jobShort() == parent {
+			if found != "" && found != ss.SessionID {
+				return parent // two match: name none
+			}
+			found = ss.SessionID
+		}
+	}
+	if found == "" {
+		return parent
+	}
+	return found
 }
 
 // procParentEnv reads the variable from /proc/<pid>/environ (Linux).
@@ -163,27 +193,37 @@ func (c *Collector) sessionParentsPath() string {
 	return filepath.Join(c.stateDir(), sessionParentsFile)
 }
 
-// SessionParents maps every child session seen to its parent.
+// SessionParents maps every child session seen to its parent. A session the
+// admin moved back to the list maps to "".
 func (c *Collector) SessionParents() map[string]string {
 	m := map[string]string{}
 	if b, err := os.ReadFile(c.sessionParentsPath()); err == nil {
 		_ = json.Unmarshal(b, &m)
 	}
+	for id, p := range c.adoptions() {
+		if p == "" || m[id] == "" {
+			m[id] = p
+		}
+	}
 	return m
 }
 
-func (c *Collector) rememberParents(sessions []Session) {
+func (c *Collector) rememberParents(sessions []Session, adopted map[string]string) {
 	if c.stateDir() == "" {
 		return
 	}
-	var m map[string]string
+	m := c.learntParents()
 	changed := false
 	for _, ss := range sessions {
-		if ss.ParentSession == "" {
+		if p, ok := adopted[ss.SessionID]; ok && p == "" {
+			if _, had := m[ss.SessionID]; had {
+				delete(m, ss.SessionID)
+				changed = true
+			}
 			continue
 		}
-		if m == nil {
-			m = c.SessionParents()
+		if ss.ParentSession == "" {
+			continue
 		}
 		if m[ss.SessionID] != ss.ParentSession {
 			m[ss.SessionID] = ss.ParentSession
@@ -209,6 +249,15 @@ func (c *Collector) rememberParents(sessions []Session) {
 	}
 }
 
+// learntParents is what the variable named, as remembered.
+func (c *Collector) learntParents() map[string]string {
+	m := map[string]string{}
+	if b, err := os.ReadFile(c.sessionParentsPath()); err == nil {
+		_ = json.Unmarshal(b, &m)
+	}
+	return m
+}
+
 func childOf(ss Session) ChildSession {
 	status := ss.Status
 	if !ss.Live {
@@ -218,45 +267,72 @@ func childOf(ss Session) ChildSession {
 		Title: ss.Title, StartedAt: ss.StartedAt, LastEventAt: ss.LastEventAt}
 }
 
-// foldChildren takes the child sessions out of the list and the ended list
-// and puts them on their parent. A child whose parent is not in the list
-// stays where it is, so nothing goes missing.
+// topOf follows a session's parents up to the session at the top: the one
+// with none. child says it has a parent at all. A listed session's own
+// ParentSession speaks first (an admin moving it back to the list clears it);
+// a session not listed or not running has the remembered one.
+func topOf(sessions []Session, parents map[string]string, id string) (top string, child bool) {
+	own := map[string]string{}
+	for i := range sessions {
+		if p := sessions[i].ParentSession; p != "" {
+			own[sessions[i].SessionID] = p
+		}
+	}
+	seen := map[string]bool{id: true}
+	top = id
+	for range sessionParentsMax {
+		p, ok := own[top]
+		if !ok {
+			p = parents[top]
+		}
+		p = resolveParent(sessions, p)
+		if p == "" || seen[p] {
+			break
+		}
+		seen[p] = true
+		top, child = p, true
+	}
+	return top, child
+}
+
+// foldChildren takes every session with a parent out of the list and the
+// ended list: none is a row, a card, a village figure or a push of its own
+// (owner, 2026-12-06). It is shown on the session at the top of its parents
+// when that one is listed, otherwise nowhere; its own page still opens.
 func foldChildren(snap Snapshot, parents map[string]string) Snapshot {
 	at := map[string]int{}
 	for i, ss := range snap.Sessions {
 		at[ss.SessionID] = i
 	}
-	parentIdx := func(child, parent string) (int, bool) {
-		if parent == "" || parent == child {
-			return 0, false
-		}
-		i, ok := at[parent]
-		if !ok || snap.Sessions[i].ParentSession != "" { // one level only
-			return 0, false
-		}
-		return i, true
+	parentIdx := func(child string) (int, bool, bool) {
+		top, isChild := topOf(snap.Sessions, parents, child)
+		i, ok := at[top]
+		return i, ok && isChild, isChild
 	}
 	kids := map[int][]ChildSession{}
 	kept := make([]Session, 0, len(snap.Sessions))
 	var folded []Session
 	for _, ss := range snap.Sessions {
-		if i, ok := parentIdx(ss.SessionID, ss.ParentSession); ok {
-			kids[i] = append(kids[i], childOf(ss))
-			folded = append(folded, ss)
+		i, shown, isChild := parentIdx(ss.SessionID)
+		if !isChild {
+			kept = append(kept, ss)
 			continue
 		}
-		kept = append(kept, ss)
+		if shown {
+			kids[i] = append(kids[i], childOf(ss))
+		}
+		folded = append(folded, ss)
 	}
 	var ended []EndedSession
 	for _, e := range snap.EndedSessions {
-		if i, ok := parentIdx(e.SessionID, parents[e.SessionID]); ok {
-			kids[i] = append(kids[i], ChildSession{SessionID: e.SessionID, Name: e.DisplayName, Agent: e.Provider, Status: "finished"})
+		i, shown, isChild := parentIdx(e.SessionID)
+		if !isChild {
+			ended = append(ended, e)
 			continue
 		}
-		ended = append(ended, e)
-	}
-	if len(kids) == 0 {
-		return snap
+		if shown {
+			kids[i] = append(kids[i], ChildSession{SessionID: e.SessionID, Name: e.DisplayName, Agent: e.Provider, Status: "finished"})
+		}
 	}
 	byID := map[string][]ChildSession{}
 	for i, k := range kids {
