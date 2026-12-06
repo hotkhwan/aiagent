@@ -31,9 +31,12 @@ type DashboardSession struct {
 	Out      int64          `json:"out"`
 	Commands map[string]int `json:"commands"`
 	Reviewed int            `json:"reviewed"`
-	LastAt   string         `json:"lastAt,omitempty"`
-	last     time.Time
-	owner    string
+	// SubAgents is how many sub-agents the session ran in the range; their
+	// tokens are already in In and Out. A sub-agent is never a row.
+	SubAgents int    `json:"subAgents,omitempty"`
+	LastAt    string `json:"lastAt,omitempty"`
+	last      time.Time
+	owner     string
 }
 
 func (s *Service) handleDashboard(c fiber.Ctx) error {
@@ -82,6 +85,7 @@ func (s *Service) buildDashboard(c fiber.Ctx, days int, visible func(usageRecord
 	// tokens, a sub-agent's under its parent; the ledger also says whose
 	// room a session is, which the command ledger does not repeat
 	where := map[string]usageRecord{}
+	subSeen := map[string]bool{}
 	for _, u := range readUsageLedger(usageLedgerPath(s.Store.dir)) {
 		sid := u.SID
 		if u.Parent != "" {
@@ -97,6 +101,10 @@ func (s *Service) buildDashboard(c fiber.Ctx, days int, visible func(usageRecord
 		r := row(sid)
 		r.In += u.In
 		r.Out += u.Out
+		if u.Parent != "" && !subSeen[u.SID] {
+			subSeen[u.SID] = true
+			r.SubAgents++
+		}
 		if u.Parent == "" && !at.Before(r.last) {
 			r.last, r.Name, r.Prov, r.Model, r.Room, r.owner = at, u.Name, u.Prov, u.Model, u.Room, u.Owner
 		}

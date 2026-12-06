@@ -29,80 +29,194 @@ type SubAgent struct {
 	ActivityType string     `json:"activityType"`
 	LastTool     string     `json:"lastTool,omitempty"`
 	LastEventAt  *time.Time `json:"lastEventAt,omitempty"`
+	// StartedAt is its transcript's first line; FinishedAt is set once Claude
+	// Code marked it finished (the transcript's last write).
+	StartedAt  *time.Time `json:"startedAt,omitempty"`
+	FinishedAt *time.Time `json:"finishedAt,omitempty"`
+	// In and Out are the tokens it used (input with cache writes, output),
+	// read from its own transcript; the parent's usage holds none of them.
+	In  int64 `json:"in"`
+	Out int64 `json:"out"`
 	// Task is the brief the parent gave it; Latest its most recent reply.
 	Task   string `json:"task,omitempty"`
 	Latest string `json:"latest,omitempty"`
 }
 
+// SubAgentTally counts every sub-agent a session launched: running now, and
+// finished (or gone quiet past subStaleAfter).
+type SubAgentTally struct {
+	Running int `json:"running"`
+	Done    int `json:"done"`
+}
+
 const (
-	subDoneLinger = 2 * time.Minute
 	subStaleAfter = 15 * time.Minute
 	subMax        = 12
 )
 
-func (c *Collector) subAgents(transcript, sessionID string) []SubAgent {
+// subAgentFile is what was read of one sub-agent transcript, kept between
+// snapshots: a file that did not change is not read again, and its tokens
+// are read from where the last read stopped.
+type subAgentFile struct {
+	size    int64
+	modTime time.Time
+	started *time.Time
+	usage   subUsageFile
+	in, out int64
+	sa      SubAgent
+}
+
+type subAgentMeta struct {
+	AgentType   string `json:"agentType"`
+	Description string `json:"description"`
+	Finished    bool   `json:"finished"`
+}
+
+// subAgents returns the sub-agents of the session whose transcript is given,
+// newest first and at most subMax with detail, and a tally of all of them.
+func (c *Collector) subAgents(transcript, sessionID string) ([]SubAgent, *SubAgentTally) {
 	dir := filepath.Join(strings.TrimSuffix(transcript, ".jsonl"), "subagents")
 	metas, _ := filepath.Glob(filepath.Join(dir, "agent-*.meta.json"))
+	if len(metas) == 0 {
+		return nil, nil
+	}
+	if c.subs == nil || len(c.subs) > 4096 {
+		c.subs = map[string]*subAgentFile{} // bounded: read again when needed
+	}
 	now := c.now()
-	var out []SubAgent
+	type found struct {
+		mp   string
+		m    subAgentMeta
+		fi   os.FileInfo
+		live bool
+	}
+	var all []found
+	tally := &SubAgentTally{}
 	for _, mp := range metas {
+		fi, err := os.Stat(mp)
+		if err != nil || fi.Size() > subUsageMetaMax {
+			continue
+		}
 		b, err := os.ReadFile(mp)
 		if err != nil {
 			continue
 		}
-		var m struct {
-			AgentType   string `json:"agentType"`
-			Description string `json:"description"`
-			Finished    bool   `json:"finished"`
-		}
+		var m subAgentMeta
 		if json.Unmarshal(b, &m) != nil {
 			continue
 		}
-		jp := strings.TrimSuffix(mp, ".meta.json") + ".jsonl"
-		fi, err := os.Stat(jp)
+		jfi, err := os.Stat(strings.TrimSuffix(mp, ".meta.json") + ".jsonl")
 		if err != nil {
 			continue
 		}
-		age := now.Sub(fi.ModTime())
-		sa := SubAgent{
-			ID:          strings.TrimPrefix(strings.TrimSuffix(filepath.Base(mp), ".meta.json"), "agent-"),
-			Type:        m.AgentType,
-			Description: truncateRunes(Redact(m.Description), 120),
-			Status:      "running",
+		live := !m.Finished && now.Sub(jfi.ModTime()) <= subStaleAfter
+		if live {
+			tally.Running++
+		} else {
+			tally.Done++
 		}
+		all = append(all, found{mp, m, jfi, live})
+	}
+	if len(all) == 0 {
+		return nil, nil
+	}
+	// running first, then the most recently written
+	sort.Slice(all, func(i, j int) bool {
+		if all[i].live != all[j].live {
+			return all[i].live
+		}
+		if !all[i].fi.ModTime().Equal(all[j].fi.ModTime()) {
+			return all[i].fi.ModTime().After(all[j].fi.ModTime())
+		}
+		return all[i].mp < all[j].mp
+	})
+	if len(all) > subMax {
+		all = all[:subMax]
+	}
+	out := make([]SubAgent, 0, len(all))
+	for _, f := range all {
+		sa := c.subAgentDetail(strings.TrimSuffix(f.mp, ".meta.json")+".jsonl", f.fi)
+		sa.ID = strings.TrimPrefix(strings.TrimSuffix(filepath.Base(f.mp), ".meta.json"), "agent-")
+		sa.Type = f.m.AgentType
+		sa.Description = truncateRunes(Redact(f.m.Description), 120)
+		sa.FinishedAt = nil
 		switch {
-		case m.Finished && age > subDoneLinger:
-			continue
-		case m.Finished:
+		case f.live:
+			sa.Status = "running"
+		case f.m.Finished:
 			sa.Status = "done"
-		case age > subStaleAfter:
-			continue
-		}
-		t := fi.ModTime().UTC()
-		sa.LastEventAt = &t
-		st := &transcriptState{size: fi.Size()}
-		refreshClaudeTail(jp, st)
-		sa.LastTool, sa.ActivityType = st.lastTool, st.activity
-		if head := claudeTurns(readHead(jp, 256<<10), true); len(head) > 0 && head[0].Role == "user" {
-			sa.Task = truncateRunes(head[0].Text, 400)
-		}
-		tail := claudeTurns(readTail(jp, fi.Size(), 256<<10), true)
-		for i := len(tail) - 1; i >= 0; i-- {
-			if tail[i].Role == "assistant" {
-				sa.Latest = truncateRunes(tail[i].Text, 280)
-				break
-			}
-		}
-		if sa.ActivityType == "" {
-			sa.ActivityType = ActivityResearch
+			t := f.fi.ModTime().UTC()
+			sa.FinishedAt = &t
+		default:
+			sa.Status = "stale"
 		}
 		out = append(out, sa)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	if len(out) > subMax {
-		out = out[:subMax]
+	return out, tally
+}
+
+// subAgentDetail reads one sub-agent transcript: what it is doing, its brief
+// and latest reply, when it started and its tokens. An unchanged file is not
+// read again; tokens are read only from where the last read stopped.
+func (c *Collector) subAgentDetail(jp string, fi os.FileInfo) SubAgent {
+	f := c.subs[jp]
+	if f == nil || fi.Size() < f.size {
+		f = &subAgentFile{}
+		c.subs[jp] = f
 	}
-	return out
+	if f.size == fi.Size() && f.modTime.Equal(fi.ModTime()) {
+		return f.sa
+	}
+	f.size, f.modTime = fi.Size(), fi.ModTime()
+	var sa SubAgent
+	t := fi.ModTime().UTC()
+	sa.LastEventAt = &t
+	st := &transcriptState{size: fi.Size()}
+	refreshClaudeTail(jp, st)
+	sa.LastTool, sa.ActivityType = st.lastTool, st.activity
+	head := readHead(jp, 256<<10)
+	if f.started == nil {
+		f.started = firstTimestamp(head)
+	}
+	sa.StartedAt = f.started
+	if turns := claudeTurns(head, true); len(turns) > 0 && turns[0].Role == "user" {
+		sa.Task = truncateRunes(turns[0].Text, 400)
+	}
+	tail := claudeTurns(readTail(jp, fi.Size(), 256<<10), true)
+	for i := len(tail) - 1; i >= 0; i-- {
+		if tail[i].Role == "assistant" {
+			sa.Latest = truncateRunes(tail[i].Text, 280)
+			break
+		}
+	}
+	if sa.ActivityType == "" {
+		sa.ActivityType = ActivityResearch
+	}
+	readSubAgentUsage(jp, &f.usage, subUsageBudget, func(ln *claudeLine) {
+		u := ln.Message.Usage
+		f.in += u.InputTokens + u.CacheCreation
+		f.out += u.OutputTokens
+	})
+	sa.In, sa.Out = f.in, f.out
+	f.sa = sa
+	return sa
+}
+
+// firstTimestamp is the time on the first line that has one.
+func firstTimestamp(lines [][]byte) *time.Time {
+	for _, l := range lines {
+		var ln struct {
+			Timestamp string `json:"timestamp"`
+		}
+		if json.Unmarshal(l, &ln) != nil || ln.Timestamp == "" {
+			continue
+		}
+		if t, err := time.Parse(time.RFC3339Nano, ln.Timestamp); err == nil {
+			t = t.UTC().Truncate(time.Second)
+			return &t
+		}
+	}
+	return nil
 }
 
 // readHead returns the complete lines in the first n bytes of a file.

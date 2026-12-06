@@ -78,8 +78,10 @@ type Collector struct {
 	cli            cliState
 	transcripts    map[string]*transcriptState
 	transcriptPath map[string]string
-	cached         *Snapshot
-	cachedAt       time.Time
+	// subs caches what was read of each sub-agent transcript (subagents.go)
+	subs     map[string]*subAgentFile
+	cached   *Snapshot
+	cachedAt time.Time
 	// relayLooked is when the snapshot last opened a relay just to read a
 	// blocked job's screen, by job id (askrelay.go relayLook); guarded by mu.
 	relayLooked map[string]time.Time
@@ -253,6 +255,7 @@ func (c *Collector) collectLocked(ctx context.Context) Snapshot {
 	if c.transcripts == nil {
 		c.transcripts = map[string]*transcriptState{}
 		c.transcriptPath = map[string]string{}
+		c.subs = map[string]*subAgentFile{}
 	}
 	if c.Now == nil {
 		c.Now = time.Now
@@ -294,7 +297,7 @@ func (c *Collector) collectLocked(ctx context.Context) Snapshot {
 	for i := range snap.Sessions {
 		s := &snap.Sessions[i]
 		if s.Live && s.RuntimeType == "claudeCode" && s.sourcePath != "" {
-			s.SubAgents = c.subAgents(s.sourcePath, s.SessionID)
+			s.SubAgents, s.SubAgentTally = c.subAgents(s.sourcePath, s.SessionID)
 		}
 	}
 	snap.Sessions = codexPresence(procs, snap.Sessions)

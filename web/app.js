@@ -881,24 +881,11 @@ function actorsFor () {
       mood: waiting ? 'ask' : (resting && ci) ? 'work' : (resting && rev) ? 'ask' : resting ? 'sleep' : 'work',
       label: waiting ? tr('รอคุณตอบ') : (resting && ci) ? tr('รอ CI: ') + ci.label : (resting && rev) ? tr('รอคุณตรวจงาน (') + rev + ')' : asleep ? tr('พัก') : s2 === 'completed' ? tr('เสร็จแล้ว') : resting ? tr('ว่าง') : activityLabel[sess.activityType],
       watches: sess.watches || [],
-      name: (sess.dispatchVia ? '@' + sess.dispatchVia + ' ' : '') + nameOf(sess),
+      name: (sess.dispatchVia ? '@' + sess.dispatchVia + ' ' : '') + nameOf(sess) + (subTally(sess).running ? ' +' + subTally(sess).running : ''),
       canTake: canMessage(sess)
     })
-    for (const sa of sess.subAgents || []) {
-      const done = sa.status === 'done'
-      out.push({
-        kind: 'sub',
-        sub: true,
-        id: sess.sessionId + ':' + sa.id,
-        parent: sess.sessionId,
-        room,
-        runtime: 'claudeCode',
-        mood: done ? 'sleep' : 'work',
-        label: done ? tr('เสร็จแล้ว') : (activityLabel[sa.activityType] || tr('กำลังช่วย')),
-        name: '↳ ' + (sa.type && sa.type !== 'general-purpose' ? sa.type + ': ' : '') + sa.description,
-        canTake: false
-      })
-    }
+    // a sub-agent is never an agent of its own (owner, 2026-12-06): it is
+    // counted on its main agent and listed in the main agent's panel
   }
   for (const run of st.snap.runs) {
     if (run.status === 'WAITING_DECISION') out.push({ kind: 'run', id: run.id, room: 'approval', runtime: 'claudeCode', mood: 'ask', label: tr('รอคุณตัดสินใจ'), name: run.id })
@@ -2141,7 +2128,7 @@ function sessionCard (sess) {
       : sess.status === 'completed' ? tr('เสร็จแล้ว')
         : sess.status === 'idle' ? tr('ว่าง')
           : activityLabel[sess.activityType]
-  const subs = (sess.subAgents || []).length
+  const subs = subTallyText(sess)
   const revs = openReviewsOf(sess.sessionId).length
   const ava = h('div', { class: 'ava' }, avatarFace(sess))
   ava.style.background = 'color-mix(in srgb, ' + agentColor(sess) + ' 18%, transparent)'
@@ -2163,7 +2150,7 @@ function sessionCard (sess) {
     resumable(sess) ? h('small', { class: 'sleepTag', title: tr('agent นี้หลับอยู่ — จะถูกปลุกเมื่อคุณส่งข้อความ') }, tr('หลับอยู่')) : null,
     h('span', { class: 'sNums' },
       pendingOf(sess.sessionId).length ? '⏳ ' + tr('รอส่ง ') + pendingOf(sess.sessionId).length + ' · ' : '',
-      subs ? subs + tr(' ตัวช่วย') : '',
+      subs,
       subs && revs ? ' · ' : '',
       revs ? revs + tr(' รอตรวจ') : '',
       (subs || revs) ? ' · ' : '',
@@ -2373,7 +2360,10 @@ function subPanel (parent, sa) {
     h('h2', null, sa.description),
     h('dl', { class: 'kv' },
       h('dt', null, tr('ชนิด')), h('dd', null, sa.type || '—'),
-      h('dt', null, tr('สถานะ')), h('dd', null, sa.status === 'done' ? tr('เสร็จแล้ว') : tr('กำลังทำ · ') + (activityLabel[sa.activityType] || sa.activityType)),
+      h('dt', null, tr('สถานะ')), h('dd', null, sa.status === 'running' ? tr('กำลังทำ · ') + (activityLabel[sa.activityType] || sa.activityType) : subStatusText(sa)),
+      h('dt', null, tr('เริ่ม')), h('dd', null, fmtTime(sa.startedAt)),
+      h('dt', null, tr('เสร็จ')), h('dd', null, fmtTime(sa.finishedAt)),
+      h('dt', null, 'Tokens'), h('dd', null, 'Input ' + tokenText(sa.in) + ' · Output ' + tokenText(sa.out)),
       h('dt', null, tr('เครื่องมือล่าสุด')), h('dd', null, sa.lastTool || '—'),
       h('dt', null, tr('อัปเดต')), h('dd', null, ago(sa.lastEventAt)),
       h('dt', null, tr('agent แม่')), h('dd', null, parent.displayName)
@@ -2385,12 +2375,39 @@ function subPanel (parent, sa) {
   ]
 }
 
+// subTally: how many sub-agents a main agent launched, running and finished
+// (the server's subAgentTally; an older server sends only the list).
+function subTally (sess) {
+  const t = sess.subAgentTally
+  if (t) return { running: t.running || 0, done: t.done || 0, total: (t.running || 0) + (t.done || 0) }
+  const subs = sess.subAgents || []
+  const running = subs.filter(x => x.status === 'running').length
+  return { running, done: subs.length - running, total: subs.length }
+}
+
+// subTallyText: "3 sub-agents (1 running)"
+function subTallyText (sess) {
+  const t = subTally(sess)
+  if (!t.total) return ''
+  return t.total + tr(' ตัวช่วย') + (t.running ? ' (' + tr('ทำอยู่ ') + t.running + ')' : '')
+}
+
+function subStatusText (sa) {
+  return sa.status === 'done' ? tr('เสร็จแล้ว') : sa.status === 'stale' ? tr('เงียบไป') : (activityLabel[sa.activityType] || tr('กำลังทำ'))
+}
+
+// subWhenText: started and finished times, and tokens (input · output)
+function subWhenText (sa) {
+  return tr('เริ่ม') + ' ' + fmtTime(sa.startedAt) + (sa.finishedAt ? ' · ' + tr('เสร็จ') + ' ' + fmtTime(sa.finishedAt) : '') +
+    ' · ' + tokenText(sa.in) + ' / ' + tokenText(sa.out) + ' tokens'
+}
+
 function subCards (sess) {
   const subs = sess.subAgents || []
   if (!subs.length) return null
-  return h('div', { class: 'subCards' }, subs.map(sa => h('button', { type: 'button', class: 'subCard ' + (sa.status === 'done' ? 'done' : 'run'), onclick: () => select('sub', sess.sessionId + ':' + sa.id) },
-    h('div', { class: 'subTop' }, h('i'), h('b', null, sa.description || sa.type), h('em', null, sa.status === 'done' ? tr('เสร็จแล้ว') : (activityLabel[sa.activityType] || tr('กำลังทำ')) + (sa.lastTool ? ' · ' + sa.lastTool : ''))),
-    sa.type ? h('small', null, sa.type + tr(' · อัปเดต ') + ago(sa.lastEventAt)) : null,
+  return h('div', { class: 'subCards' }, subs.map(sa => h('button', { type: 'button', class: 'subCard ' + (sa.status === 'running' ? 'run' : 'done'), onclick: () => select('sub', sess.sessionId + ':' + sa.id) },
+    h('div', { class: 'subTop' }, h('i'), h('b', null, sa.description || sa.type), h('em', null, subStatusText(sa) + (sa.status === 'running' && sa.lastTool ? ' · ' + sa.lastTool : ''))),
+    h('small', null, (sa.type ? sa.type + ' · ' : '') + subWhenText(sa)),
     sa.task ? h('p', null, h('u', null, tr('งาน: ')), sa.task) : null,
     sa.latest ? h('p', { class: 'latest' }, h('u', null, tr('ล่าสุด: ')), sa.latest) : null)))
 }
@@ -2398,8 +2415,8 @@ function subCards (sess) {
 function subList (sess) {
   const subs = sess.subAgents || []
   if (!subs.length) return null
-  return h('div', { class: 'tl' }, h('h3', null, tr('Sub-agents ที่ช่วยอยู่ (') + subs.length + tr(') · ดูได้อย่างเดียว')),
-    subs.map(sa => h('div', null, h('span', null, sa.status === 'done' ? '✓' : '●'), h('span', null, (sa.type ? sa.type + ' · ' : '') + sa.description + (sa.lastTool ? ' — ' + sa.lastTool : '')))))
+  return h('div', { class: 'tl' }, h('h3', null, tr('Sub-agents ที่ช่วยอยู่ (') + subTally(sess).total + tr(') · ดูได้อย่างเดียว')),
+    subs.map(sa => h('div', null, h('span', null, sa.status === 'running' ? '●' : '✓'), h('span', null, (sa.type ? sa.type + ' · ' : '') + sa.description + (sa.lastTool ? ' — ' + sa.lastTool : '')))))
 }
 
 // The admin puts one of the main service's own sessions on the guard's admin
@@ -2456,7 +2473,7 @@ function sessionHeader (sess) {
         adminToggle(sess),
         pmToggle(sess),
         (sess.subAgents || []).length
-        ? h('button', { type: 'button', class: 'pill work subToggle' + (st.subsOpen ? ' on' : ''), 'aria-expanded': String(!!st.subsOpen), onclick: () => { st.subsOpen = !st.subsOpen; st.inspKey = ''; renderInspector() } }, '+' + sess.subAgents.length + ' sub-agent ' + (st.subsOpen ? '▴' : '▾'))
+        ? h('button', { type: 'button', class: 'pill work subToggle' + (st.subsOpen ? ' on' : ''), 'aria-expanded': String(!!st.subsOpen), onclick: () => { st.subsOpen = !st.subsOpen; st.inspKey = ''; renderInspector() } }, subTallyText(sess) + ' ' + (st.subsOpen ? '▴' : '▾'))
         : null),
       modelRow(sess), modeSwitch(sess)),
     st.subsOpen ? subCards(sess) : null,
@@ -6228,7 +6245,11 @@ function dashPct (n, total) { return total > 0 ? Math.round(n * 100 / total) + '
 // range (before that, the range has commands nobody counted)
 function dashSince (d) {
   if (!d.commandsSince) return tr('ไม่ทราบ')
-  return Date.parse(d.commandsSince) > Date.parse(d.rangeStart) ? tr('เริ่มเก็บตั้งแต่ ') + d.commandsSince.slice(0, 10) : ''
+  if (!(Date.parse(d.commandsSince) > Date.parse(d.rangeStart))) return ''
+  // the time too: counting that began today must say when (owner, 2026-12-06)
+  const at = new Date(d.commandsSince)
+  const pad = n => String(n).padStart(2, '0')
+  return tr('เริ่มเก็บตั้งแต่ ') + at.getFullYear() + '-' + pad(at.getMonth() + 1) + '-' + pad(at.getDate()) + ' ' + pad(at.getHours()) + ':' + pad(at.getMinutes())
 }
 
 // dashChannelRows: the channels a person sends from, measured or Unknown.
@@ -6292,7 +6313,8 @@ function dashSessionTable (d) {
       h('thead', null, h('tr', null, ['Session', 'Tokens', 'Web', 'iOS', 'Android', 'Terminal'].concat(other ? [tr('อื่น ๆ')] : [], [tr('ตรวจแล้ว')]).map(c => h('th', null, c)))),
       h('tbody', null, rows.map(r => h('tr', null,
         h('td', { class: 'dashWho' }, h('b', null, r.name), r.room ? [' ', h('span', { class: 'roleBadge' }, r.room)] : null,
-          h('small', { class: 'note dashTopic' }, r.title || r.branch || '—')),
+          h('small', { class: 'note dashTopic' }, r.title || r.branch || '—'),
+          r.subAgents ? h('small', { class: 'note dashSubs' }, r.subAgents + tr(' ตัวช่วย') + ' (sub-agent)') : null),
         h('td', { class: 'num' }, tokenText(tokensOf(r)), dashBar(tokensOf(r) / max, 'in')),
         cell(r.commands.web), cell(r.commands.ios), cell(r.commands.android),
         h('td', { class: 'num note', title: tr('ไม่ทราบ') }, '—'),

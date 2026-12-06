@@ -60,13 +60,16 @@ console.log(JSON.stringify([
 
 // "Counted since" shows only while counting began inside the range.
 func TestDashboardSinceShowsOnlyInsideTheRange(t *testing.T) {
+	t.Setenv("TZ", "Asia/Bangkok")
 	var got []string
 	runChipJS(t, []string{"dashSince"}, `console.log(JSON.stringify([
   dashSince({ commandsSince: '2026-12-06T03:00:00Z', rangeStart: '2026-11-30T00:00:00Z' }),
   dashSince({ commandsSince: '2026-11-01T03:00:00Z', rangeStart: '2026-11-30T00:00:00Z' }),
   dashSince({ commandsSince: null, rangeStart: '2026-11-30T00:00:00Z' })
 ]))`, &got)
-	want := []string{"เริ่มเก็บตั้งแต่ 2026-12-06", "", "ไม่ทราบ"}
+	// with the local time: counting that began this morning says when (owner,
+	// 2026-12-06: Web 0 while the morning's commands predate counting)
+	want := []string{"เริ่มเก็บตั้งแต่ 2026-12-06 10:00", "", "ไม่ทราบ"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("dashSince = %q, want %q", got, want)
 	}
@@ -79,5 +82,13 @@ func TestDashboardSetsNoStyleAttribute(t *testing.T) {
 		if strings.Contains(jsFunc(t, app, fn), "style:") {
 			t.Errorf("%s passes a style attribute, which the CSP blocks", fn)
 		}
+	}
+}
+
+// A session row says how many sub-agents it ran; a sub-agent is never a row.
+func TestDashboardRowCountsSubAgents(t *testing.T) {
+	app := readWebFile(t, "app.js")
+	if !strings.Contains(jsFunc(t, app, "dashSessionTable"), "r.subAgents") {
+		t.Error("the session table must show the row's sub-agent count")
 	}
 }
