@@ -522,6 +522,9 @@ func (s *Service) forRole(id Identity, snap Snapshot) Snapshot {
 		out = append(out, ss)
 	}
 	snap.Sessions = out
+	// sessions another session opened are shown on that session, like
+	// sub-agents: not in the list, the village, the app or a push
+	snap = foldChildren(snap, s.Collector.SessionParents())
 	if id.Role == RoleAdmin {
 		return snap
 	}

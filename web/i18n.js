@@ -777,6 +777,16 @@ var EN = {
   ' ไฟล์ — รับเฉพาะ PNG, JPEG, GIF, WebP และไม่เกิน 10 รูป': ' file(s) — PNG, JPEG, GIF and WebP only, up to 10',
 
   // the session list, which is the home screen
+  ' session ย่อย': ' sessions it opened',
+  'พัก · ส่งแล้วทำงานต่อเอง': 'resting · works again when you send',
+  'ส่งได้': 'can take messages',
+  'agent นี้พักอยู่ — ส่งข้อความแล้ว agent จะทำงานต่อเอง': 'This agent is resting — send a message and it carries on by itself',
+  'ได้ — agent พักอยู่ ส่งแล้วจะทำงานต่อเอง': 'Yes — the agent is resting and carries on when you send',
+  'ได้': 'Yes',
+  'ส่ง agent แล้ว': 'Sent to the agent',
+  'agent นี้พักอยู่ — ส่งแล้ว agent จะทำงานต่อเอง': 'This agent is resting — once sent, it carries on by itself',
+  'ข้อความจะถึง agent เหมือนคุณพิมพ์เอง': 'The message reaches the agent as if you typed it',
+  'มีผลกับข้อความถัดไปของ agent ตัวนี้': 'applies from this agent\'s next message',
   ' ตัวช่วย': ' sub-agents',
   ' รอตรวจ': ' to review',
   'ยังไม่มี agent ที่ออนไลน์': 'No agent is online yet',

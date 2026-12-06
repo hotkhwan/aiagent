@@ -278,7 +278,7 @@ func (c *Collector) WakeSession(ctx context.Context, id string) (bool, error) {
 		return true, nil
 	}
 	if !c.wakeable(target) {
-		return false, ErrConflict("session นี้ปลุกจากที่นี่ไม่ได้ จึงส่งข้อความไม่ได้")
+		return false, ErrConflict("session นี้ทำงานต่อจากที่นี่ไม่ได้ จึงส่งข้อความไม่ได้")
 	}
 	if err := c.wakeInBackground(ctx, target, c.resumeDir(target)); err != nil {
 		return false, err
@@ -291,7 +291,7 @@ func (c *Collector) WakeSession(ctx context.Context, id string) (bool, error) {
 			break
 		}
 	}
-	return false, &APIError{statusShown, "AIAGENT_WAKE_TIMEOUT", "ปลุก session ไม่ทันใน 20 วินาที ยังไม่ได้ส่งข้อความ ลองส่งอีกครั้ง"}
+	return false, &APIError{statusShown, "AIAGENT_WAKE_TIMEOUT", "agent ยังไม่พร้อมรับข้อความใน 20 วินาที ยังไม่ได้ส่ง ลองส่งอีกครั้ง"}
 }
 
 // waitRound waits one wake poll; false when the context ends first.
@@ -606,7 +606,7 @@ func (c *Collector) relayWait(ctx context.Context, name, dir string) (bool, stri
 			// Any other question or menu draws a ❯ beside its highlighted
 			// option too, and Enter there picks that option.
 			if onDialog(screen) || strings.Contains(screen, agentViewBox) {
-				return false, dialogReason(name)
+				return false, dialogReason()
 			}
 			if strings.Contains(screen, "❯") {
 				return true, ""
@@ -736,8 +736,10 @@ func agyOnDialog(plain string) bool {
 // from a refused attach.
 const dialogReasonPrefix = "Claude Code กำลังแสดงคำถามหรือเมนู"
 
-func dialogReason(name string) string {
-	return dialogReasonPrefix + " ใน session นี้ ถ้าพิมพ์จะกลายเป็นคำตอบ ให้เปิดด้วย `tmux attach -t " + name + "` แล้วตอบหรือกด Esc จากนั้นส่งใหม่"
+// The person is told what to do, not which pane (owner, 2026-12-06: no
+// machinery words in what a person reads).
+func dialogReason() string {
+	return dialogReasonPrefix + " ใน session นี้ ถ้าพิมพ์จะกลายเป็นคำตอบ ให้ตอบคำถามนั้นก่อน (หรือกด Esc ที่เครื่อง) จากนั้นส่งใหม่"
 }
 
 // trustReason tells the operator where to answer the trust question. It is
@@ -991,7 +993,7 @@ func (c *Collector) relaySend(ctx context.Context, ss *Session, message string) 
 	defer c.lockSend("relay:" + name)()
 	if c.heldElsewhere(ctx, ss, name) {
 		return &APIError{409, "AIAGENT_RELAY_HELD", "session นี้เปิดอยู่ใน Claude Code ที่เทอร์มินัลหรือ VS Code อยู่แล้ว " +
-			"ถ้าเปิด relay ซ้ำ เครื่องนั้นจะเปิด session ต่อไม่ได้ ให้ส่งข้อความจากที่นั่น หรือปิดที่นั่นก่อนแล้วส่งใหม่"}
+			"ถ้าส่งจากที่นี่ เครื่องนั้นจะเปิด session ต่อไม่ได้ ให้ส่งข้อความจากที่นั่น หรือปิดที่นั่นก่อนแล้วส่งใหม่"}
 	}
 	dir := c.resumeDir(ss)
 	// A trust question aiagent may not answer stays for the operator, who
@@ -1053,7 +1055,7 @@ func (c *Collector) relaySend(ctx context.Context, ss *Session, message string) 
 			}
 			argv = append(argv, c.ClaudeBin(), "attach", short)
 			if _, err := c.tmux(ctx, argv...); err != nil {
-				return &APIError{statusShown, "AIAGENT_RELAY_FAILED", "เปิด relay ไม่สำเร็จ: " + err.Error()}
+				return &APIError{statusShown, "AIAGENT_RELAY_FAILED", "ส่งให้ agent ไม่สำเร็จ: " + err.Error()}
 			}
 			// Keep the pane after the client exits, so a refused attach can be
 			// read back instead of vanishing. `claude attach` answers "No job
@@ -1112,13 +1114,11 @@ func (c *Collector) relaySend(ctx context.Context, ss *Session, message string) 
 	switch err := c.submit(ctx, "="+name+":", message).(type) {
 	case nil:
 	case *ErrOnDialog:
-		return &APIError{409, "AIAGENT_RELAY_DIALOG", dialogReason(name)}
+		return &APIError{409, "AIAGENT_RELAY_DIALOG", dialogReason()}
 	case *ErrNotSubmitted:
 		return errNotSubmittedFor(err)
 	case *ErrTypedIntoDialog:
-		ae := typedIntoDialogError()
-		ae.Msg += " (`tmux attach -t " + name + "`)"
-		return ae
+		return typedIntoDialogError()
 	default:
 		return &APIError{statusShown, "AIAGENT_RELAY_FAILED", "พิมพ์ข้อความเข้า agent ไม่สำเร็จ"}
 	}

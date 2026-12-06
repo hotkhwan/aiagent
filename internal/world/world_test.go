@@ -30,14 +30,18 @@ import (
 // ---------- fixtures ----------
 
 type fakeRunner struct {
-	mu        sync.Mutex
-	sessions  string
-	panes     string
-	agcmdOut  string
-	calls     [][]string
-	relayUp   bool
-	relayBusy bool // the pane shows no prompt: the agent is mid-task
-	paneDead  bool // `claude attach` refused and the pane exited
+	// parentPanes answers `list-panes -a` asked for session_created
+	// (childsessions.go); tmuxEnv answers `show-environment -t <target>`.
+	parentPanes string
+	tmuxEnv     map[string]string
+	mu          sync.Mutex
+	sessions    string
+	panes       string
+	agcmdOut    string
+	calls       [][]string
+	relayUp     bool
+	relayBusy   bool // the pane shows no prompt: the agent is mid-task
+	paneDead    bool // `claude attach` refused and the pane exited
 	// deadPaneScreen is what a pane that exited (paneDead) shows when it is
 	// not a refused attach: a spawned CLI's last words.
 	deadPaneScreen string
@@ -137,6 +141,11 @@ func (f *fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte
 		switch args[0] {
 		case "list-sessions":
 			return []byte(f.sessions), nil
+		case "show-environment":
+			if v, ok := f.tmuxEnv[argAfter(args, "-t")]; ok {
+				return []byte(v + "\n"), nil
+			}
+			return []byte("unknown variable"), errors.New("exit status 1")
 		case "has-session":
 			if f.relayUp {
 				return nil, nil
@@ -181,6 +190,9 @@ func (f *fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte
 					return []byte(dead + " 0\n"), nil
 				}
 				return []byte("claude\n"), nil
+			}
+			if slices.Contains(args, "#{session_name}\t#{session_created}\t#{pane_pid}") {
+				return []byte(f.parentPanes), nil
 			}
 			return []byte(f.panes), nil
 		case "paste-buffer":

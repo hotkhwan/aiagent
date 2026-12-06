@@ -48,6 +48,10 @@ type CreateSessionRequest struct {
 	// Role identifies whether the session is being started for the admin
 	// ("admin", default) or for a user/room ("user"). Never read from JSON.
 	Role string `json:"-"`
+	// Parent is the session that opens this one (delegate's new_session);
+	// the new session is folded under it (childsessions.go). Never read
+	// from JSON.
+	Parent string `json:"-"`
 }
 
 // CreateSessionResult is returned to the caller once the tmux agent is up.
@@ -386,7 +390,11 @@ func (c *Collector) createSession(ctx context.Context, req CreateSessionRequest)
 	}
 
 	tmuxName := managedTmuxPrefix + slug
-	tmuxArgs := append([]string{"new-session", "-d", "-s", tmuxName, "-n", "agent", "-c", workDir, "--", bin}, args...)
+	tmuxArgs := []string{"new-session", "-d", "-s", tmuxName, "-n", "agent", "-c", workDir}
+	if parentIDRE.MatchString(req.Parent) {
+		tmuxArgs = append(tmuxArgs, "-e", ParentSessionEnv+"="+req.Parent)
+	}
+	tmuxArgs = append(append(tmuxArgs, "--", bin), args...)
 	tctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	if out, err := c.Runner.Run(tctx, c.TmuxPath, tmuxArgs...); err != nil {

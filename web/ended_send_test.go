@@ -35,7 +35,7 @@ func TestEndedSessionComposerIsNeverADeadEnd(t *testing.T) {
 	}
 	app := readWebFile(t, "app.js")
 	var src strings.Builder
-	for _, fn := range []string{"resumable", "canMessage", "targetFor"} {
+	for _, fn := range []string{"allSessions", "resumable", "canMessage", "targetFor"} {
 		src.WriteString(jsFunc(t, app, fn))
 		src.WriteString("\n}\n")
 	}

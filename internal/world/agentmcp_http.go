@@ -86,9 +86,9 @@ func (h *AgentToolsHTTP) Sessions(ctx context.Context) ([]PeerSession, error) {
 }
 
 // Delegate implements AgentTools.
-func (h *AgentToolsHTTP) Delegate(ctx context.Context, session, task string, attachments []string) (Delegation, error) {
+func (h *AgentToolsHTTP) Delegate(ctx context.Context, req DelegateRequest) (Delegation, error) {
 	var d Delegation
-	err := h.post(ctx, "/aiagent/mcp/delegate", map[string]any{"session": session, "task": task, "attachments": attachments}, &d)
+	err := h.post(ctx, "/aiagent/mcp/delegate", req, &d)
 	return d, err
 }
 

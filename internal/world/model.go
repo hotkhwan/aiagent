@@ -141,6 +141,12 @@ type Session struct {
 	// sub-agent is never a session of its own.
 	SubAgents     []SubAgent     `json:"subAgents,omitempty"`
 	SubAgentTally *SubAgentTally `json:"subAgentTally,omitempty"`
+	// ParentSession is the session that opened this one (childsessions.go);
+	// such a session is folded under its parent: Children lists it there,
+	// newest first, and ChildTally counts them.
+	ParentSession string         `json:"parentSession,omitempty"`
+	Children      []ChildSession `json:"childSessions,omitempty"`
+	ChildTally    *ChildTally    `json:"childTally,omitempty"`
 	Watches       []Watch        `json:"watches,omitempty"`
 	LastCI        *Watch         `json:"lastCI,omitempty"`
 	// Model is the model id of the session's latest reply (e.g. claude-opus-5-5).
@@ -261,13 +267,17 @@ type Summary struct {
 
 // Snapshot is the whole monitored state at one instant.
 type Snapshot struct {
-	GeneratedAt time.Time   `json:"generatedAt"`
-	Host        string      `json:"host"`
-	Version     string      `json:"version"`
-	Summary     Summary     `json:"summary"`
-	Sessions    []Session   `json:"sessions"`
-	Runs        []Run       `json:"runs"`
-	Workspaces  []Workspace `json:"workspaces"`
+	GeneratedAt time.Time `json:"generatedAt"`
+	Host        string    `json:"host"`
+	Version     string    `json:"version"`
+	Summary     Summary   `json:"summary"`
+	Sessions    []Session `json:"sessions"`
+	// FoldedSessions are the child sessions folded under their parent
+	// (childsessions.go): not rows of the list, but their own page opens
+	// from the parent.
+	FoldedSessions []Session   `json:"foldedSessions,omitempty"`
+	Runs           []Run       `json:"runs"`
+	Workspaces     []Workspace `json:"workspaces"`
 	// EndedSessions are spawned sessions whose agent has stopped.
 	EndedSessions []EndedSession `json:"endedSessions"`
 	Quotas        []Quota        `json:"quotas"`
