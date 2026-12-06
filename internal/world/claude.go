@@ -378,7 +378,9 @@ func (c *Collector) collectClaude(home, owner string, since time.Time, pt procTa
 		// A program driving Claude Code through the Agent SDK (claude-mem's
 		// observers, for one) is not one of the owner's agents: the web cannot
 		// talk to it or stop it, and dozens of them would fill the list.
-		if strings.HasPrefix(reg.Entrypoint, "sdk") {
+		// A headless wake of the owner's own session (headlesswake.go) is the
+		// exception: it is that session, now reachable from the web.
+		if strings.HasPrefix(reg.Entrypoint, "sdk") && !c.Headless.Owns(reg.SessionID, reg.Pid) {
 			continue
 		}
 		s := Session{

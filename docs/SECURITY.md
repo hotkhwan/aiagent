@@ -68,6 +68,14 @@ codes and other secrets out of the report; describe how to obtain them instead. 
   contract; nothing is typed into its terminal. Channel routes accept only a
   direct loopback caller holding the 0600 key file, then a per-session secret
   (docs/IDE_SESSIONS.md).
+- Headless wake (prototype, `aiagent serve --wake=headless`, off by default):
+  a finished Claude Code session is woken as `claude -p --resume <id>` with a
+  fixed argv (the id must be a session UUID) and no shell. Web text goes to its
+  stdin JSON-encoded, so it cannot add a line of its own; permission answers
+  come only through the token-gated `POST /sessions/:id/answer`. Its lock and
+  woken marks live in `<state-dir>/headless` (0700/0600). It never runs while
+  another process holds the session, and yields to one that opens it
+  (docs/maintainers/0001-session-wake-design.md).
 - Text is length-limited, stripped of control characters, and rejected if it is
   a reserved dispatcher keyword.
 - **A user token cannot type CLI commands**, with or without `--os-users`
