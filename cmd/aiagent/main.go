@@ -52,6 +52,8 @@ const usage = `aiagent — a village view of the AI coding agents running on thi
   aiagent disable           turn it off; the old token stops working
   aiagent status            say whether it is on, without revealing the token
   aiagent statusline        Claude Code status line command; also records plan usage
+  aiagent adopt PARENT CHILD... | --release CHILD...
+                            put sessions under another session (audited)
   aiagent records list | create | status | evidence | metrics
                             the task and evidence records shown on the
                             Dashboard, written on this machine (no token, no network;
@@ -122,6 +124,8 @@ func main() {
 		switchCmd(os.Args[1], os.Args[2:])
 	case "pair":
 		pairCmd(os.Args[2:])
+	case "adopt":
+		adoptCmd(os.Args[2:])
 	case "records":
 		recordsCmd(os.Args[2:])
 	case "trust-roots":
