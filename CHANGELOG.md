@@ -3,6 +3,11 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.18.1 (2026-12-06)
+
+- fix(sessions): sub-agents are never sessions of their own. A run that a program started through the Agent SDK (claude-mem's observer sessions, `claude -p`) was still listed among the day's finished sessions since v1.9.1, 40+ a day on a busy machine; it is not listed any more, while a person's session that was continued headlessly stays. A sub-agent transcript found beside the sessions (`isSidechain` / `agentId`) is never one either. The village no longer draws each sub-agent as its own agent: the main agent's card says how many it launched and how many still run, and its panel lists each one with type, description, status, start, finish and tokens (`subAgentTally`, and `startedAt`, `finishedAt`, `in`, `out` on each sub-agent; finished ones stay listed). The Dashboard row says how many sub-agents the session ran.
+- fix(dashboard): every command a person sends is counted, once: "Send to the agent" on a review, an answer to a question or to a job's decision, a tracked job and a new session's first prompt were not counted before, only messages. A room names a counted command in its answer (`commandSid`), so the main service counts what it forwards. "Counted since" gives the time as well as the date: commands sent before v1.18.0 was installed were never counted.
+
 ## v1.18.0 (2026-12-06)
 
 - feat(web): the Evening Brief tab ("สรุปเย็น") is replaced by a Dashboard for every role: tokens (input · output) per day over 1, 7 or 30 days, active sessions, commands by channel (Web, iOS, Android; Terminal shows Unknown), review results (approved, changes requested, waiting) and one row per session with its tokens, channels, reviews and topic (the session's title or branch). A sub-agent's tokens are counted once, under the session that launched it. The admin sees every session and the task records that waited on a decision; a user token, and its phone, sees its own sessions (`GET /dashboard`, the same cut as `/usage`). Nothing is estimated: what is not measured reads Unknown. `GET /brief` stays for the app before 1.26.
