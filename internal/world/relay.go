@@ -72,7 +72,7 @@ func (c *Collector) decideMessage(ss *Session) {
 	case ss.RuntimeType == "claudeCode" && ss.Kind == "bg":
 		ss.MessageBlocked = "background session ของผู้ใช้ " + ss.Owner + " — บริการนี้ส่งได้เฉพาะ session ของตัวเอง"
 	case c.Headless != nil && ss.RuntimeType == "claudeCode" && ss.home == c.serviceHome() &&
-		sessionUUIDRE.MatchString(ss.SessionID) && !sdkStarted(ss):
+		sessionUUIDRE.MatchString(ss.SessionID) && (!sdkStarted(ss) || c.Headless.Woke(ss.SessionID)):
 		// open in Claude Code on the computer: a message waits in the outbox
 		// and goes, woken headless, once that window closes (outbox.go)
 		ss.MessageVia = "later"
