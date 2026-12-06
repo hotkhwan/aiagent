@@ -490,7 +490,7 @@ func (c *Collector) spawnArgvForRole(provider, name, prompt, model, role string)
 		if model == "" {
 			model = c.defaultSpawnModel("claude", role)
 		}
-		args := autoApproveArgs("claude", c.autoApproveOn())
+		args := append(c.agentMCPArgs("claude"), autoApproveArgs("claude", c.autoApproveOn())...)
 		if model != "" && validModelName(model) {
 			args = append(args, "--model", model)
 		}
@@ -503,7 +503,14 @@ func (c *Collector) spawnArgvForRole(provider, name, prompt, model, role string)
 		}
 		return c.ClaudeBin(), args
 	case "codex":
-		args := append([]string{"--no-daemon", "--sandbox", "workspace-write"}, autoApproveArgs("codex", c.autoApproveOn())...)
+		args := append(c.agentMCPArgs("codex"), "--no-daemon")
+		// --approve-for-me runs in the workspace-write sandbox itself, and
+		// Codex 0.172 refuses --sandbox next to it (exits 2)
+		if auto := autoApproveArgs("codex", c.autoApproveOn()); len(auto) > 0 {
+			args = append(args, auto...)
+		} else {
+			args = append(args, "--sandbox", "workspace-write")
+		}
 		m := ""
 		if model != "" && modelIDRE.MatchString(model) && !claudeModelRE.MatchString(model) {
 			if list := c.CodexModels(); len(list) > 0 {

@@ -66,6 +66,10 @@ const usage = `aiagent — a village view of the AI coding agents running on thi
                             (spawned by Claude Code as an MCP channel) lets the
                             web message this terminal or VS Code session and
                             answer its permission prompts; needs serve --channels
+  aiagent mcp [--url http://127.0.0.1:8890]
+                            (spawned by the sessions aiagent starts) tools for an
+                            agent: hand work to another session, file pictures
+                            for review, get the answer back
   aiagent trust-roots list | add DIR | remove DIR
                             folders under which Claude Code's folder-trust
                             question is answered Yes before a session starts
@@ -110,6 +114,8 @@ func main() {
 		review(os.Args[2:])
 	case "channel":
 		channelCmd(os.Args[2:])
+	case "mcp":
+		mcpCmd(os.Args[2:])
 	case "capture":
 		capture(os.Args[2:])
 	case "enable", "rotate-token", "disable", "status":
@@ -306,6 +312,20 @@ func serve(args []string) {
 	// socket, by the admin's service, under its own name
 	if *listen != "systemd" {
 		svc.AllowedHosts = hosts
+	}
+	// The sessions' own tools (aiagent mcp): hand work to another session,
+	// file pictures for review. A room's instance (--listen systemd) is not on
+	// loopback, so its sessions could not reach it: they go without.
+	_ = os.Remove(world.AgentMCPKeyPath(dir))
+	if *listen != "systemd" && !tls {
+		if exe, err := os.Executable(); err != nil {
+			log.Printf("session tools are off: %v", err)
+		} else if key, err := world.WriteAgentMCPKey(dir); err != nil {
+			log.Printf("session tools are off: %v", err)
+		} else {
+			svc.EnableAgentMCP(key)
+			col.AgentMCP = &world.AgentMCPLaunch{Bin: exe, URL: "http://" + *listen, StateDir: dir}
+		}
 	}
 	svc.Mount(app)
 	svc.StartRooms(context.Background())

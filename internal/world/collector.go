@@ -17,6 +17,9 @@ import (
 // Collector builds snapshots of AI agent activity on this host and performs
 // the agcmd-backed actions. It is safe for concurrent use.
 type Collector struct {
+	// AgentMCP gives the sessions this service starts the aiagent tools
+	// (delegations.go); nil starts them without.
+	AgentMCP *AgentMCPLaunch
 	// Homes lists home directories to scan. Empty → /root plus every
 	// /home/* that contains .claude or .codex.
 	Homes    []string
