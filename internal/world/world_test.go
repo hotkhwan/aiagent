@@ -1091,12 +1091,20 @@ func TestSubAgentsListed(t *testing.T) {
 	_ = os.Chtimes(filepath.Join(sub, "agent-a2.jsonl"), old, old)
 	snap := e.col.Snapshot(context.Background())
 	var subs []SubAgent
+	var tally *SubAgentTally
 	for _, s := range snap.Sessions {
 		if s.SessionID == "s-par" {
-			subs = s.SubAgents
+			subs, tally = s.SubAgents, s.SubAgentTally
 		}
 	}
-	if len(subs) != 1 || subs[0].ID != "a1" || subs[0].Status != "running" || subs[0].ActivityType != ActivityResearch || strings.Contains(subs[0].Description, "kaw_") ||
+	// a finished one stays under its parent (owner, 2026-12-06), after the running one
+	if tally == nil || tally.Running != 1 || tally.Done != 1 {
+		t.Fatalf("tally = %+v, want 1 running 1 finished", tally)
+	}
+	if len(subs) != 2 || subs[1].ID != "a2" || subs[1].Status != "done" || subs[1].FinishedAt == nil {
+		t.Fatalf("subagents = %+v", subs)
+	}
+	if subs[0].ID != "a1" || subs[0].Status != "running" || subs[0].ActivityType != ActivityResearch || strings.Contains(subs[0].Description, "kaw_") ||
 		!strings.HasPrefix(subs[0].Task, "Find every caller") || strings.Contains(subs[0].Task, "supersecret99") || subs[0].Latest != "Found 3 callers so far" {
 		t.Fatalf("subagents = %+v", subs)
 	}

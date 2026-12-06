@@ -708,13 +708,23 @@ func (s *Service) handleSessionAnswer(c fiber.Ctx) error {
 		// only a digest reaches the audit log: the answers may be personal
 		b, _ := json.Marshal(req)
 		return s.mutate(c, "aiagent.sessionAsk", []string{id, digest(string(b))}, func() (any, error) {
-			return fiber.Map{"sessionId": id, "answers": len(req.Answers), "chat": req.Chat}, s.Collector.AnswerAsk(c.Context(), id, req)
+			out := fiber.Map{"sessionId": id, "answers": len(req.Answers), "chat": req.Chat}
+			if err := s.Collector.AnswerAsk(c.Context(), id, req); err != nil {
+				return out, err
+			}
+			s.commandSent(c, out, id)
+			return out, nil
 		})
 	}
 	if body.Option < 1 || body.Option > 9 {
 		return s.fail(c, ErrBadRequest(`expected {"option": 1-9}`))
 	}
 	return s.mutate(c, "aiagent.sessionAnswer", []string{id, strconv.Itoa(body.Option)}, func() (any, error) {
-		return fiber.Map{"sessionId": id, "option": body.Option}, s.Collector.AnswerPrompt(c.Context(), id, body.Option)
+		out := fiber.Map{"sessionId": id, "option": body.Option}
+		if err := s.Collector.AnswerPrompt(c.Context(), id, body.Option); err != nil {
+			return out, err
+		}
+		s.commandSent(c, out, id)
+		return out, nil
 	})
 }
