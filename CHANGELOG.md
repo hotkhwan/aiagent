@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.20.3 (2026-12-06)
+
+- fix(sessions): auto-close also stops a resting child session that runs in a terminal aiagent did not open (an admin session's helper in its own `tmux new-session`), which has no stop route of its own: its tmux session is closed, and only when that tmux session holds this one agent and nothing else (one pane, no other agent in it). Otherwise it is left as it is.
+
 ## v1.20.2 (2026-12-06)
 
 - fix(sessions): a stopped session that aiagent did not open can be removed from the list. Before, only a session opened from aiagent (`aiagent-ws-*`) had a remove; any other stopped session stayed listed for the rest of the day, and the app had no remove at all. `POST /sessions/:id/remove` now takes such a session off every list (List, village, app, push) through `session-dismissed.json`; its transcript stays on disk, and it is listed again once it runs. A running session is refused (409). The web's session page and the app (1.27.1+54) offer "ลบออกจากรายการ" on a stopped session (admin).

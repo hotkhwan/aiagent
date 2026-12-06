@@ -149,6 +149,58 @@ func closeAction(ss Session, now time.Time) string {
 	return closeStop
 }
 
+// stopChild stops a resting child: through its own stop when it has one
+// (Collector.Stop), otherwise by closing the tmux session it runs in, and
+// only when that tmux session holds this one agent and nothing else (an
+// admin session's helper opened with tmux new-session).
+func (s *Service) stopChild(ctx context.Context, id string, sessions []Session) (string, error) {
+	how, err := s.Collector.Stop(ctx, id)
+	if err == nil {
+		return how, nil
+	}
+	var ss *Session
+	for i := range sessions {
+		if sessions[i].SessionID == id {
+			ss = &sessions[i]
+		}
+	}
+	if ss == nil || !ss.Live || ss.Pid <= 1 {
+		return "", err
+	}
+	c := s.Collector
+	pt := c.readProcTable(ctx)
+	panes := c.tmuxPanes(ctx)
+	name := ""
+	for _, p := range panes {
+		if p.pid > 1 && pt.descendsFrom(ss.Pid, p.pid) {
+			name = p.session
+		}
+	}
+	if name == "" {
+		return "", err
+	}
+	n := 0
+	for _, p := range panes {
+		if p.session != name {
+			continue
+		}
+		n++
+		for _, o := range sessions {
+			if o.SessionID != id && o.Live && o.Pid > 1 && pt.descendsFrom(o.Pid, p.pid) {
+				return "", ErrConflict("tmux " + name + " มี agent อื่นอยู่ด้วย ไม่ปิด")
+			}
+		}
+	}
+	if n != 1 {
+		return "", ErrConflict("tmux " + name + " มีหลายหน้าต่าง ไม่ปิด")
+	}
+	if out, kerr := c.tmux(ctx, "kill-session", "-t", "="+name); kerr != nil {
+		return "", &APIError{statusShown, "AIAGENT_STOP_FAILED", "ปิด tmux ไม่สำเร็จ: " + trimErr(out)}
+	}
+	c.invalidate()
+	return "tmux kill-session " + name, nil
+}
+
 // StartAutoClose closes finished child sessions once a minute.
 func (s *Service) StartAutoClose(ctx context.Context) {
 	go func() {
@@ -173,7 +225,7 @@ func (s *Service) AutoCloseTick(ctx context.Context) {
 	now := s.Collector.now()
 	stop := s.closeStopFn
 	if stop == nil {
-		stop = s.Collector.Stop
+		stop = func(ctx context.Context, id string) (string, error) { return s.stopChild(ctx, id, snap.Sessions) }
 	}
 	var gone []string
 	for _, ss := range snap.Sessions {
