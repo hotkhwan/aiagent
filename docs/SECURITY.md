@@ -68,6 +68,18 @@ codes and other secrets out of the report; describe how to obtain them instead. 
   contract; nothing is typed into its terminal. Channel routes accept only a
   direct loopback caller holding the 0600 key file, then a per-session secret
   (docs/IDE_SESSIONS.md).
+- **Sessions talking to each other** (`aiagent mcp`, v1.19.0): a session aiagent
+  starts gets MCP tools to hand a task to another session and to file pictures
+  for review. The `/aiagent/mcp/*` routes accept only a direct loopback caller
+  holding the 0600 `mcp.key`; the caller is the live session whose agent
+  process started the MCP process (by pid), never a name it passes. Only the
+  instance's own sessions are reachable, a session a user may command never
+  reaches a protected one, every task, answer and wake is audited
+  (`aiagent.mcpDelegate`, `mcpReview`, `mcpReport`, `mcpNotify`,
+  `sessionWake`) and limited per session. An answer to a task an admin-only
+  session handed out is typed into that session: the admin chose that worker.
+  Room instances (`--listen systemd`) and TLS listeners do not offer the tools
+  (docs/maintainers/0001-mcp-in-aiagent-world.md).
 - Text is length-limited, stripped of control characters, and rejected if it is
   a reserved dispatcher keyword.
 - **A user token cannot type CLI commands**, with or without `--os-users`
