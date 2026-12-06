@@ -1568,7 +1568,7 @@ body:fullscreen .banner { padding: 6px 18px; font-size: 13px }
 body.fullView .insp, body.fullView .panelGrip { display: none }
 @media (min-width: 901px) {
   body.fullView .main { grid-template-columns: minmax(0, 1fr) }
-  .tasksBoard.pmView, .tasksBoard.reviewView, .tasksBoard.briefView { top: 16px }
+  .tasksBoard.pmView, .tasksBoard.reviewView, .tasksBoard.dashView { top: 16px }
 }
 
 /* a task as one row: the overview panel and the PM's side column */
@@ -1952,15 +1952,59 @@ dialog.screenPop.devicesDlg { width: min(460px, calc(100vw - 32px)); max-width: 
 .tokChip { border: 0; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap }
 .tokChip:hover { outline: 1px solid var(--line) }
 .sCmds { display: block; margin-top: 2px; font-size: 11.5px }
-/* Evening Brief: plain sections, no bars */
-.tasksBoard.briefView { top: 16px }
-.briefHead { display: flex; align-items: center; justify-content: space-between; gap: 12px }
-.briefSec { margin: 18px 0 }
+/* Dashboard: stat tiles, a daily token chart, channels, reviews, sessions.
+   Input/output are #2F9BD0/#C88522, checked for colour-blind separation on
+   this dark surface; every bar also carries its number as text. */
+.tasksBoard.dashView { top: 16px }
+.dashHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px }
+.dashHead h2 { font-size: 20px }
+.dashSub { color: var(--muted); font-weight: 400; font-size: 15px }
+.dashRange { display: flex; gap: 4px; background: var(--sky3); padding: 3px; border-radius: 12px }
+.dashRange button { border: 0; padding: 5px 12px; color: var(--muted) }
+.dashRange button.on { background: var(--brand); color: var(--brandInk); font-weight: 600 }
+.dashTiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 14px 0 }
+.dashTile { background: var(--sky3); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; min-width: 0 }
+.dashTile > small:first-child { color: var(--muted) }
+.dashTile b { font-size: 26px; line-height: 1.2 }
+.dashSec { margin: 16px 0; background: var(--sky2); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; min-width: 0 }
+.dashSec h3 { font-size: 15px; margin-bottom: 8px }
+.dashTwo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 12px }
+.dashChart { margin: 0 }
+.dashLegend { display: flex; gap: 14px; font-size: 12.5px; color: var(--muted); margin-bottom: 6px }
+.dashLegend .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px }
+.sw.in, .dashSeg.in, .dashFill.in { background: #2F9BD0 }
+.sw.out, .dashSeg.out { background: #C88522 }
+.dashCols { display: flex; align-items: stretch; gap: 4px; height: 190px; border-bottom: 1px solid var(--line) }
+.dashCol { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center }
+.dashVal { font-size: 11px; color: var(--ink); white-space: nowrap; height: 16px }
+.dashStack { flex: 1; width: 100%; max-width: 44px; display: flex; flex-direction: column; justify-content: flex-end; gap: 2px }
+.dashSeg { display: block; width: 100%; min-height: 0 }
+.dashSeg.out { border-radius: 4px 4px 0 0 }
+.dashDay { font-size: 10.5px; color: var(--muted); height: 16px; white-space: nowrap }
+.dashCols:has(.dashCol:nth-child(8)) .dashDay { font-size: 9.5px }
+.dashRow { display: grid; grid-template-columns: 120px minmax(0, 1fr) auto; align-items: center; gap: 10px; margin: 7px 0; font-size: 13.5px }
+.dashLbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.dashNum { text-align: right; white-space: nowrap; color: var(--ink) }
+.dashTrack { display: block; height: 10px; background: var(--sky3); border-radius: 0 4px 4px 0; overflow: hidden }
+.dashFill { display: block; height: 100%; border-radius: 0 4px 4px 0 }
+.dashFill.ok { background: var(--brand) }
+.dashFill.warn { background: var(--amber) }
+.dashFill.wait { background: var(--muted) }
+.dashTableWrap { overflow-x: auto }
+.dashTable { width: 100%; min-width: 560px }
+.dashTable td.num, .dashTable th:not(:first-child) { text-align: right; white-space: nowrap }
+.dashTable th:first-child { text-align: left }
+.dashTable td.num .dashTrack { height: 4px; margin-top: 4px; min-width: 60px }
+.dashWho { min-width: 180px; max-width: 360px }
+.dashTopic { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+@media (max-width: 700px) {
+  .dashTiles { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .dashTwo { grid-template-columns: minmax(0, 1fr) }
+  .dashRow { grid-template-columns: max-content minmax(40px, 1fr) auto }
+  .dashWho { min-width: 140px }
+  .dashTile b { font-size: 22px }
+}
+/* the task records' rows on the Dashboard */
 .briefRow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 6px 0 }
-.briefRow .note, .briefRow .briefEv { flex-basis: 100% }
-.briefEv { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12.5px; overflow-wrap: anywhere }
-.briefRes { font-weight: 600 }
-.briefRes.r-passed { color: #7BE0A4 }
-.briefRes.r-failed { color: #FF9A9A }
-.briefRes.r-notRun, .briefRes.r-unknown { color: var(--muted) }
+.briefRow .note { flex-basis: 100% }
 .polRow input[type="text"] { flex: 1; min-width: 140px; background: var(--sky); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; color: inherit; font: inherit }

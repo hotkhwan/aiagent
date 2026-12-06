@@ -262,6 +262,8 @@ var userRoutes = map[string][]*regexp.Regexp{
 		`/uploads/[A-Za-z0-9.-]+`,
 		`/faces`, `/faces/account`, `/faces/sessions/[A-Za-z0-9-]+`,
 		`/connect/devices`,
+		// the Dashboard: a user's own sessions only (dashboard.go)
+		`/dashboard`,
 	),
 	// photo faces (faces.go): each token only ever reaches its own
 	"PUT":    compileAll(`/faces/(account|settings)`, `/faces/sessions/[A-Za-z0-9-]+`),
