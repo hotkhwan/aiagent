@@ -250,6 +250,12 @@ func ChannelKeyPath(stateDir string) string { return filepath.Join(stateDir, "ch
 
 // WriteChannelKey makes a fresh channel key only this user can read.
 func WriteChannelKey(stateDir string) (string, error) {
+	return writeKeyFile(stateDir, "channel.key")
+}
+
+// writeKeyFile writes a fresh random key to stateDir/name, readable by this
+// user only, and returns it.
+func writeKeyFile(stateDir, name string) (string, error) {
 	key, err := randomHex(32)
 	if err != nil {
 		return "", err
@@ -257,7 +263,7 @@ func WriteChannelKey(stateDir string) (string, error) {
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		return "", err
 	}
-	tmp, err := os.CreateTemp(stateDir, ".channel.key-*")
+	tmp, err := os.CreateTemp(stateDir, "."+name+"-*")
 	if err != nil {
 		return "", err
 	}
@@ -273,7 +279,7 @@ func WriteChannelKey(stateDir string) (string, error) {
 	if err := tmp.Close(); err != nil {
 		return "", err
 	}
-	return key, os.Rename(tmp.Name(), ChannelKeyPath(stateDir))
+	return key, os.Rename(tmp.Name(), filepath.Join(stateDir, name))
 }
 
 // RemoveChannelKey deletes the key, so no channel can register.
