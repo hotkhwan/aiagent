@@ -194,6 +194,9 @@ func TestDashboardInBrowser(t *testing.T) {
 		if !strings.HasPrefix(lead[0], "lead") || lead[1] != "13.3k" || lead[3] != "1" || lead[4] != "1" || lead[5] != "—" || lead[6] != "1" {
 			t.Errorf("lead row = %q, want 13.3k tokens, iOS 1, Android 1, terminal —, reviewed 1", lead)
 		}
+		if !strings.Contains(lead[0], "1 sub-agents (sub-agent)") {
+			t.Errorf("lead row = %q, want its sub-agent counted on it", lead[0])
+		}
 		for _, r := range v.Rows {
 			if strings.Contains(r[0], "agent-x") {
 				t.Errorf("a sub-agent has a row of its own: %q", r)

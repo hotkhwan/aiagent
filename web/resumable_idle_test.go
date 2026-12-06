@@ -74,7 +74,7 @@ func TestResumableFinishedMainAgentIsIdle(t *testing.T) {
 	app := readWebFile(t, "app.js")
 	var src strings.Builder
 	src.WriteString(wakeJSStub)
-	for _, fn := range []string{"cliDone", "resumable", "usable", "canMessage", "routeName", "stateText", "actorsFor"} {
+	for _, fn := range []string{"cliDone", "resumable", "usable", "canMessage", "routeName", "stateText", "subTally", "actorsFor"} {
 		src.WriteString(jsFunc(t, app, fn))
 		src.WriteString("\n}\n")
 	}
@@ -121,8 +121,10 @@ func TestResumableFinishedMainAgentIsIdle(t *testing.T) {
 	if got.DeadActor {
 		t.Errorf("a non-resumable finished session must not be a village actor")
 	}
-	if got.SubActor == nil || got.SubActor.Mood != "sleep" || got.SubActor.Label != "เสร็จแล้ว" {
-		t.Errorf("a done sub-agent keeps เสร็จแล้ว with the sleep mood, got %+v", got.SubActor)
+	// owner, 2026-12-06: a sub-agent is never an actor of its own; it is
+	// counted on its main agent (TestVillageDrawsNoSubAgentOfItsOwn)
+	if got.SubActor != nil {
+		t.Errorf("a sub-agent must not be a village actor, got %+v", *got.SubActor)
 	}
 }
 

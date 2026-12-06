@@ -133,10 +133,16 @@ type Session struct {
 	// entrypoint is how a Claude Code session was started ("cli", "sdk-ts", ...),
 	// read from its transcript; empty when the transcript does not say.
 	entrypoint string
-	PRs        []PRLink   `json:"prs,omitempty"`
-	SubAgents  []SubAgent `json:"subAgents,omitempty"`
-	Watches    []Watch    `json:"watches,omitempty"`
-	LastCI     *Watch     `json:"lastCI,omitempty"`
+	// sidechain: the transcript is a sub-agent's (never listed as a session)
+	sidechain bool
+	PRs       []PRLink `json:"prs,omitempty"`
+	// SubAgents are the sub-agents this session launched (Agent tool), newest
+	// first, at most subMax; SubAgentTally counts every one of them. A
+	// sub-agent is never a session of its own.
+	SubAgents     []SubAgent     `json:"subAgents,omitempty"`
+	SubAgentTally *SubAgentTally `json:"subAgentTally,omitempty"`
+	Watches       []Watch        `json:"watches,omitempty"`
+	LastCI        *Watch         `json:"lastCI,omitempty"`
 	// Model is the model id of the session's latest reply (e.g. claude-opus-5-5).
 	Model string `json:"model,omitempty"`
 	// Doing is a background job's live one-line status ("what it is doing

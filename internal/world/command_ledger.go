@@ -268,21 +268,49 @@ func rewriteCommandLedger(path string, recs []commandRecord) error {
 
 var sendMessagePathRE = regexp.MustCompile(`^/sessions/([A-Za-z0-9-]+)/message$`)
 
-// forwardedSend is the session a forwarded request sent a command to, from
-// its path or, for POST /messages, the room's answer; "" for any other request.
+// commandSidRE is what a counted command may name: a session id, or a job's
+// run id when no session is known for it.
+var commandSidRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+// commandSent counts one command a person sent to sid from this request and
+// names it in the answer as commandSid, so a main service that forwarded the
+// request here counts it there (forwardedSend). out may be nil.
+func (s *Service) commandSent(c fiber.Ctx, out fiber.Map, sid string) {
+	if sid == "" {
+		return
+	}
+	s.countCommand(c, sid)
+	if out != nil {
+		out["commandSid"] = sid
+	}
+}
+
+// forwardedSend is the session a forwarded request sent a command to: the
+// room's answer names it as commandSid. A room older than commandSid is read
+// from the path, or, for POST /messages, from sessionId. A replayed answer
+// was counted the first time. "" for anything that sent no command.
 func forwardedSend(path string, answer []byte) string {
+	var env struct {
+		Details struct {
+			SessionID  string `json:"sessionId"`
+			CommandSID string `json:"commandSid"`
+			Replayed   bool   `json:"replayed"`
+		} `json:"details"`
+	}
+	parsed := json.Unmarshal(answer, &env) == nil
+	if parsed && env.Details.Replayed {
+		return ""
+	}
+	if parsed && env.Details.CommandSID != "" {
+		if !commandSidRE.MatchString(env.Details.CommandSID) {
+			return ""
+		}
+		return env.Details.CommandSID
+	}
 	if m := sendMessagePathRE.FindStringSubmatch(path); m != nil {
 		return m[1]
 	}
-	if path != "/messages" {
-		return ""
-	}
-	var env struct {
-		Details struct {
-			SessionID string `json:"sessionId"`
-		} `json:"details"`
-	}
-	if json.Unmarshal(answer, &env) != nil || !sessionIDRE.MatchString(env.Details.SessionID) {
+	if path != "/messages" || !parsed || env.Details.SessionID == "" || !sessionIDRE.MatchString(env.Details.SessionID) {
 		return ""
 	}
 	return env.Details.SessionID
