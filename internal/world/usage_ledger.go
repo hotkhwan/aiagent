@@ -407,6 +407,8 @@ func (s *Service) StartUsageLedger(ctx context.Context) {
 		return
 	}
 	l := newUsageLedger(s.Store.dir)
+	// the command ledger's start date is the day this release first ran
+	cmds := s.commands()
 	go func() {
 		t := time.NewTicker(usageLedgerTick)
 		defer t.Stop()
@@ -421,6 +423,9 @@ func (s *Service) StartUsageLedger(ctx context.Context) {
 			if pruned.IsZero() || now.Sub(pruned) >= 24*time.Hour {
 				if err := l.prune(now); err != nil {
 					log.Printf("usage ledger: prune: %v", err)
+				}
+				if err := cmds.prune(now); err != nil {
+					log.Printf("command ledger: prune: %v", err)
 				}
 				pruned = now
 			}

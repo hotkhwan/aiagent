@@ -92,6 +92,8 @@ func (o *OSUsers) do(ctx context.Context, name, method, uri, contentType string,
 		return 0, nil, nil, err
 	}
 	req.Header.Set(TokenHeader, strings.TrimSpace(string(tok)))
+	// the command, if this is one, is counted here, not again in the room
+	req.Header.Set(forwardedHeader, "1")
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
@@ -122,6 +124,11 @@ func (s *Service) forward(c fiber.Ctx, name string) error {
 	status, hdr, b, err := s.OSUsers.do(c.Context(), name, c.Method(), c.OriginalURL(), c.Get("Content-Type"), c.Body())
 	if err != nil {
 		return s.fail(c, err)
+	}
+	if status == 200 && c.Method() == "POST" {
+		if sid := forwardedSend(strings.TrimPrefix(c.Path(), apiPrefix), b); sid != "" {
+			s.countForwarded(c, name, sid)
+		}
 	}
 	// The instance is the user's own process: a 401 or 429 from it must not
 	// sign the browser out of this service.
@@ -393,7 +400,7 @@ func (s *Service) withOthersFor(ctx context.Context, who Identity, name string, 
 
 // localPaths are answered here even while a request is for a user's instance.
 func localPath(path string) bool {
-	return path == "/me" || path == "/events" || path == "/events/ticket" || path == "/push/devices" || path == "/push/devices/remove" || path == "/connect/pair" || path == "/connect/pair/cancel" || path == "/connect/devices" || strings.HasPrefix(path, "/connect/devices/") || strings.HasPrefix(path, "/login-qr/") || path == "/preview/ticket" || path == "/vault" || strings.HasPrefix(path, "/vault/") || path == "/environments" || strings.HasPrefix(path, "/environments/") || strings.HasPrefix(path, "/guides/") || path == "/task-records" || strings.HasPrefix(path, "/task-records/") || path == "/brief" || path == "/rooms" || path == "/tokens" || strings.HasPrefix(path, "/tokens/") ||
+	return path == "/me" || path == "/events" || path == "/events/ticket" || path == "/push/devices" || path == "/push/devices/remove" || path == "/connect/pair" || path == "/connect/pair/cancel" || path == "/connect/devices" || strings.HasPrefix(path, "/connect/devices/") || strings.HasPrefix(path, "/login-qr/") || path == "/preview/ticket" || path == "/vault" || strings.HasPrefix(path, "/vault/") || path == "/environments" || strings.HasPrefix(path, "/environments/") || strings.HasPrefix(path, "/guides/") || path == "/task-records" || strings.HasPrefix(path, "/task-records/") || path == "/brief" || path == "/dashboard" || path == "/rooms" || path == "/tokens" || strings.HasPrefix(path, "/tokens/") ||
 		// photo faces are per token, the same whichever room the phone is in
 		path == "/faces" || strings.HasPrefix(path, "/faces/") ||
 		// the guard's admin list is the main service's: a room never answers this
