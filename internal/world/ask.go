@@ -1245,6 +1245,12 @@ func (c *Collector) AnswerAsk(ctx context.Context, id string, req AskRequest) er
 	if err := req.check(); err != nil {
 		return err
 	}
+	if c.Headless.HasPrompt(id) {
+		// a headless wake's AskUserQuestion: the answers go back with the
+		// tool input, no key is pressed
+		defer c.invalidate()
+		return c.Headless.AnswerAsk(id, req)
+	}
 	pane, unlock, err := c.answerTarget(ctx, id)
 	if err != nil {
 		return err

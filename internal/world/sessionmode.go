@@ -130,6 +130,12 @@ func (c *Collector) CycleMode(ctx context.Context, id string) (mode, footer, pro
 			runtime = ss.RuntimeType
 		}
 	}
+	if c.Headless.Live(id) {
+		// the CLI's set_permission_mode control request: no key is pressed
+		defer c.invalidate()
+		mode, footer, err := c.Headless.CycleMode(id)
+		return mode, footer, runtime, err
+	}
 	pane, unlock, err := c.answerTarget(ctx, id)
 	if err != nil {
 		return "", "", "", &APIError{422, "AIAGENT_NO_PANE", "session นี้ไม่ได้เปิดผ่าน tmux pane ที่ aiagent เข้าถึงได้ จึงสลับโหมดจากเว็บไม่ได้"}

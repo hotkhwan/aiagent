@@ -110,6 +110,8 @@ func main() {
 		review(os.Args[2:])
 	case "channel":
 		channelCmd(os.Args[2:])
+	case "wake-host":
+		wakeHostCmd(os.Args[2:])
 	case "capture":
 		capture(os.Args[2:])
 	case "enable", "rotate-token", "disable", "status":
@@ -246,8 +248,10 @@ func serve(args []string) {
 			home = col.Homes[0]
 		}
 		col.Headless = world.NewHeadlessWake(col.ClaudeBin(), home, dir)
-		defer col.Headless.StopAll()
-		log.Printf("wake is HEADLESS (prototype): finished Claude Code sessions are woken as claude -p stream-json processes, not tmux relays")
+		col.Headless.Launch = col.LaunchWakeHost
+		// no StopAll on the way out: the wake hosts run in tmux, and a
+		// restarted service finds them and their turns still going
+		log.Printf("wake is HEADLESS: finished Claude Code sessions are woken as claude -p stream-json processes held by wake hosts in tmux, not relay panes")
 	default:
 		log.Fatalf("--wake: %q is not tmux or headless", *wake)
 	}
@@ -696,4 +700,28 @@ func verifyReleaseCmd(args []string) {
 		log.Fatalf("verify-release: %v", err)
 	}
 	fmt.Printf("ok: aiagent %s for %s/%s is signed by the aiagent release key\n", v.Version, runtime.GOOS, runtime.GOARCH)
+}
+
+// wakeHostCmd is one woken Claude Code session's host, started by `serve
+// --wake=headless` in its tmux server; not for people to run
+// (internal/world/headlesshost.go).
+func wakeHostCmd(args []string) {
+	fs := flag.NewFlagSet("wake-host", flag.ExitOnError)
+	var cfg world.WakeHostConfig
+	fs.StringVar(&cfg.SID, "sid", "", "the session id")
+	fs.StringVar(&cfg.Dir, "dir", "", "the session's folder")
+	fs.StringVar(&cfg.StateDir, "state", "", "the service's state dir")
+	fs.StringVar(&cfg.Home, "home", "", "whose ~/.claude/sessions to watch")
+	fs.StringVar(&cfg.Bin, "bin", "claude", "the claude CLI")
+	fs.StringVar(&cfg.Model, "model", "", "the model the session last used")
+	fs.StringVar(&cfg.Mode, "mode", "", "the permission mode the session last had")
+	fs.DurationVar(&cfg.Watch, "watch", 0, "how often to look for another holder")
+	fs.DurationVar(&cfg.IdleFor, "idle", 0, "how long an idle session stays")
+	_ = fs.Parse(args)
+	if cfg.StateDir == "" || cfg.Dir == "" || cfg.Home == "" {
+		log.Fatal("wake-host: --sid, --dir, --state and --home are required")
+	}
+	if err := world.RunWakeHost(cfg); err != nil {
+		log.Fatalf("wake-host: %v", err)
+	}
 }
