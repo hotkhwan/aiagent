@@ -73,6 +73,10 @@ type Collector struct {
 	// Channels reaches terminal and VS Code sessions that run `aiagent
 	// channel` (channels.go); nil, the default, leaves them read-only.
 	Channels *ChannelHub
+	// Headless wakes a finished Claude Code session as a `claude -p`
+	// stream-json process instead of a tmux relay (headlesswake.go); nil, the
+	// default, keeps the relay.
+	Headless *HeadlessWake
 
 	mu             sync.Mutex
 	cli            cliState
@@ -371,6 +375,9 @@ func (c *Collector) collectLocked(ctx context.Context) Snapshot {
 		c.relayPrompt(ctx, ss, tm.sessions)
 		if ss.Prompt == nil && ss.MessageVia == "channel" {
 			ss.Prompt = c.Channels.Prompt(ss.SessionID)
+		}
+		if ss.Prompt == nil && ss.MessageVia == "headless" {
+			ss.Prompt = c.Headless.Prompt(ss.SessionID)
 		}
 	}
 	sort.SliceStable(snap.Sessions, func(i, j int) bool {

@@ -160,6 +160,7 @@ func serve(args []string) {
 	dutiesConf := fs.String("room-duties", "/etc/aiagent/room-duties.conf", "each room's duty (frontend, backend, fullstack, tester, admin), with --os-users; written when the admin sets one")
 	previewConf := fs.String("preview-conf", "/etc/aiagent/preview.conf", "rooms' preview pages, with --os-users; a missing file or empty HOST leaves them off")
 	channels := fs.Bool("channels", false, "let terminal and VS Code Claude Code sessions that run the aiagent channel command take messages and permission answers from the web (research preview; docs/IDE_SESSIONS.md)")
+	wake := fs.String("wake", "tmux", "how a message wakes a finished Claude Code session: tmux (claude --bg and a claude attach relay pane) or headless (prototype: a claude -p stream-json process this service holds; docs/maintainers/0001-session-wake-design.md)")
 	relayURL := fs.String("relay-url", "", "relay v0 prototype: wss:// URL of the relay (off when empty; test payloads only, not end-to-end encrypted; docs/RELAY_V0.md)")
 	relayID := fs.String("relay-server-id", "", "relay v0: this server's id, 26 characters of [a-z2-7]")
 	relayEcho := fs.Bool("relay-echo", false, "relay v0: echo every relayed payload back (test only)")
@@ -232,6 +233,23 @@ func serve(args []string) {
 		}
 		col.Channels = world.NewChannelHub(key, nil)
 		log.Printf("channels are ON: sessions running `aiagent channel` can be messaged from the web (key in %s)", world.ChannelKeyPath(dir))
+	}
+
+	switch *wake {
+	case "tmux":
+	case "headless":
+		if *osUsers {
+			log.Fatal("--wake=headless does not work with --os-users yet: each room's instance wakes its own sessions")
+		}
+		home := ""
+		if len(col.Homes) > 0 {
+			home = col.Homes[0]
+		}
+		col.Headless = world.NewHeadlessWake(col.ClaudeBin(), home, dir)
+		defer col.Headless.StopAll()
+		log.Printf("wake is HEADLESS (prototype): finished Claude Code sessions are woken as claude -p stream-json processes, not tmux relays")
+	default:
+		log.Fatalf("--wake: %q is not tmux or headless", *wake)
 	}
 
 	app := fiber.New(fiber.Config{

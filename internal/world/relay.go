@@ -54,6 +54,10 @@ func (c *Collector) decideMessage(ss *Session) {
 		return
 	}
 	switch {
+	case ss.RuntimeType == "claudeCode" && c.Headless.Live(ss.SessionID):
+		// woken headless by this service: messages and answers go over its
+		// stdin, nothing is typed (headlesswake.go)
+		ss.MessageVia = "headless"
 	case ss.managedTmux != "":
 		ss.MessageVia = "managed"
 	case ss.DispatchVia != "":
@@ -129,6 +133,8 @@ func (c *Collector) SendToSession(ctx context.Context, id, message string) (stri
 		return "relay " + relayName(short), c.relaySend(ctx, target, message)
 	case "channel":
 		return "channel", c.Channels.Send(target.SessionID, message)
+	case "headless":
+		return "headless", c.Headless.Send(target.SessionID, message)
 	}
 	return "", ErrConflict(target.MessageBlocked)
 }
@@ -204,7 +210,7 @@ func (c *Collector) whyNotWakeable(ss *Session) string {
 		return "session นี้จบแล้ว และไม่รู้ว่าเคยทำงานในโฟลเดอร์ไหน จึงเปิดต่อไม่ได้" + startNew
 	case !sessionUUIDRE.MatchString(ss.SessionID):
 		return "session นี้จบแล้ว และรหัสของมันเปิดต่อไม่ได้" + startNew
-	case sdkStarted(ss):
+	case sdkStarted(ss) && !c.Headless.Woke(ss.SessionID):
 		return "session นี้จบแล้ว และโปรแกรมเปิดขึ้นเอง (Agent SDK) ไม่ใช่ agent ที่คนเปิด จึงเปิดต่อไม่ได้" + startNew
 	}
 	return ""
@@ -279,7 +285,11 @@ func (c *Collector) WakeSession(ctx context.Context, id string) (bool, error) {
 	if !c.wakeable(target) {
 		return false, ErrConflict("session นี้ปลุกจากที่นี่ไม่ได้ จึงส่งข้อความไม่ได้")
 	}
-	if err := c.wakeInBackground(ctx, target, c.resumeDir(target)); err != nil {
+	if c.Headless != nil {
+		if err := c.Headless.Start(target.SessionID, c.resumeDir(target)); err != nil {
+			return false, err
+		}
+	} else if err := c.wakeInBackground(ctx, target, c.resumeDir(target)); err != nil {
 		return false, err
 	}
 	for i := 0; i < wakeRounds; i++ {
@@ -340,7 +350,11 @@ func (c *Collector) ResumeSession(ctx context.Context, id string) (string, error
 		}
 	}
 	defer c.lockSend("relay:" + relayName(short))()
-	if err := c.wakeInBackground(ctx, target, c.resumeDir(target)); err != nil {
+	if c.Headless != nil {
+		if err := c.Headless.Start(target.SessionID, c.resumeDir(target)); err != nil {
+			return "", err
+		}
+	} else if err := c.wakeInBackground(ctx, target, c.resumeDir(target)); err != nil {
 		return "", err
 	}
 	c.invalidate()
