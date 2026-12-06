@@ -860,6 +860,8 @@ var EN = {
   'ลบออกจากรายการแล้ว worktree และ branch ยังอยู่ งานที่ agent ทำไว้ไม่หาย': 'Removing it from the list keeps its worktree and branch, so the agent\'s work is not lost',
   'เปิดเมื่อ ': 'Opened ',
   'ลบออกจากรายการ': 'Remove from list',
+  'เอาออกจากรายการ บทสนทนายังเก็บไว้ในเครื่อง': 'Take it off the list; its conversation stays on this machine',
+  'session นี้หยุดแล้ว จะเอาออกจากรายการ บทสนทนายังเก็บไว้ในเครื่อง ถ้าเปิดใช้อีกจะกลับมาในรายการเอง': 'This session has stopped. It leaves the list; its conversation stays on this machine, and it is listed again if it runs again.',
   'ลบ ': 'Remove ',
   ' ออกจากรายการ?': ' from the list?',
   'จะปิดหน้าต่างที่ค้างไว้ของ session นี้และเอาออกจากรายการ worktree และ branch ยังอยู่': 'This closes the window this session left behind and removes it from the list. Its worktree and branch stay.',

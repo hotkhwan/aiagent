@@ -110,6 +110,9 @@ func (c *Collector) subAgents(transcript, sessionID string) ([]SubAgent, *SubAge
 			continue
 		}
 		live := !m.Finished && now.Sub(jfi.ModTime()) <= subStaleAfter
+		if !live && now.Sub(jfi.ModTime()) > closeChildAfter {
+			continue // finished a while ago: off the card (autoclose.go)
+		}
 		if live {
 			tally.Running++
 		} else {
