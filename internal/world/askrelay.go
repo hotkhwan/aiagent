@@ -228,7 +228,7 @@ func (c *Collector) relayForAnswer(ctx context.Context, ss *Session, name string
 				return pane, nil
 			}
 			// its own Enter to confirm would pass for the question
-			return "", ErrConflict(trustReason(dir))
+			return "", ErrConflict(c.relayTrustReason(ctx, name, dir))
 		case strings.Contains(plain, agentViewBox):
 			return "", ErrConflict("relay อยู่ที่หน้ารายการ agent ไม่ใช่ในบทสนทนา ให้ลองตอบใหม่อีกครั้ง")
 		case onDialog(plain):
