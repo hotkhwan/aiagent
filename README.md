@@ -80,6 +80,13 @@ them work through a narrow, audited channel.
 - **Quota** is read, never guessed: Claude from its status line (5-hour and
   7-day windows), Codex from the rollout's `rate_limits`. When there is no
   reading, the UI says so instead of inventing a number.
+- **Review pages**: an agent hands in its work as a page (`aiagent review`, or
+  from pictures through the `file_review` tool, up to 6), each picture or
+  section gets its own pass / needs-fix verdict and note, and the reviewer can
+  attach pictures or a zip (up to 50 MB, e.g. an icon pack or a plan) for the
+  next round.
+- **Default models per provider** are set by the admin in the settings panel;
+  new sessions use them, and a model is never downgraded on its own.
 
 ## Quick Start
 
@@ -190,7 +197,7 @@ from a checkout keeps the git update in 👤 Accounts as well.
 
 ## Phone app
 
-**AI Agent World** for iPhone and iPad (TestFlight beta; no Android release yet): see what waits for you (an agent's
+**AI Agent World** for iPhone, iPad and Android (iPhone/iPad: TestFlight beta; Android: closed testing on Google Play): see what waits for you (an agent's
 question, a blocked agent, a review) and answer it. Commanding agents from the
 phone by text, picture or voice, and push notifications, are planned as paid
 add-ons and are not on sale yet. The app talks to your own aiagent server; nothing
@@ -222,7 +229,7 @@ on `127.0.0.1`, the **📱 App** dialog offers to send those instructions to an
 agent for you. Pair after opening the page through the new address: the QR
 carries the address the page was opened with.
 
-The app is in TestFlight beta (iOS). `--push-relay` picks the notification relay
+The app is in TestFlight beta (iOS) and in closed testing on Google Play (Android). `--push-relay` picks the notification relay
 or turns notifications off.
 
 ## Personal use — one human, many agent roles
