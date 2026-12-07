@@ -58,6 +58,8 @@ const reviewFrameScript = `(function () {
     paint();
     s.paint = paint;
     s.area = area;
+    s.ok = ok;
+    s.fix = fix;
     ok.addEventListener('click', function () { s.verdict = 'approve'; paint(); report(); });
     fix.addEventListener('click', function () { s.verdict = 'revise'; paint(); report(); area.focus(); });
     area.addEventListener('input', function () { s.note = area.value; report(); });
@@ -73,6 +75,16 @@ const reviewFrameScript = `(function () {
   window.addEventListener('message', function (e) {
     // the app hooks in after the first report went out: it asks again
     if (e.data && e.data.aiagentReviewAsk === true) { report(); return; }
+    // the frame cannot read the page's language: the parent sends its labels
+    var l = e.source === window.parent && e.data && e.data.aiagentReviewLabels;
+    if (l) {
+      state.forEach(function (s) {
+        if (typeof l.pass === 'string') s.ok.textContent = l.pass;
+        if (typeof l.fix === 'string') s.fix.textContent = l.fix;
+        if (typeof l.note === 'string') s.area.placeholder = l.note;
+      });
+      return;
+    }
     if (restored || e.source !== window.parent || !e.data || e.data.aiagentReviewRestore !== true || !Array.isArray(e.data.items)) return;
     restored = true;
     var saved = e.data.items;

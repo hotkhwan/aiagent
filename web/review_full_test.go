@@ -26,3 +26,15 @@ func TestReviewFrameFillsTheWindowWhenThePageEnlarges(t *testing.T) {
 		t.Errorf("the review frame must allow fullscreen, still sandboxed as before")
 	}
 }
+
+// Owner, 2026-12-07: the verdict bar inside a review page stayed in Thai on
+// the English web page. When the frame reports, openReview sends it the bar's
+// labels in the page's language.
+func TestReviewFrameGetsLabelsInThePageLanguage(t *testing.T) {
+	dlg := jsFunc(t, readWebFile(t, "app.js"), "openReview")
+	for _, want := range []string{"aiagentReviewLabels", "tr('ผ่าน')", "tr('ต้องแก้ไข')", "tr('ต้องแก้อะไร (บังคับเมื่อเลือกต้องแก้ไข)')"} {
+		if !strings.Contains(dlg, want) {
+			t.Errorf("openReview is missing %q", want)
+		}
+	}
+}
