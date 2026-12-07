@@ -72,3 +72,25 @@ deliver(window, { aiagentReviewAsk: true })`)
 		t.Fatalf("reports after an ask = %d, want %d", after, before+1)
 	}
 }
+
+// Owner, 2026-12-07: with the web page in English the verdict bar still said
+// ผ่าน / ต้องแก้ไข. The frame cannot read the page's language (it is
+// sandboxed), so the parent sends the labels in its own language and the
+// frame uses them on every bar.
+func TestReviewFrameTakesLabelsFromTheParent(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not on PATH")
+	}
+	src := `var TITLES = ["ข้อ A", "ข้อ B"];` + "\n" + frameDOM + reviewFrameScript + `
+deliver(parentWin, { aiagentReviewLabels: { pass: 'Pass', fix: 'Needs fix', note: 'What needs fixing?' } })
+deliver({}, { aiagentReviewLabels: { pass: 'X', fix: 'X', note: 'X' } })
+console.log(JSON.stringify(body.kids.map(function (b) { return [b.kids[0].textContent, b.kids[1].textContent, b.kids[2].placeholder] })))`
+	raw, err := exec.Command("node", "-e", src).CombinedOutput()
+	if err != nil {
+		t.Fatalf("node failed: %v\n%s", err, raw)
+	}
+	want := `[["Pass","Needs fix","What needs fixing?"],["Pass","Needs fix","What needs fixing?"]]`
+	if got := strings.TrimSpace(string(raw)); got != want {
+		t.Fatalf("bar labels = %s, want %s (labels from a window other than the parent are ignored)", got, want)
+	}
+}
