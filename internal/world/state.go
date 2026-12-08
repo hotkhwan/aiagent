@@ -44,6 +44,9 @@ type State struct {
 // HTTP gate can consult it on every request cheaply.
 type Store struct {
 	dir string
+	// AdminRoom reports whether a room has the admin duty; its user token
+	// is then identified as an admin (roles.go withDuty). Nil: no rooms.
+	AdminRoom func(osUser string) bool
 
 	mu      sync.Mutex
 	cached  State

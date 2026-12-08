@@ -106,6 +106,7 @@ type Collector struct {
 	sendLocks   sync.Map // tmux target → *sync.Mutex, see lockSend
 	daemonCache []daemonEntry
 	daemonAt    time.Time
+	daemonOK    time.Time // when daemonCache was last read successfully
 	// origins counts commands sent per session (origin_counts.go), opened once.
 	origins     *originCounts
 	originsOnce sync.Once
@@ -528,8 +529,9 @@ func (c *Collector) invalidate() {
 	c.cached = nil
 	c.mu.Unlock()
 	// after a write (stop, message, login) the agent view may have changed
+	// (read again next time; the last good list stays for daemonList)
 	c.daemonMu.Lock()
-	c.daemonCache = nil
+	c.daemonAt = time.Time{}
 	c.daemonMu.Unlock()
 }
 

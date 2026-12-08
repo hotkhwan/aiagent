@@ -245,23 +245,48 @@ func (s *Service) instance(ctx context.Context, name string) mateEntry {
 		} `json:"details"`
 	}
 	status, _, b, err := s.OSUsers.do(ctx, name, "GET", apiPrefix+"/snapshot", "", nil)
-	if err != nil || status != 200 || json.Unmarshal(b, &env) != nil {
-		env.Details.Sessions, env.Details.Quotas = nil, nil
-	}
+	ok := err == nil && status == 200 && json.Unmarshal(b, &env) == nil
+	now := time.Now()
 	s.mates.Lock()
+	defer s.mates.Unlock()
 	if s.mates.m == nil {
 		s.mates.m = map[string]mateEntry{}
 	}
-	e := mateEntry{at: time.Now(), sessions: env.Details.Sessions, quotas: env.Details.Quotas}
+	if !ok {
+		// A room that answers late once (its own `claude agents` may take
+		// longer than the wait above) keeps its last good list for a while:
+		// otherwise its sessions leave the admin's list, and a send to one
+		// of them is handled here, where it is "no open session".
+		old, had := s.mates.m[name]
+		if !old.down {
+			log.Printf("rooms: %s did not answer its list (status %d, %v)", name, status, err)
+		}
+		if had && now.Sub(old.good) < mateStale {
+			old.at, old.down = now, true
+			s.mates.m[name] = old
+			return old
+		}
+		env.Details.Sessions, env.Details.Quotas = nil, nil
+	}
+	e := mateEntry{at: now, down: !ok, sessions: env.Details.Sessions, quotas: env.Details.Quotas}
+	if ok {
+		e.good = now
+	}
 	s.mates.m[name] = e
-	s.mates.Unlock()
 	return e
 }
 
-const mateTTL = 3 * time.Second
+const (
+	mateTTL = 3 * time.Second
+	// mateStale is how long a room's last good list stands in for one it
+	// did not answer.
+	mateStale = 30 * time.Second
+)
 
 type mateEntry struct {
 	at       time.Time
+	good     time.Time // when this list was last read from the room
+	down     bool      // the last read failed (logged once, not every read)
 	sessions []Session
 	quotas   []Quota
 }
