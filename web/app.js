@@ -4322,6 +4322,7 @@ $('accJump').addEventListener('click', e => {
 async function openAccounts () {
   const user = isUser()
   const adminBodies = ['updateBody', 'cliBody', 'tokenBody', 'vaultBody', 'envBody', 'roomBody']
+  $('roomClaudeBody').hidden = true
   for (const id of adminBodies) $(id).hidden = user
   for (const b of $('accJump').querySelectorAll('[data-jump]')) {
     b.hidden = user && b.dataset.jump !== 'accountsBody'
@@ -4334,6 +4335,7 @@ async function openAccounts () {
   }
   drawUpdate()
   await drawAccounts()
+  await drawRoomClaude()
   await drawCLIs()
   await drawTokens()
   await drawVault()
@@ -5020,6 +5022,71 @@ function accountCard (a) {
         p === 'agy' && a.loggedIn ? null : h('button', { type: 'button', class: 'pri', onclick: start }, a.loggedIn ? tr('สลับบัญชี') : 'Login'),
         a.loggedIn ? h('button', { type: 'button', class: 'warn', onclick: logout }, 'Logout') : null),
     f && !f.running ? out : null)
+}
+// ----- Claude for every room: one `claude setup-token` sign-in that every
+// room on this machine uses (--os-users, claudetoken.go). Set runs setup-token
+// on the server like a sign-in; the server takes the token off its screen and
+// writes it, so the token never comes to the browser. Admin only.
+const rcEls = {}
+async function drawRoomClaude () {
+  clearTimeout(st.rcTimer)
+  if (!$('accountsDlg').open || isUser()) return
+  const box = $('roomClaudeBody')
+  let s
+  try { s = await api('/claude-token') } catch (e) { st.rcSig = ''; box.hidden = false; box.replaceChildren(h('p', { class: 'note' }, tr('อ่านสถานะ Claude ของทุกห้องไม่ได้: ') + e.message)); return }
+  if (!s.available) { box.hidden = true; return }
+  box.hidden = false
+  const f = s.login
+  if (!rcEls.code) {
+    rcEls.code = h('input', { type: 'text', placeholder: tr('วางโค้ดที่ได้หลัง login'), autocomplete: 'off', spellcheck: 'false' })
+    rcEls.out = h('pre', { class: 'accOut' })
+    rcEls.box = h('details', { class: 'accCli' }, h('summary', null, tr('ข้อความจาก CLI')), rcEls.out)
+  }
+  const text = (f && f.output) || ''
+  rcEls.out.textContent = text
+  rcEls.box.hidden = !text
+  if (f && !f.running) rcEls.box.open = true
+  // like the sign-in cards: only a change of shape redraws, so a pasted code survives the polling
+  const sig = [s.set, s.setAt, !!s.busy, !!f, f && f.running, f && f.url].join('·')
+  if (sig !== st.rcSig) {
+    st.rcSig = sig
+    const call = async (path, body, msg, done) => {
+      if (msg) toast(msg)
+      try { await api('/claude-token/' + path, { method: 'POST', body: body || {} }); if (done) toast(done) } catch (e) { toast(tr('ไม่สำเร็จ: ') + e.message, true) }
+      st.rcSig = ''
+      drawRoomClaude()
+    }
+    const start = async () => {
+      if (!await confirmBox(tr('Claude สำหรับทุกห้อง'), tr('ใช้บัญชี Claude ของคุณเอง สำหรับห้องที่คุณใช้เองเท่านั้น คนอื่นควร login ด้วยบัญชีของตัวเอง · เมื่อบันทึกแล้ว ห้องที่เปิดอยู่จะเริ่มใหม่'), '', tr('เริ่ม login'))) return
+      rcEls.code.value = ''
+      call('start')
+    }
+    const remove = async () => {
+      if (!await confirmBox(tr('ลบ Claude ของทุกห้อง'), tr('ห้องจะกลับไปใช้ login ของตัวเอง และห้องที่เปิดอยู่จะเริ่มใหม่'), '', tr('ลบ'))) return
+      call('remove', null, '', tr('ลบแล้ว ห้องที่เปิดอยู่กำลังเริ่มใหม่'))
+    }
+    const confirm = e => {
+      e.currentTarget.disabled = true
+      call('code', { code: rcEls.code.value.trim() }, tr('ส่งโค้ดแล้ว กำลังรอ token และบันทึก…'), tr('บันทึกแล้ว ห้องที่เปิดอยู่กำลังเริ่มใหม่'))
+    }
+    box.replaceChildren(h('div', { class: 'accCard' },
+      h('div', { class: 'accTop' }, h('b', null, tr('Claude สำหรับทุกห้อง')), h('span', { class: 'pill ' + (s.set ? 'normal' : 'reserve') }, h('i'), s.set ? tr('ตั้งไว้แล้ว') : tr('ยังไม่ได้ตั้ง'))),
+      s.set && s.setAt ? h('p', null, tr('ตั้งไว้เมื่อ ') + new Date(s.setAt).toLocaleString(localeTag(), { dateStyle: 'short', timeStyle: 'short' })) : null,
+      h('p', { class: 'note' }, tr('ทุกห้องบนเครื่องนี้ใช้ login Claude เดียวกันนี้ (claude setup-token ด้วยบัญชีของคุณ) · token อยู่บนเครื่องเท่านั้น ไม่ส่งมาที่เบราว์เซอร์')),
+      s.busy
+        ? h('p', { class: 'note' }, tr('กำลังบันทึก token…'))
+        : f && f.running
+          ? h('div', { class: 'accFlow' },
+            h('p', null, tr('1) เปิดลิงก์นี้แล้ว sign in ด้วยบัญชีที่ต้องการ')),
+            f.url ? h('a', { href: f.url, target: '_blank', rel: 'noopener noreferrer', class: 'pri accLink' }, tr('เปิดหน้า login ↗')) : h('p', { class: 'note' }, tr('กำลังรอลิงก์…')),
+            h('div', { class: 'accRow' }, h('span', null, tr('2) วางโค้ดที่หน้าเว็บแสดง:')), rcEls.code, h('button', { type: 'button', class: 'pri', onclick: confirm }, tr('ยืนยันโค้ด'))),
+            h('button', { type: 'button', class: 'ghost', onclick: () => call('cancel', null, '', tr('ยกเลิกแล้ว')) }, tr('ยกเลิก login')))
+          : h('div', { class: 'accRow' },
+            h('button', { type: 'button', class: 'pri', onclick: start }, s.set ? tr('เปลี่ยน') : tr('ตั้งค่า')),
+            s.set ? h('button', { type: 'button', class: 'warn', onclick: remove }, tr('ลบ')) : null),
+      rcEls.box))
+  }
+  if ((f && f.running) || s.busy) st.rcTimer = setTimeout(drawRoomClaude, 2500)
 }
 // ----- manuals and slides -----
 async function downloadGuide (name) {

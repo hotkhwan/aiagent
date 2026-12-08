@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.21.0 (2026-12-08)
+
+- feat(accounts): "Claude for every room" on the Accounts page (admin, `--os-users`): the one Claude sign-in every room uses is set, replaced and removed from the web, no terminal needed. Set runs `claude setup-token` on the server the way the Claude sign-in does (open the link, paste the code back); the server takes the token off the setup-token screen itself, checks it with the same pattern as `aiagent-claude-token`, writes `/etc/aiagent/claude.env` in the same format (0600, root-only folder, atomic) and restarts the running rooms. The card shows only whether a token is set and when; the token never reaches the browser, the audit log or a command line. The write runs as `aiagent claude-token save|remove` in a tmux pane (argv, no shell), outside the service's read-only `/etc`. Routes `GET /claude-token`, `POST /claude-token/start|code|cancel|remove`: admin token only (user tokens and phones get 403), audited as `aiagent.claudeToken*`, one write a second. `aiagent-claude-token` stays as the terminal fallback; docs/INSTALL.md and the admin guide now lead with the web.
+
 ## v1.20.4 (2026-12-06)
 
 - fix(sessions): auto-close stops a resting child left running after its tmux session was closed (its parent is the tmux server and no pane holds it, so nobody can type to it any more): `kill -TERM` to its own pid, only while that pid has the start time the session was seen with. A process under any other parent (a terminal app) is left alone.
