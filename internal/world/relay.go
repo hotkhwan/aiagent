@@ -393,10 +393,21 @@ func (c *Collector) wakeInBackground(ctx context.Context, ss *Session, dir strin
 	if m[1] != ss.jobShort() {
 		_, _ = c.Runner.Run(cctx, c.ClaudeBin(), "stop", m[1])
 		_, _ = c.Runner.Run(cctx, c.ClaudeBin(), "rm", m[1])
-		return ErrConflict("session นี้เปิดอยู่ใน Claude Code อีกที่ (เทอร์มินัลหรือ VS Code) จึงทำต่อจากที่นี่ไม่ได้ ให้ปิดที่นั่นก่อน หรือส่งจากที่นั่น")
+		if c.heldElsewhere(ctx, ss, relayName(ss.jobShort())) {
+			return ErrConflict("session นี้เปิดอยู่ใน Claude Code อีกที่ (เทอร์มินัลหรือ VS Code) จึงทำต่อจากที่นี่ไม่ได้ ให้ปิดที่นั่นก่อน หรือส่งจากที่นั่น")
+		}
+		return errCopyOnly
 	}
 	return nil
 }
+
+// errCopyOnly: the CLI would only start a copy, and no Claude Code process on
+// this machine is found holding the session. Telling the operator to close a
+// terminal that is not there left them stuck (owner, 2026-12-08), so it says
+// nothing was found and names a way on that needs no terminal.
+var errCopyOnly = &APIError{409, "AIAGENT_SESSION_COPY_ONLY",
+	"Claude Code ไม่ยอมเปิด session นี้ต่อ (เปิดให้ได้แค่สำเนาใหม่) และไม่พบ Claude Code ตัวอื่นในเครื่องนี้ที่เปิด session นี้อยู่ " +
+		"ยังไม่ได้ส่ง ลองส่งใหม่อีกครั้ง หรือคัดลอกข้อความแล้วกด + เปิด session เพื่อส่งเป็นงานใหม่จากเว็บ"}
 
 // statusShown is the status of a failure whose message the operator must
 // read. Not 502 or 504: a proxy in front (Cloudflare on ata-core) may answer
