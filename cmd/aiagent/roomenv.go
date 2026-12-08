@@ -30,14 +30,17 @@ const (
 )
 
 // roomEnvSync gives every room the environment files it should hold
-// (internal/world/roomenv.go). Root only: aiagent-room-env.service runs it.
+// (internal/world/roomenv.go) and the Claude login it should use: the root
+// admin's handed down, or its own (internal/world/roomclaude.go). Root only:
+// aiagent-room-env.service runs it.
 //
-//	aiagent room-env-sync [--state-dir DIR] [--room-duties FILE] [--listing FILE]
+//	aiagent room-env-sync [--state-dir DIR] [--room-duties FILE] [--listing FILE] [--root-claude FILE]
 func roomEnvSync(args []string) {
 	fs := flag.NewFlagSet("aiagent room-env-sync", flag.ExitOnError)
 	stateDir := stateDirFlag(fs)
 	duties := fs.String("room-duties", "/etc/aiagent/room-duties.conf", "each room's duty")
 	listing := fs.String("listing", "/etc/aiagent/room-environments.conf", "names and tiers for room-share.py (no values)")
+	rootClaude := fs.String("root-claude", "/root/.claude/.credentials.json", "root's Claude sign-in, handed down without its refresh token")
 	_ = fs.Parse(args)
 	if os.Geteuid() != 0 {
 		fmt.Fprintln(os.Stderr, "aiagent room-env-sync: run as root (aiagent-room-env.service)")
@@ -64,6 +67,16 @@ func roomEnvSync(args []string) {
 	// one line per failed room, naming the room and never a value
 	for _, err := range svc.SyncRoomEnv(func(room string, files map[string][]byte) error { return deliverAsRoom(exe, room, files) }) {
 		fmt.Fprintln(os.Stderr, "aiagent room-env-sync:", err)
+		failed = true
+	}
+	for _, err := range svc.SyncRoomClaude(*rootClaude, func(room string, inherit bool, relay []byte) error {
+		b, err := json.Marshal(roomClaudeInput{Inherit: inherit, Relay: string(relay)})
+		if err != nil {
+			return err
+		}
+		return runAsRoom(exe, room, "room-claude-write", b)
+	}) {
+		fmt.Fprintln(os.Stderr, "aiagent room-env-sync: claude:", err)
 		failed = true
 	}
 	if failed {
@@ -101,10 +114,6 @@ func roomAccount(room string) (uid, gid uint32, home string, err error) {
 // supplementary groups, the files on stdin and nothing else in its
 // environment.
 func deliverAsRoom(exe, room string, files map[string][]byte) error {
-	uid, gid, home, err := roomAccount(room)
-	if err != nil {
-		return err
-	}
 	in := map[string]string{}
 	for k, v := range files {
 		in[k] = string(v)
@@ -113,12 +122,22 @@ func deliverAsRoom(exe, room string, files map[string][]byte) error {
 	if err != nil {
 		return err
 	}
+	return runAsRoom(exe, room, "room-env-write", b)
+}
+
+// runAsRoom runs `aiagent <writer>` as the room's own user, with no
+// supplementary groups, input on stdin and nothing else in its environment.
+func runAsRoom(exe, room, writer string, input []byte) error {
+	uid, gid, home, err := roomAccount(room)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, exe, "room-env-write")
+	cmd := exec.CommandContext(ctx, exe, writer)
 	cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin", "LANG=C"}
 	cmd.Dir = "/"
-	cmd.Stdin = strings.NewReader(string(b))
+	cmd.Stdin = strings.NewReader(string(input))
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uid, Gid: gid, Groups: []uint32{}}}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -175,4 +194,42 @@ func writePublic(path string, b []byte) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// roomClaudeInput is what room-env-sync hands room-claude-write.
+type roomClaudeInput struct {
+	Inherit bool   `json:"inherit"`
+	Relay   string `json:"relay,omitempty"`
+}
+
+// roomClaudeWrite is the writer: as the room's user, it makes the room's
+// ~/.claude use root's handed-down login or its own (world.ApplyRoomClaude).
+// It refuses to run as root, which would follow whatever the room left in
+// its home.
+func roomClaudeWrite(args []string) {
+	fs := flag.NewFlagSet("aiagent room-claude-write", flag.ExitOnError)
+	_ = fs.Parse(args)
+	if os.Geteuid() == 0 {
+		fmt.Fprintln(os.Stderr, "aiagent room-claude-write: never as root")
+		os.Exit(2)
+	}
+	home := os.Getenv("HOME")
+	if !filepath.IsAbs(home) {
+		fmt.Fprintln(os.Stderr, "aiagent room-claude-write: HOME is not set")
+		os.Exit(2)
+	}
+	b, err := io.ReadAll(io.LimitReader(os.Stdin, 1<<20+1))
+	var in roomClaudeInput
+	if err != nil || len(b) > 1<<20 || json.Unmarshal(b, &in) != nil {
+		fmt.Fprintln(os.Stderr, "aiagent room-claude-write: input is not the expected JSON")
+		os.Exit(1)
+	}
+	var relay []byte
+	if in.Relay != "" {
+		relay = []byte(in.Relay)
+	}
+	if err := world.ApplyRoomClaude(home, in.Inherit, relay); err != nil {
+		fmt.Fprintln(os.Stderr, "aiagent room-claude-write:", err)
+		os.Exit(1)
+	}
 }

@@ -328,7 +328,8 @@ func (s *Service) userMay(c fiber.Ctx) bool {
 			return true
 		}
 		if c.Method() == "POST" {
-			if userAccountActionPath.MatchString(path) {
+			// its own room's "use my own AI accounts" (handleOwnAccounts)
+			if userAccountActionPath.MatchString(path) || path == "/accounts/own" {
 				return true
 			}
 			if path == "/codex/model" {

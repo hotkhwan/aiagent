@@ -38,14 +38,22 @@ sudo ./packaging/setup.sh --site ชื่อไซต์
 ## 3. ตั้งค่าครั้งแรก
 
 1. เปิดเว็บ วาง token admin
-2. กด **บัญชี** ที่การ์ด **Claude สำหรับทุกห้อง** กด **ตั้งค่า** เปิดลิงก์ login ด้วยบัญชี Claude ของคุณเอง แล้ววางรหัสกลับในหน้าเว็บ เครื่องจะรับ token จาก `claude setup-token` เอง บันทึก แล้วเริ่มห้องที่เปิดอยู่ใหม่ ทุกห้องจะใช้ login Claude เดียวกันนี้ token ไม่ถูกส่งมาที่เบราว์เซอร์ การ์ดบอกแค่ว่าตั้งไว้แล้วหรือยัง และตั้งไว้เมื่อไร
-3. ในหน้าเดียวกัน login Claude, Codex และ Google Antigravity ทีละเจ้า: กด Login เปิดลิงก์ แล้ววางรหัสกลับในหน้าเว็บ
+2. login Claude ของ root ใน terminal ของ root: `claude auth login` ทุกห้องใช้บัญชี Claude นี้ทันทีโดยไม่ต้อง login (ห้องรับต่อจาก root)
+3. ในหน้า **บัญชี** login Codex และ Google Antigravity: กด Login เปิดลิงก์ แล้ววางรหัสกลับในหน้าเว็บ
 
 ![หน้าบัญชี](img/accounts.jpg)
 
-token หมดอายุเมื่อไร กด **เปลี่ยน** ที่การ์ดเดิม กด **ลบ** เมื่ออยากให้ทุกห้องกลับไปใช้ login ของตัวเอง ทำได้เฉพาะ token admin บนเว็บ token ผู้ใช้และโทรศัพท์ทำไม่ได้
+**ห้องใช้บัญชี AI ของ root เป็นค่าเริ่มต้น** แต่ละห้องมีสวิตช์ **ใช้บัญชี AI ของตัวเอง** บนหน้าบัญชีของห้อง เปิด = ห้องใช้บัญชีที่ login ไว้เองในห้อง ปิด = กลับไปใช้บัญชีของ root ทุกครั้งที่สลับ session หลักของห้องจะเริ่มใหม่ ผู้ใช้สลับได้เฉพาะห้องของตัวเอง (เว็บหรือโทรศัพท์) admin สลับได้ทุกห้อง
 
-ถ้าใช้เว็บไม่ได้ ใช้ terminal ของ root แทน: `claude setup-token` แล้ว `aiagent-claude-token set` (เขียนไฟล์เดียวกัน `/etc/aiagent/claude.env`) ห้ามทำขั้น token ผ่าน agent หรือแชต เพราะ token จะค้างในบทสนทนา ข้อกำหนดของ Antigravity จำกัดการใช้เครื่องมือภายนอก อ่านก่อนให้ agent อื่นสั่งงาน
+| | ห้องรับต่อจาก root |
+| --- | --- |
+| Claude | ได้: ห้องได้ access token ของ root (root ต่ออายุเองทุกไม่กี่ชั่วโมง) ไม่ได้ refresh token |
+| Codex | ไม่ได้: login ChatGPT ใช้ refresh token ครั้งเดียว ถ้าแจกให้ห้อง root จะหลุด login ห้องต้อง login เอง |
+| Antigravity | ไม่ได้: ห้องต้อง login เอง |
+
+ห้องที่รับต่อจาก root ใช้บัญชีและโควตาของ root และ agent ในห้องอ่าน token ในห้องตัวเองได้ ห้องของคนอื่นให้เปิดสวิตช์แล้ว login บัญชีของเขาเอง (ข้อกำหนดของ Anthropic ห้ามแชร์บัญชี) ต้องเปิด timer `aiagent-room-env.timer` ไว้ เพราะเป็นตัวส่งบัญชีต่อให้ห้องทุกนาที ข้อกำหนดของ Antigravity จำกัดการใช้เครื่องมือภายนอก อ่านก่อนให้ agent อื่นสั่งงาน
+
+"Claude สำหรับทุกห้อง" (`claude setup-token`, `aiagent-claude-token`, `/etc/aiagent/claude.env`) เลิกใช้ตั้งแต่ v1.25.0 ถ้ายังมีไฟล์ `claude.env` อยู่ ห้องจะไม่ใช้มัน ลบได้
 
 ## 4. ห้อง
 
@@ -187,7 +195,6 @@ sudo ./packaging/uninstall.sh --purge    # รวม login บทสนทนา
 | `aiagent status` | ดูว่าเปิดอยู่ไหม |
 | `aiagent rotate-token` | ออก token admin ใหม่ |
 | `aiagent disable` | ปิดบริการ token เดิมใช้ไม่ได้ |
-| `aiagent-claude-token status / set / remove` | login Claude ที่ทุกห้องใช้ร่วมกัน (ทางสำรอง ปกติใช้การ์ด **Claude สำหรับทุกห้อง** ในหน้าบัญชี) |
 | `aiagent git-credential --name NAME` | credential helper ของ git ที่ใช้ token จาก vault |
 | `aiagent review --title "…" --repo <repo> page.html` | ส่งหน้า HTML เข้ามุมมองรีวิว พร้อม diff ของ commit ล่าสุดใน repo นั้น (agent ใช้) aiagent ใส่ปุ่มผ่าน / ต้องแก้ไข และบันทึกผลตรวจให้เอง agent ไม่ต้องทำแผงบันทึก / คัดลอกผล / กู้คืนรหัสผลในหน้า |
 | `aiagent capture` | (ในห้อง) จับภาพหน้าพรีวิวของห้องที่ 390 และ 1440 px |
@@ -201,7 +208,7 @@ sudo ./packaging/uninstall.sh --purge    # รวม login บทสนทนา
 | อาการ | ตรวจอะไร |
 | --- | --- |
 | เว็บตอบ 404 ทุกหน้า | ยังไม่ได้ `aiagent enable` |
-| ห้องใหม่ขึ้นว่ายังไม่ได้ login | การ์ด **Claude สำหรับทุกห้อง** ขึ้นว่ายังไม่ได้ตั้ง หรือ token หมดอายุ: กด **ตั้งค่า** / **เปลี่ยน** |
+| ห้องใหม่ขึ้นว่ายังไม่ได้ login | root ยังไม่ได้ login Claude (`claude auth login` ใน terminal ของ root) หรือ `aiagent-room-env.timer` ไม่ได้เปิด (`systemctl enable --now aiagent-room-env.timer`) หรือห้องเปิดสวิตช์ **ใช้บัญชี AI ของตัวเอง** แต่ยังไม่ได้ login |
 | ส่งงานให้ Codex/Antigravity ไม่ได้ | `agcmd ws list` ต้องเห็นชื่อ CLI ในช่อง AGENT ถ้าไม่เห็นให้ `systemctl restart aiagent-agents@root` |
 | agent ขึ้น "รอคุณตอบ" ค้าง | เปิด tmux ดูคำถามบนจอ ตอบ แล้วส่งใหม่ |
 | Antigravity ถามก่อนรันทุกคำสั่ง | sandbox เปิดไม่ได้ ติดตั้งใหม่ด้วย `--agy-sandbox` |

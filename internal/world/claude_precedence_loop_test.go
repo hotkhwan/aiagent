@@ -11,10 +11,10 @@ import (
 	"time"
 )
 
-// The room's main Claude session (packaging/agent-loop.sh) follows the same
-// rule as the instance: its own sign-in wins over the shared token, decided
-// at every start, so a sign-in made from the web reaches the next start.
-func TestRoomLoopUsesItsOwnClaudeSignInFirst(t *testing.T) {
+// The room's main Claude session (packaging/agent-loop.sh) never runs on a
+// token left in its environment (claude.env from before v1.25.0): its own
+// sign-in or root's handed-down login, both in its credentials file, are.
+func TestRoomLoopNeverUsesATokenInItsEnvironment(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
@@ -22,45 +22,18 @@ func TestRoomLoopUsesItsOwnClaudeSignInFirst(t *testing.T) {
 	if m == nil {
 		t.Fatal("no # owntoken:begin ... # owntoken:end block in agent-loop.sh")
 	}
-	cases := []struct {
-		name       string
-		creds, biz string
-		wantShared bool
-	}{
-		{"no own sign-in", "", `{"enabled":false,"claude":false}`, true},
-		{"own sign-in", `{"claudeAiOauth":{"accessToken":"sk-ant-oat01-x"}}`, `{"enabled":false}`, false},
-		{"business mode", "", `{"enabled":true,"claude":true}`, false},
-		{"business without claude", "", `{"enabled":true,"claude":false}`, true},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			home := t.TempDir()
-			if c.creds != "" {
-				writeFile(t, filepath.Join(home, ".claude", ".credentials.json"), c.creds)
-			}
-			biz := filepath.Join(t.TempDir(), "business.json")
-			if err := os.WriteFile(biz, []byte(c.biz), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			// twice: a start after a sign-out gets the shared token back
-			cmd := exec.Command("bash", "-c", "set -eu\n"+m[1]+"\nclaude_env; echo \"${CLAUDE_CODE_OAUTH_TOKEN:-none}\"")
-			cmd.Env = append(os.Environ(), "HOME="+home, "AIAGENT_BUSINESS_FILE="+biz, "CLAUDE_CODE_OAUTH_TOKEN=shared")
-			out, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("%v: %s", err, out)
-			}
-			got := strings.TrimSpace(string(out))
-			if (got == "shared") != c.wantShared {
-				t.Fatalf("token = %q, want shared=%v", got, c.wantShared)
-			}
-		})
+	cmd := exec.Command("bash", "-c", "set -eu\n"+m[1]+"\nclaude_env; echo \"${CLAUDE_CODE_OAUTH_TOKEN:-none}\"")
+	cmd.Env = append(os.Environ(), "HOME="+t.TempDir(), "CLAUDE_CODE_OAUTH_TOKEN=shared")
+	out, err := cmd.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "none" {
+		t.Fatalf("token = %q %v", out, err)
 	}
 }
 
-// A sign-in or sign-out of the room's own Claude restarts that room's main
-// session at once (the loop's claude ends; the loop starts it again with the
-// account now in use). Each switch, either way, does it again.
-func TestRoomLoopRestartsWhenItsClaudeSignInChanges(t *testing.T) {
+// The room's main session is restarted at once, on the account now in use,
+// when the room moves to root's login or back (its switch, applied in its
+// home), and when its own sign-in comes or goes. Each change does it again.
+func TestRoomLoopRestartsWhenItsClaudeAccountChanges(t *testing.T) {
 	for _, tool := range []string{"bash", "pkill", "sleep"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skip(tool + " not available")
@@ -77,9 +50,9 @@ func TestRoomLoopRestartsWhenItsClaudeSignInChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	creds := filepath.Join(home, ".claude", ".credentials.json")
-	// one switch per start: own sign-in, then sign-out
+	mark := filepath.Join(home, ".claude", ".aiagent-inherited")
 	script := "set -u\n" + m[1] + `
-for i in 1 2; do
+for i in 1 2 3; do
 	start=$(claude_state)
 	watch_login "$start" $$ &
 	w=$!
@@ -89,8 +62,7 @@ for i in 1 2; do
 done
 `
 	cmd := exec.Command("bash", "-c", script)
-	cmd.Env = append(os.Environ(), "HOME="+home, "BIN="+bin, "AIAGENT_LOGIN_POLL=0.2",
-		"AIAGENT_BUSINESS_FILE="+filepath.Join(home, "none"), "CLAUDE_CODE_OAUTH_TOKEN=shared")
+	cmd.Env = append(os.Environ(), "HOME="+home, "BIN="+bin, "AIAGENT_LOGIN_POLL=0.2")
 	out := &lockedBuf{}
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Start(); err != nil {
@@ -103,15 +75,24 @@ done
 		}
 	}
 	time.Sleep(500 * time.Millisecond)
-	writeFile(t, creds, `{"claudeAiOauth":{"accessToken":"sk-ant-oat01-own"}}`)
+	writeFile(t, creds, `{"claudeAiOauth":{"accessToken":"sk-ant-oat01-own","refreshToken":"r"}}`) // signed in itself
 	waitFor(1)
 	time.Sleep(500 * time.Millisecond)
-	if err := os.Remove(creds); err != nil {
+	writeFile(t, mark, "root\n") // switch off: root's login handed down
+	waitFor(2)
+	time.Sleep(500 * time.Millisecond)
+	// root's next token is no switch
+	writeFile(t, creds, `{"claudeAiOauth":{"accessToken":"sk-ant-oat01-root-2"}}`)
+	time.Sleep(700 * time.Millisecond)
+	if strings.Count(out.String(), "restarted") != 2 {
+		t.Fatalf("root's next token restarted the session: %q", out.String())
+	}
+	if err := os.Remove(mark); err != nil { // switch on again
 		t.Fatal(err)
 	}
-	waitFor(2)
+	waitFor(3)
 	_ = cmd.Wait()
-	if got := out.String(); !strings.Contains(got, "restarted:shared") || !strings.Contains(got, "restarted:own") || strings.Contains(got, "ran-out") {
+	if got := out.String(); !strings.Contains(got, "restarted:none") || !strings.Contains(got, "restarted:own") || !strings.Contains(got, "restarted:root") || strings.Contains(got, "ran-out") {
 		t.Fatalf("loop output: %q", got)
 	}
 }
