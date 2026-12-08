@@ -790,6 +790,7 @@ var EN = {
   'agent นี้พักอยู่ — ส่งข้อความแล้ว agent จะทำงานต่อเอง': 'This agent is resting — send a message and it carries on by itself',
   'ได้ — agent พักอยู่ ส่งแล้วจะทำงานต่อเอง': 'Yes — the agent is resting and carries on when you send',
   'ได้': 'Yes',
+  'ลบข้อความ/รูปที่ค้างในช่องพิมพ์ของ agent ออกก่อนส่ง: ': 'Cleared what was left in the agent\'s input box before sending: ',
   'ส่ง agent แล้ว': 'Sent to the agent',
   'agent นี้พักอยู่ — ส่งแล้ว agent จะทำงานต่อเอง': 'This agent is resting — once sent, it carries on by itself',
   'ข้อความจะถึง agent เหมือนคุณพิมพ์เอง': 'The message reaches the agent as if you typed it',

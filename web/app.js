@@ -3148,6 +3148,12 @@ async function cancelPending (sess) {
   await act('/sessions/' + encodeURIComponent(sess.sessionId) + '/pending/cancel', {}, r => tr('ยกเลิกแล้ว ') + (r.cancelled || 0) + tr(' ข้อความ'))
 }
 
+// clearedNote is what a /message reply says was cleared from the agent's input
+// box before the message was typed (clearedDraft: short, redacted), or ''.
+function clearedNote (r) {
+  return r && r.clearedDraft ? ' · ' + tr('ลบข้อความ/รูปที่ค้างในช่องพิมพ์ของ agent ออกก่อนส่ง: ') + r.clearedDraft : ''
+}
+
 async function sendChat (sess, ta, thumbs) {
   let text = expandPastes(ta.value).trim()
   const files = st.attach || []
@@ -3165,13 +3171,13 @@ async function sendChat (sess, ta, thumbs) {
   const withPics = files.length ? tr(' พร้อมรูป ') + files.length + tr(' รูป') : ''
   const mine = st.sending = { sid: sess.sessionId, text, sent: false, at: Date.now() }
   drawSending()
-  const ok = await act('/sessions/' + encodeURIComponent(sess.sessionId) + '/message', { message: text, sendId: draftSendId(ta, sess.sessionId + '\n' + text) }, r => r.queued
+  const ok = await act('/sessions/' + encodeURIComponent(sess.sessionId) + '/message', { message: text, sendId: draftSendId(ta, sess.sessionId + '\n' + text) }, r => (r.queued
     ? sess.displayName + tr(' กำลังทำงานอยู่ — เก็บข้อความไว้ให้แล้ว จะส่งเองเมื่อว่าง') + withPics
     : (mine.delivery = r.delivery) === 'unknown'
       ? tr('พิมพ์ส่งให้ ') + sess.displayName + tr(' แล้ว') + withPics
       : r.delivery === 'held'
         ? sess.displayName + tr(' กำลังทำงานอยู่ — ข้อความอยู่ในคิวของ agent แล้ว จะอ่านเมื่อถึงคิว') + withPics
-        : tr('ส่ง agent แล้ว') + ': ' + sess.displayName + withPics)
+        : tr('ส่ง agent แล้ว') + ': ' + sess.displayName + withPics) + clearedNote(r))
   if (!ok && st.sending === mine) { st.sending = null; drawSending(); drawSuggest() }
   if (ok) {
     mine.sent = true
@@ -3740,13 +3746,13 @@ async function resendStuck (sess, stuck) {
     const mine = st.sending = { sid: sess.sessionId, text, sent: false, at: Date.now() }
     drawSending()
     drawSuggest()
-    const ok = await act('/sessions/' + encodeURIComponent(sess.sessionId) + '/message', { message: text, sendId: newSendId(), resend: true }, r => r.queued
+    const ok = await act('/sessions/' + encodeURIComponent(sess.sessionId) + '/message', { message: text, sendId: newSendId(), resend: true }, r => (r.queued
       ? sess.displayName + tr(' กำลังทำงานอยู่ — เก็บข้อความไว้ให้แล้ว จะส่งเองเมื่อว่าง')
       : (mine.delivery = r.delivery) === 'unknown'
         ? tr('พิมพ์ส่งให้ ') + sess.displayName + tr(' แล้ว')
         : r.delivery === 'held'
           ? sess.displayName + tr(' กำลังทำงานอยู่ — ข้อความอยู่ในคิวของ agent แล้ว จะอ่านเมื่อถึงคิว')
-          : tr('ส่ง agent แล้ว') + ': ' + sess.displayName)
+          : tr('ส่ง agent แล้ว') + ': ' + sess.displayName) + clearedNote(r))
     if (!ok && st.sending === mine) {
       // Keep the message marked as stuck so the user can still retry or cancel.
       mine.sent = true
@@ -4204,7 +4210,7 @@ async function openReview (id) {
         const text = tr('คำขอจากห้อง ') + r.owner + tr(' ผ่านการตรวจบนเว็บแล้ว: ') + r.title + (r.summary ? '\n' + r.summary : '') +
           tr('\nงานอยู่ในห้องนั้น (commit ในเครื่อง) ให้ตรวจ diff ทุกไฟล์ secret และ version ที่ bump แล้ว push และเปิด merge request ตามกติกาของ repo นี้ ถ้าพบปัญหาให้หยุดและรายงาน')
         if (!await confirmBox(tr('ส่งต่อให้ ') + target.displayName, tr('session นี้จะได้รับคำสั่งให้ตรวจ แล้ว push และเปิด merge request'), text, tr('ส่งคำสั่ง'))) return
-        if (await act('/sessions/' + encodeURIComponent(target.sessionId) + '/message', { message: text, sendId: newSendId() }, () => tr('ส่งคำสั่งให้ ') + target.displayName + tr(' แล้ว'))) $('reviewDlg').close()
+        if (await act('/sessions/' + encodeURIComponent(target.sessionId) + '/message', { message: text, sendId: newSendId() }, r => tr('ส่งคำสั่งให้ ') + target.displayName + tr(' แล้ว') + clearedNote(r))) $('reviewDlg').close()
       }) }, tr('ให้ admin push และเปิด MR')))
   }
   $('reviewSide').replaceChildren(...[
@@ -4652,7 +4658,7 @@ async function sendReach (text, targets, id) {
   const target = targets.find(x => x.sessionId === id) || targets[0]
   await onceFor('reach:' + target.sessionId, async () => {
     if (!await confirmBox(tr('ส่งให้ ') + target.displayName, tr('agent จะได้รับคำสั่งนี้ และต้องถามคุณก่อนเปิดอะไรออกอินเทอร์เน็ต'), text, tr('ส่งคำสั่ง'))) return
-    await act('/sessions/' + encodeURIComponent(target.sessionId) + '/message', { message: text, sendId: newSendId() }, () => tr('ส่งคำสั่งให้ ') + target.displayName + tr(' แล้ว'))
+    await act('/sessions/' + encodeURIComponent(target.sessionId) + '/message', { message: text, sendId: newSendId() }, r => tr('ส่งคำสั่งให้ ') + target.displayName + tr(' แล้ว') + clearedNote(r))
   })
 }
 // Ends the code this dialog showed, by the id its issue answered with: never

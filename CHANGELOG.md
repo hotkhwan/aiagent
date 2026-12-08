@@ -6,6 +6,7 @@ GitHub Releases retains binary archives for only the **5 most recent versions** 
 ## v1.24.1 (2026-12-08)
 
 - fix(send): a message sent from the web or the app to a Claude Code session whose input box held something else nobody was sending (a picture pasted in the terminal and left there, shown as `[Image #14]`) was typed after it, read back as that text plus the message, and refused with "ข้อความในช่องพิมพ์ของ agent ไม่ครบหรือไม่ตรงกับที่ส่ง" after the whole box, the left text included, had been cleared; so the same message went through or not depending on what the box held. Text that stays in the box for 2 seconds is now cleared (logged, redacted) before the message is typed, and the message is sent alone; a box that cannot be emptied gets nothing typed into it. The check that never sends a box that is not exactly the message is unchanged.
+- feat(send): what was cleared never vanishes silently. The reply to `POST /sessions/<id>/message` carries an optional `clearedDraft` (at most 40 characters, redacted, nothing after a secret; e.g. `[Image #14]`) when other text was cleared from the box first, and the web adds "ลบข้อความ/รูปที่ค้างในช่องพิมพ์ของ agent ออกก่อนส่ง: …" to its toast (English, Japanese, Russian too). The field is absent otherwise, so older apps are unaffected. Sends through `agcmd dispatch` report it too (a `cleared-draft:` line the service reads back).
 
 ## v1.24.0 (2026-12-08)
 
