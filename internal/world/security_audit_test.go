@@ -257,14 +257,14 @@ func TestAUserCannotFillThePhoneSlots(t *testing.T) {
 	who := Identity{Role: RoleUser, UserID: u.ID}
 	n := 0
 	for ; n < maxDevices+1; n++ {
-		if _, _, err := e.store.AddDevice(who, "p"); err != nil {
+		if _, _, err := e.store.AddDevice(who, DeviceInfo{Name: "p"}); err != nil {
 			break
 		}
 	}
 	if n != maxDevicesPerUser {
 		t.Fatalf("a user paired %d phones, want %d", n, maxDevicesPerUser)
 	}
-	if _, _, err := e.store.AddDevice(Identity{Role: RoleAdmin}, "mine"); err != nil {
+	if _, _, err := e.store.AddDevice(Identity{Role: RoleAdmin}, DeviceInfo{Name: "mine"}); err != nil {
 		t.Fatalf("the admin could not pair after a user filled theirs: %v", err)
 	}
 

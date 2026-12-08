@@ -3,6 +3,11 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.21.0 (2026-12-08)
+
+- fix(pair): two people signed in with the same token can each pair a phone. Asking for a pairing code no longer ends the token's other codes (the second "📱 App" a few seconds later made the first phone's fresh code "already used or expired"): up to 5 live codes per token, the token's oldest dropped first, the global cap of 50 kept. `POST /connect/pair` (and `/tokens/:id/pair`) answers an `id` with the code, and `POST /connect/pair/cancel` takes `{"id": "…"}` and ends only that code, and only for the token that asked for it; the web's phone dialog sends its own code's id on close and on "new code". One-time use, the 10-minute life, the failure lockout and "a revoked token's code opens nothing" are unchanged.
+- feat(devices): the paired-phones list says which phone is which. The pair redeem body takes optional `name`, `platform` (`ios` | `android`) and `model`, cleaned on the server (trimmed, no control or bidi characters, name 40 and model 60 characters, an unknown platform dropped; no name falls back to the model, then "Phone"); older apps that send only the code still pair. A device keeps its platform, model and the address it paired from; a browser signed in by QR is platform `web` with a short browser description ("Chrome on macOS"). `GET /connect/devices` rows add `platform`, `model` and `pairedFrom` (still the admin's all, a user's own only), and the web list shows an icon by platform (🍎 🤖 🌐 📱), name, model, owner, paired time and address. Older `state.json` loads as before.
+
 ## v1.20.4 (2026-12-06)
 
 - fix(sessions): auto-close stops a resting child left running after its tmux session was closed (its parent is the tmux server and no pane holds it, so nobody can type to it any more): `kill -TERM` to its own pid, only while that pid has the start time the session was seen with. A process under any other parent (a terminal app) is left alone.

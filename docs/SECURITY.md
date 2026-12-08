@@ -152,10 +152,13 @@ codes and other secrets out of the report; describe how to obtain them instead. 
 - The header's **📱 App** dialog shows a pairing code instead
   (`internal/world/pair.go`): `aiagent://pair?c=pair_<43 base64url>&u=<origin>`.
   `POST /api/connect/pair` (any valid token) stores, in memory only,
-  sha256(ticket) → the presented token, for 10 minutes; a new code ends the
-  older codes of the same token, closing the dialog ends them
-  (`POST /api/connect/pair/cancel`), at most 50 live tickets, and a restart
-  empties the table. The app redeems it at `POST /aiagent/pair` (no token, 404
+  sha256(ticket) → the presented token, for 10 minutes; a token holds at
+  most 5 live codes (two browsers signed in with one token each pair their
+  own phone; a sixth drops that token's oldest), closing the dialog or
+  asking for a new code ends the code that dialog showed
+  (`POST /api/connect/pair/cancel {id}`, the id the issue answered with,
+  only for the token that asked for it), at most 50 live tickets, and a
+  restart empties the table. The app redeems it at `POST /aiagent/pair` (no token, 404
   while the service is off): the ticket is deleted on the first try, so one
   redeem wins, and the page's token is checked again so a revoked or reissued
   one pairs nothing. Every failure (bad shape, unknown, used, expired, revoked)
@@ -168,7 +171,11 @@ codes and other secrets out of the report; describe how to obtain them instead. 
   the page's: a new `kaw_` token with exactly the page's scope (the admin's,
   or one room's), stored as its SHA-256 in the state file. `GET
   /api/connect/devices` lists the phones in the caller's scope (the admin
-  sees all, a room's user only theirs) with no hashes; `POST
+  sees all, a room's user only theirs) with no hashes, and with the name,
+  platform and model the app sent when it paired (free text, cleaned on the
+  server: no control or bidi characters, cut to length, platform only
+  `ios`/`android`; the web shows them as text, never HTML) and the address
+  it paired from; `POST
   /api/connect/devices/:id/revoke` ends one at once, audited as
   `aiagent.deviceRevoke`. `aiagent rotate-token` ends every admin-scoped
   phone, since whoever held the old token could have paired one; reissuing or
@@ -489,8 +496,8 @@ Two lessons worth keeping:
 - [ ] A private network or authenticating proxy is in front of it — or you
       have decided, as in the posture above, that the token is the only gate,
       and you keep it private and rotate it if it may have leaked.
-- [ ] Pairing codes: only the newest code per token works, closing the 📱 App
-      dialog ends it, and every redeem is in the audit log
+- [ ] Pairing codes: at most 5 live per token, closing the 📱 App dialog
+      ends the code it showed, and every redeem is in the audit log
       (`aiagent.pairRedeem`). A code on screen can pair one phone until then.
 - [ ] Paired phones: each has its own token, listed in the 📱 App dialog;
       revoke a lost phone there (it takes the user tokens it made with it).

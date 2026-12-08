@@ -92,7 +92,7 @@ func dashRow(d dashBody, sid string) *dashSession {
 func TestDashboardCountsEachSendUnderItsChannel(t *testing.T) {
 	e := countsEnv(t)
 	admin, _ := e.store.Enable("test")
-	_, phone, err := e.store.AddDevice(Identity{Role: RoleAdmin}, "Phone")
+	_, phone, err := e.store.AddDevice(Identity{Role: RoleAdmin}, DeviceInfo{Name: "Phone"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +267,7 @@ func TestDashboardRouteIsOpenToUsersAndPhones(t *testing.T) {
 	e := newEnv(t)
 	e.store.Enable("test")
 	u, _, _ := e.store.AddUser("anna", "")
-	_, userPhone, err := e.store.AddDevice(Identity{Role: RoleUser, Name: u.Name, OSUser: u.OSUser, UserID: u.ID}, "AnnaPhone")
+	_, userPhone, err := e.store.AddDevice(Identity{Role: RoleUser, Name: u.Name, OSUser: u.OSUser, UserID: u.ID}, DeviceInfo{Name: "AnnaPhone"})
 	if err != nil {
 		t.Fatal(err)
 	}

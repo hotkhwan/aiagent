@@ -498,7 +498,7 @@ func TestEventsTasksPMAndPolicyAreAdminOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, phone, err := e.store.AddDevice(Identity{Role: RoleAdmin}, "iPhone")
+	_, phone, err := e.store.AddDevice(Identity{Role: RoleAdmin}, DeviceInfo{Name: "iPhone"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -737,7 +737,7 @@ func TestEventsTicketUserGetsOnlyUserEventsAndRevokeEndsStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, phone, err := e.store.AddDevice(Identity{Role: RoleAdmin}, "iPhone")
+	_, phone, err := e.store.AddDevice(Identity{Role: RoleAdmin}, DeviceInfo{Name: "iPhone"})
 	if err != nil {
 		t.Fatal(err)
 	}
