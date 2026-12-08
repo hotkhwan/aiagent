@@ -29,17 +29,21 @@ import (
 type Account struct {
 	Provider string `json:"provider"` // claude | codex | agy
 	LoggedIn bool   `json:"loggedIn"`
-	// Shared (Claude, a room) is the host's shared token (claude.env) in
-	// use: the room has no sign-in of its own yet.
+	// Shared (a room) is the root admin's account in use, handed down to
+	// the room (Inherit "root").
 	Shared bool `json:"shared,omitempty"`
 	// RoomRestart (Claude, a room): a sign-in or sign-out here restarts the
 	// room's main session at once (packaging/agent-loop.sh watch_login).
-	RoomRestart bool       `json:"roomRestart,omitempty"`
-	Method      string     `json:"method,omitempty"`
-	Email       string     `json:"email,omitempty"`
-	Org         string     `json:"org,omitempty"`
-	Expires     *time.Time `json:"expiresAt,omitempty"`
-	Detail      string     `json:"detail,omitempty"`
+	RoomRestart bool `json:"roomRestart,omitempty"`
+	// Inherit (a room with "use my own AI accounts" off): "root" runs on the
+	// root admin's account now, "waiting" would once the admin shares it,
+	// "unavailable" root's sign-in cannot be shared (ownaccounts.go).
+	Inherit string     `json:"inherit,omitempty"`
+	Method  string     `json:"method,omitempty"`
+	Email   string     `json:"email,omitempty"`
+	Org     string     `json:"org,omitempty"`
+	Expires *time.Time `json:"expiresAt,omitempty"`
+	Detail  string     `json:"detail,omitempty"`
 	// Logins (Claude, macOS) lists the keychain and the file sign-in when they
 	// are different accounts: Claude Code uses the keychain one, while the
 	// email above is from the last sign-in and may be the other one.
@@ -60,7 +64,7 @@ var (
 	loginURLRE    = regexp.MustCompile(`https://[^\s"'<>]+`)
 	deviceCodeRE  = regexp.MustCompile(`\b[A-Z0-9]{4}-[A-Z0-9]{4,5}\b`)
 	pastedCodeRE  = regexp.MustCompile(`^[A-Za-z0-9_.~#=+/-]{8,1000}$`) // OAuth code#state (base64url)
-	loginSessions = map[string]string{"claude": "aiagent-login-claude", "codex": "aiagent-login-codex", "agy": "aiagent-login-agy", "claude-token": claudeTokenPane}
+	loginSessions = map[string]string{"claude": "aiagent-login-claude", "codex": "aiagent-login-codex", "agy": "aiagent-login-agy"}
 	// agentBox opens an agent CLI the way its own window does (packaging/agent-box.sh).
 	// Only Linux packages install it; elsewhere the CLI is run as it is.
 	agentBox = "/usr/local/lib/aiagent/agent-box.sh"
@@ -78,6 +82,16 @@ func agyBin() string {
 	return findBin("agy")
 }
 
+// agyInstalled: AIAGENT_AGY is taken as given; otherwise agy must be on PATH
+// or in ~/.local/bin, where the box (agent-box.sh) looks for it too.
+func agyInstalled() bool {
+	if os.Getenv("AIAGENT_AGY") != "" {
+		return true
+	}
+	_, err := lookBin("agy")
+	return err == nil
+}
+
 func (c *Collector) loginArgv(provider, email string) (string, []string, error) {
 	switch provider {
 	case "claude":
@@ -88,8 +102,8 @@ func (c *Collector) loginArgv(provider, email string) (string, []string, error) 
 			}
 			args = append(args, "--email", email)
 		}
-		// in a room a sign-in is always the room's own (see roomOwnClaude)
-		if c.roomHasSharedClaude() {
+		// in a room a sign-in is always the room's own (see roomDropsEnvToken)
+		if c.roomDropsEnvToken() {
 			return "env", append([]string{"-u", "CLAUDE_CODE_OAUTH_TOKEN", c.ClaudeBin()}, args...), nil
 		}
 		return c.ClaudeBin(), args, nil
@@ -98,6 +112,10 @@ func (c *Collector) loginArgv(provider, email string) (string, []string, error) 
 	case "agy":
 		if c.agySignedIn() {
 			return "", nil, ErrConflict("Antigravity login อยู่ ให้ logout ก่อนจึงใช้บัญชีอื่นได้")
+		}
+		// without it the pane ended at once and the web was told nothing
+		if !agyInstalled() {
+			return "", nil, &APIError{statusShown, "AIAGENT_CLI_MISSING", "ยังไม่ได้ติดตั้ง Antigravity CLI (agy) บนเครื่องนี้ ให้ admin ติดตั้งก่อน"}
 		}
 		if fileExists(agentBox) {
 			return agentBox, []string{"agy", "login"}, nil
@@ -113,6 +131,8 @@ func (c *Collector) Accounts(ctx context.Context) []Account {
 	out := []Account{c.claudeAccount(ctx), c.codexAccount(ctx), c.agyAccount()}
 	for i := range out {
 		out[i].Login = c.loginFlow(ctx, out[i].Provider)
+		out[i].Inherit = c.inheritOf(out[i].Provider)
+		out[i].Shared = out[i].Inherit == InheritRoot
 	}
 	return out
 }
@@ -140,33 +160,20 @@ func (c *Collector) getenv(k string) string {
 	return os.Getenv(k)
 }
 
-// roomHasSharedClaude: this is a room's instance and systemd handed it the
-// host's shared Claude token (claude.env, CLAUDE_CODE_OAUTH_TOKEN).
-func (c *Collector) roomHasSharedClaude() bool {
+// roomDropsEnvToken: this is a room's instance and its environment still
+// holds CLAUDE_CODE_OAUTH_TOKEN (an /etc/aiagent/claude.env left from before
+// v1.25.0, whose "Claude for every room" is gone). Claude Code would put that
+// token before the sign-in the room uses (its own, or root's handed down,
+// ownaccounts.go), so it is kept out of everything the room starts.
+func (c *Collector) roomDropsEnvToken() bool {
 	return c.IsUserRoom && c.getenv("CLAUDE_CODE_OAUTH_TOKEN") != ""
 }
 
-// roomOwnClaude reports that this room's Claude runs on the room's own
-// sign-in, not on the shared token: the room signed in itself (a login in
-// its ~/.claude), or Business Mode gives rooms their own Claude account.
-// Claude Code puts CLAUDE_CODE_OAUTH_TOKEN before a saved login, so the
-// token is kept out of what the room starts (claudeArgv).
-func (c *Collector) roomOwnClaude() bool {
-	if !c.roomHasSharedClaude() {
-		return false
-	}
-	if roomBusiness().Allows("claude") {
-		return true
-	}
-	_, file := c.claudeCredsWith(false).Stored()
-	return file != nil
-}
-
-// claudeArgv is how this instance starts Claude Code: in a room with its own
-// sign-in, without the shared token.
+// claudeArgv is how this instance starts Claude Code: in a room, never with
+// a leftover token in its environment.
 func (c *Collector) claudeArgv(bin string, args ...string) []string {
 	argv := append([]string{bin}, args...)
-	if c.roomOwnClaude() {
+	if c.roomDropsEnvToken() {
 		argv = append([]string{"env", "-u", "CLAUDE_CODE_OAUTH_TOKEN"}, argv...)
 	}
 	return argv
@@ -175,8 +182,6 @@ func (c *Collector) claudeArgv(bin string, args ...string) []string {
 func (c *Collector) claudeAccount(ctx context.Context) Account {
 	a := Account{Provider: "claude", Logins: c.claudeLogins()}
 	argv := c.claudeArgv(c.ClaudeBin(), "auth", "status")
-	a.Shared = c.roomHasSharedClaude() && argv[0] != "env"
-	a.RoomRestart = c.IsUserRoom
 	a.RoomRestart = c.IsUserRoom
 	out, err := c.run(ctx, argv[0], argv[1:]...)
 	var st struct {
@@ -250,6 +255,8 @@ func (c *Collector) agyAccount() Account {
 	a := Account{Provider: "agy", LoggedIn: c.agySignedIn()}
 	if a.LoggedIn {
 		a.Method = "Google"
+	} else if !agyInstalled() {
+		a.Detail = statusDetail(exec.ErrNotFound)
 	}
 	return a
 }
@@ -343,14 +350,16 @@ func (c *Collector) startLoginPane(ctx context.Context, provider, bin string, ar
 	if provider == "agy" {
 		width = "2000" // it breaks its link at the edge with real line ends
 	}
+	// remain-on-exit in the same tmux call: a CLI that ends at once (not
+	// installed, a bad flag) takes a new session away before a second call
+	// could set it, and the sign-in then had nothing to show
 	argv := append([]string{"new-session", "-d", "-s", name, "-x", width, "-y", "50", bin}, args...)
+	argv = append(argv, ";", "set-option", "-w", "-t", "="+name+":", "remain-on-exit", "on")
 	if out, err := c.tmux(ctx, argv...); err != nil {
 		// tmux's own words say why (often: no server, and the service's sandbox
 		// may not create one; see packaging/aiagent-tmux@.service)
 		return nil, &APIError{statusShown, "AIAGENT_LOGIN_FAILED", "เริ่ม login ไม่สำเร็จ: " + err.Error() + " " + truncateRunes(Redact(strings.TrimSpace(out)), 200)}
 	}
-	// keep the pane after the CLI exits so its last words can be read
-	_, _ = c.tmux(ctx, "set-option", "-w", "-t", "="+name+":", "remain-on-exit", "on")
 	for i := 0; i < 30; i++ {
 		if f := c.loginFlow(ctx, provider); f != nil && (f.URL != "" || !f.Running) {
 			return f, nil
@@ -409,7 +418,7 @@ func (c *Collector) Logout(ctx context.Context, provider string) error {
 		argv := []string{c.codexBin(), "logout"}
 		if provider == "claude" {
 			argv = []string{c.ClaudeBin(), "auth", "logout"}
-			if c.roomHasSharedClaude() {
+			if c.roomDropsEnvToken() {
 				argv = append([]string{"env", "-u", "CLAUDE_CODE_OAUTH_TOKEN"}, argv...)
 			}
 		}

@@ -1415,13 +1415,10 @@ var EN = {
   'เปิด session ไม่สำเร็จ': 'Could not open session',
   'บัญชีผู้ใช้': 'User account',
   'ห้องทำงาน: ': 'Workspace room: ',
-  'ลงชื่อเข้าใช้บัญชี AI ของคุณเองได้ที่นี่ ใช้เฉพาะในห้องของคุณ — login ของคุณเองใช้ก่อนบัญชีที่ใช้ร่วมของเครื่อง': 'Sign in your own AI accounts here; they are used only in your room — your own sign-in is used before the host\'s shared one',
-  'ใช้บัญชีที่ใช้ร่วมของเครื่อง': 'Shared host sign-in',
   ' — กำลังเริ่ม session หลักของห้องใหม่': ' — restarting the room\'s main session',
   ' — เมื่อสำเร็จ session หลักของห้องจะเริ่มใหม่': ' — once it succeeds, the room\'s main session restarts',
   'login หรือ logout Claude ของห้องนี้จะเริ่ม session หลักของห้องใหม่ทันที': 'Signing this room\'s Claude in or out restarts the room\'s main session at once',
   'บัญชี Claude ของห้องเปลี่ยนแล้ว — กำลังเริ่ม session หลักของห้องใหม่': 'The room\'s Claude account changed — restarting the room\'s main session',
-  'ตอนนี้ใช้ Claude token ที่ใช้ร่วมของเครื่อง กด Login เพื่อใช้บัญชีของคุณเอง — session หลักของห้องจะเปลี่ยนเมื่อเริ่มใหม่ครั้งถัดไป': 'Using the host\'s shared Claude token. Press Login to use your own account — your room\'s main session switches at its next start',
   'แสดงอุปกรณ์ของผู้ใช้ทุกคน': 'Show every user\'s devices',
   'Business Mode (แยกบัญชี AI ของผู้ใช้)': 'Business Mode (per-user AI accounts)',
   'เปิด Business Mode ให้ผู้ใช้แยก login บัญชี AI ของตัวเองได้': 'Enable Business Mode so users can sign into their own AI accounts',
@@ -1535,20 +1532,24 @@ var EN = {
   'session นี้จบแล้ว และโปรแกรมเปิดขึ้นเอง (Agent SDK) ไม่ใช่ agent ที่คนเปิด จึงเปิดต่อไม่ได้ — กด + เปิด session เพื่อเริ่มงานใหม่': 'This session has ended and was started by a program (Agent SDK), not by a person, so it cannot be resumed — press + New session to start new work',
   'session นี้ปักหมุดเป็นของผู้ดูแล ข้อความจึงไม่เปิดมันต่อเอง — กด "เปิดต่อ" ก่อน แล้วส่งงานอีกครั้ง': 'This session is pinned to the admin, so a message does not resume it — press "Resume" first, then send the work again',
   // every room's Claude token, set from the Accounts page (claudetoken.go)
-  'Claude สำหรับทุกห้อง': 'Claude for every room',
-  'ตั้งไว้แล้ว': 'Set',
   'ยังไม่ได้ตั้ง': 'Not set',
-  'ตั้งไว้เมื่อ ': 'Set on ',
-  'ทุกห้องบนเครื่องนี้ใช้ login Claude เดียวกันนี้ (claude setup-token ด้วยบัญชีของคุณ) · token อยู่บนเครื่องเท่านั้น ไม่ส่งมาที่เบราว์เซอร์': 'Every room on this machine uses this one Claude sign-in (claude setup-token with your account) · the token stays on the machine and is never sent to the browser',
-  'ใช้บัญชี Claude ของคุณเอง สำหรับห้องที่คุณใช้เองเท่านั้น คนอื่นควร login ด้วยบัญชีของตัวเอง · เมื่อบันทึกแล้ว ห้องที่เปิดอยู่จะเริ่มใหม่': 'Use your own Claude account, only for rooms you use yourself; anyone else should sign in with their own account · once saved, running rooms restart',
   'ตั้งค่า': 'Set',
-  'ลบ Claude ของทุกห้อง': 'Remove Claude for every room',
-  'ห้องจะกลับไปใช้ login ของตัวเอง และห้องที่เปิดอยู่จะเริ่มใหม่': 'Rooms go back to their own sign-in, and running rooms restart',
-  'ส่งโค้ดแล้ว กำลังรอ token และบันทึก…': 'Code sent; waiting for the token and saving…',
-  'บันทึกแล้ว ห้องที่เปิดอยู่กำลังเริ่มใหม่': 'Saved; running rooms are restarting',
-  'ลบแล้ว ห้องที่เปิดอยู่กำลังเริ่มใหม่': 'Removed; running rooms are restarting',
-  'อ่านสถานะ Claude ของทุกห้องไม่ได้: ': 'Could not read Claude for every room: ',
-  'กำลังบันทึก token…': 'Saving the token…'
+  // a room's "use my own AI accounts" switch (v1.25.0)
+  'ใช้บัญชี AI ของตัวเอง': 'Use my own AI accounts',
+  'ห้องนี้จะใช้บัญชีที่ login ไว้เองในห้อง (login ด้านล่าง) แทนบัญชีของ root': 'This room will use the accounts signed in here (sign in below) instead of root\'s',
+  'ห้องนี้จะกลับไปใช้บัญชี AI ของ root': 'This room will go back to root\'s AI accounts',
+  'session หลักของห้องจะเริ่มใหม่ทันที': 'The room\'s main session restarts at once',
+  'เปิดสวิตช์': 'Turn on',
+  'ปิดสวิตช์': 'Turn off',
+  'เปลี่ยนแล้ว — กำลังเริ่ม session หลักของห้องใหม่': 'Changed — restarting the room\'s main session',
+  'บัญชีของห้องเอง': 'Room\'s own accounts',
+  'บัญชีของ root': 'root\'s accounts',
+  'เปิดอยู่: ห้องนี้ใช้บัญชีที่ login ไว้เองในห้อง ปิดเพื่อกลับไปใช้บัญชีของ root': 'On: this room uses the accounts signed in here. Turn it off to go back to root\'s',
+  'ปิดอยู่: ห้องนี้ใช้บัญชี Claude ของ root โดยไม่ต้อง login · Codex และ Antigravity ของ root ส่งต่อให้ห้องไม่ได้ ห้องต้อง login เอง': 'Off: this room uses root\'s Claude account with no sign-in · root\'s Codex and Antigravity cannot be handed to rooms; sign in to them here',
+  'ใช้บัญชีของ root': 'On root\'s account',
+  'ห้องนี้ใช้บัญชี Claude ของ root อยู่ ไม่ต้อง login · เปิด "ใช้บัญชี AI ของตัวเอง" เพื่อใช้บัญชีของคุณเอง': 'This room runs on root\'s Claude account; no sign-in needed · turn on "Use my own AI accounts" to use your own',
+  'รอบัญชี Claude ของ root: root ยังไม่ได้ login Claude บนเครื่องนี้ หรือยังส่งต่อมาไม่ถึง (ไม่เกิน 1 นาที)': 'Waiting for root\'s Claude account: root has not signed in to Claude on this machine, or it has not reached this room yet (up to 1 minute)',
+  'บัญชีนี้ของ root ส่งต่อให้ห้องไม่ได้ ห้องต้อง login เอง': 'root\'s sign-in for this cannot be handed to rooms; sign in here',
 }
 
 // English first; a Thai, Japanese or Russian browser gets its own language. A
@@ -1666,15 +1667,11 @@ var SERVER_PARTS = [
   [' ตัวอักษร', ' characters'],
   ['รหัสย่อ ', 'short id '],
   ['ใช้ได้เฉพาะเครื่องที่เปิดห้องแยกตามผู้ใช้ (--os-users)', 'only on a machine with a room per user (--os-users)'],
-  ['กำลังทำอีกคำสั่งของ Claude สำหรับทุกห้องอยู่ รอสักครู่', 'another Claude-for-every-room step is running; wait a moment'],
-  ['claude setup-token ไม่ได้ให้ token: ', 'claude setup-token gave no token: '],
-  ['ไม่พบ token เดียวบนหน้าจอของ claude setup-token ให้เริ่มใหม่', 'no single token on the claude setup-token screen; start again'],
-  ['ไม่ใช่ token จาก claude setup-token จึงไม่ได้เปลี่ยนอะไร', 'that is not a claude setup-token token; nothing changed'],
-  ['สร้างโฟลเดอร์ของ token ไม่ได้: ', 'could not create the token folder: '],
-  ['เขียนไฟล์ token ไม่ได้: ', 'could not write the token file: '],
-  ['ลบไฟล์ token ไม่ได้: ', 'could not remove the token file: '],
-  ['อ่านรายชื่อห้องไม่ได้: ', 'could not list the rooms: '],
-  ['เริ่มห้องใหม่ไม่ได้: ', 'could not restart the rooms: ']
+  ['ยังไม่ได้ติดตั้ง Antigravity CLI (agy) บนเครื่องนี้ ให้ admin ติดตั้งก่อน', 'the Antigravity CLI (agy) is not installed on this machine; ask the admin to install it'],
+  ['เปลี่ยนได้เฉพาะห้องของตัวเอง', 'only your own room can be changed'],
+  ['ระบุห้อง (room)', 'name the room (room)'],
+  ['ไม่มีห้องนี้', 'no such room'],
+  ['บันทึกไม่สำเร็จ', 'could not save']
 ]
 // Japanese and Russian use their own fragments first and the English ones for
 // anything they do not cover, so a message is never left half Thai.

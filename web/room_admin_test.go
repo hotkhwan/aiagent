@@ -7,7 +7,7 @@ import (
 
 // A room user's Accounts panel always offers their own AI sign-ins: it no
 // longer stops at "shared with the admin" when Business Mode is off, and a
-// room still on the host's shared Claude token is told its own goes first.
+// room on the root admin's handed-down Claude is told so.
 func TestUserAccountsOfferOwnSignInWhateverBusinessMode(t *testing.T) {
 	app := readWebFile(t, "app.js")
 	draw := jsFunc(t, app, "drawUserAccounts")
@@ -18,7 +18,7 @@ func TestUserAccountsOfferOwnSignInWhateverBusinessMode(t *testing.T) {
 		t.Error("the panel does not read the room's accounts")
 	}
 	if !strings.Contains(jsFunc(t, app, "accountCard"), "a.shared ?") {
-		t.Error("the card does not say the shared Claude token is in use")
+		t.Error("the card does not say root's Claude is in use")
 	}
 }
 

@@ -127,3 +127,87 @@ admin setup wizard; a room's "my AI accounts" screen needs `GET /accounts`,
 `POST /accounts/:p/login|code|cancel|logout` (a `logout` call is new), and
 the `shared` and `roomRestart` notes. Optionally it can put the sessions
 whose `room` is the profile's `osUser` (`GET /me`) first.
+
+## Addendum (v1.25.0, 2026-12-08): rooms inherit the root admin's AI accounts
+
+Owner: by default a room uses the accounts root sends down (root's own
+sign-ins), the admin-duty account's room included; a per-room switch "ใช้บัญชี
+AI ของตัวเอง" (use my own AI accounts) turns that off for that room, and on
+it uses the logins it signed in itself. "Claude for every room" (v1.22.0, a
+shared `claude setup-token` token in `/etc/aiagent/claude.env`) is removed:
+it is not this concept. Chosen: per room for every room, not only admin-duty
+ones; nothing in the code or this ADR ties AI accounts to the duty.
+
+This replaces "the room's own sign-in wins over the shared token" above.
+
+### The switch
+
+- Kept by the main service in `<state>/own-accounts.json`, published to the
+  rooms as `/run/aiagent-room/own-accounts` (room names, one per line). Off is
+  the default; rooms made before v1.25.0 start off too.
+- `POST /accounts/own {"on": bool, "room": "name"}` is the main service's
+  route, never forwarded: a user token or its phone only its own room (another
+  is 403); an admin names a room (body, else `X-Aiagent-As`), an admin-duty
+  account defaults to its home room; unknown room 404; audited, one write a
+  second. `GET /accounts` in a room carries `ownAccounts` and `room`, and each
+  account `inherit`: `root` (on root's login now), `waiting` (root not signed
+  in, or not handed down yet), `unavailable` (root's cannot be shared), or
+  absent (the room's own). `shared` is true when `inherit` is `root`.
+- Business Mode on for Claude still gives rooms their own Claude.
+
+### Handing root's Claude down (internal/world/roomclaude.go)
+
+Root's sign-in is an 8-hour access token and a refresh token. A refresh may
+replace the refresh token, so two holders refreshing one login sign each other
+out. Hence: only root ever refreshes, and a room gets only the access token
+(with expiry, scopes, plan; never the refresh token, never root's MCP logins).
+
+- `aiagent room-env-sync` (root oneshot, every minute, and started at once by
+  a switch) reads `/root/.claude/.credentials.json` and runs `aiagent
+  room-claude-write` as each room's user: inheriting, it keeps the room's own
+  login aside (`.credentials.own.json`), writes the handed-down one into
+  `.credentials.json` (0600) and marks the home (`.aiagent-inherited`);
+  switched on, it removes root's and puts the room's own back. A login with a
+  refresh token found there while inheriting is the room's own (signed in
+  meanwhile) and is kept aside, never overwritten.
+- Claude Code 2.1.325 rereads `.credentials.json` when its mtime changes and,
+  with no refresh token, never refreshes; so root's next token reaches running
+  room sessions without a restart. It refreshes only in a token's last five
+  minutes, so the main service runs root's `claude -p --no-session-persistence`
+  (root's tmux, argv) once in that window while some room inherits; the next
+  minute's sync hands the new token down. If root is idle and that ping fails,
+  rooms stop working when the token runs out, until root's next refresh.
+- `agent-loop.sh` restarts the room's main session when the home moves between
+  root's login and its own (the mark), or its own sign-in comes or goes; root's
+  next token is not a switch.
+- A `CLAUDE_CODE_OAUTH_TOKEN` left in a room's environment is never used.
+
+### Codex and Antigravity: not handed down
+
+Codex's ChatGPT login (`~/.codex/auth.json`, `auth_mode: chatgpt` on
+point-core) renews with a refresh token that is single-use; a room's copy would
+renew it and sign root out, and Codex was not shown to pick up a token handed to
+it the way Claude Code does. Antigravity is not installed on point-core and root
+has no sign-in there. Both answer `inherit: unavailable`; rooms sign in
+themselves. Possible later: Codex with an API key (no refresh token) could be
+copied safely.
+
+### Consequences
+
+- Every inheriting room's agents work on, and are billed to, root's Claude
+  account, and can read the 8-hour access token in their own home (they can
+  use root's account for as long as each token lasts, never renew it).
+  Anthropic's consumer terms forbid sharing an account: a room for another
+  person must turn its switch on and sign in with its own account.
+- `aiagent-room-env.timer` must be enabled on the host.
+
+### App contract (iOS and Android)
+
+- Read: `GET /aiagent/api/accounts` (the room's own; an admin-duty phone gets
+  its home room) → `details.ownAccounts` (bool, present only in a room),
+  `details.room`, `details.accounts[].inherit`, `.shared`.
+- Write: `POST /aiagent/api/accounts/own` body `{"on": true|false}` (an admin
+  phone adds `"room"` and sends `X-Aiagent-As`) → `details.room`,
+  `details.ownAccounts`, `details.roomRestart` (always true: say the room's
+  main session is restarting). Errors: 400 no `on`/no room, 403 another room,
+  404 unknown room, 429 more than one write a second.
