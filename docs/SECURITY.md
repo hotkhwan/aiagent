@@ -361,6 +361,18 @@ handles a password and never stores a provider credential.
 > interrupted you are left signed out, and you must finish it on the machine to
 > get back in. This is the CLI's behaviour, not something this service can fix.
 
+**Claude for every room** (`--os-users`, `/claude-token` routes, admin token on
+the web only: user tokens and phones get 403, and the routes are not on the
+device allowlist). Set runs `claude setup-token` in root's tmux server like a
+sign-in. The token is read off that pane by `aiagent claude-token save`, which
+runs in another tmux pane (argv, no shell) because the service cannot write
+`/etc`; it closes the setup-token pane, checks `^sk-ant-oat[A-Za-z0-9_-]{20,}$`
+and writes `/etc/aiagent/claude.env` (0600, folder 0700, written beside and
+renamed over) exactly as `packaging/claude-token.sh` does. The token is never
+in a request, an answer, a command line, the audit log or a file other than
+that one; the service only stats the file for "set" and "when". Each step is
+audited (`aiagent.claudeToken*`) and limited to one write a second.
+
 ## Environments
 
 The admin records which environment is dev, uat or prod, and its variables

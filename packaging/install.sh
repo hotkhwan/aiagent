@@ -273,12 +273,13 @@ First run (as root), in this order:
   systemctl daemon-reload
   systemctl enable --now aiagent-tmux@root aiagent@root aiagent-agents@root aiagent-keep@root.timer aiagent-quota@root.timer aiagent-room-share.timer aiagent-room-env.timer
   aiagent enable              keep the admin token it prints (shown once)
-  claude setup-token          sign in with YOUR Claude account, copy the token
-  aiagent-claude-token set    paste it (hidden); every room uses it from now on
-  then on the web, Accounts:  sign in to Claude, Codex and Google Antigravity
+  then on the web, Accounts:  "Claude for every room" -> Set (one Claude
+                              sign-in for every room, YOUR account), then sign
+                              in to Claude, Codex and Google Antigravity
 
-Run the last two in your own terminal, never through an agent or a chat: the
-token would stay in the transcript. This is for rooms you use yourself; anyone
+No web? As root in your own terminal: claude setup-token, then
+aiagent-claude-token set. Never through an agent or a chat: the token would
+stay in the transcript. This is for rooms you use yourself; anyone
 else needs their own Claude account (see "One person, several rooms" in docs/INSTALL.md).
 EOF_FIRST
 		else

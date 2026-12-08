@@ -51,7 +51,7 @@ var (
 	loginURLRE    = regexp.MustCompile(`https://[^\s"'<>]+`)
 	deviceCodeRE  = regexp.MustCompile(`\b[A-Z0-9]{4}-[A-Z0-9]{4,5}\b`)
 	pastedCodeRE  = regexp.MustCompile(`^[A-Za-z0-9_.~#=+/-]{8,1000}$`) // OAuth code#state (base64url)
-	loginSessions = map[string]string{"claude": "aiagent-login-claude", "codex": "aiagent-login-codex", "agy": "aiagent-login-agy"}
+	loginSessions = map[string]string{"claude": "aiagent-login-claude", "codex": "aiagent-login-codex", "agy": "aiagent-login-agy", "claude-token": claudeTokenPane}
 	// agentBox opens an agent CLI the way its own window does (packaging/agent-box.sh).
 	// Only Linux packages install it; elsewhere the CLI is run as it is.
 	agentBox = "/usr/local/lib/aiagent/agent-box.sh"
@@ -289,6 +289,11 @@ func (c *Collector) StartLogin(ctx context.Context, provider, email string) (*Lo
 	if err != nil {
 		return nil, err
 	}
+	return c.startLoginPane(ctx, provider, bin, args)
+}
+
+// startLoginPane runs bin with args in the provider's login session.
+func (c *Collector) startLoginPane(ctx context.Context, provider, bin string, args []string) (*LoginFlow, error) {
 	name := loginSessions[provider]
 	_, _ = c.tmux(ctx, "kill-session", "-t", "="+name)
 	width := "220"
@@ -321,6 +326,11 @@ func (c *Collector) SubmitLoginCode(ctx context.Context, provider, code string) 
 	if !pastedCodeRE.MatchString(code) {
 		return &APIError{400, "AIAGENT_BAD_CODE", "รูปแบบไม่ใช่โค้ด login"}
 	}
+	return c.typeLoginCode(ctx, provider, code)
+}
+
+// typeLoginCode types a checked code into the provider's running sign-in.
+func (c *Collector) typeLoginCode(ctx context.Context, provider, code string) error {
 	f := c.loginFlow(ctx, provider)
 	if f == nil || !f.Running || (provider == "agy" && !f.NeedsCode) {
 		return ErrConflict("ไม่มี login ที่รอโค้ดอยู่ ให้เริ่ม login ก่อน")
