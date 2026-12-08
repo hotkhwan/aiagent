@@ -22,11 +22,26 @@ if [ -f "$room/CLAUDE.md" ] && { [ ! -e "$HOME/.claude/CLAUDE.md" ] || [ -L "$HO
 	ln -sfn "$room/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
 fi
 
-# Business Mode: when the admin enables separate Claude accounts for rooms,
-# drop the shared CLAUDE_CODE_OAUTH_TOKEN so this room uses its own ~/.claude.
-if [ -r /run/aiagent-room/business.json ] && grep -Eq '"enabled"[[:space:]]*:[[:space:]]*true' /run/aiagent-room/business.json && grep -Eq '"claude"[[:space:]]*:[[:space:]]*true' /run/aiagent-room/business.json; then
+# owntoken:begin
+# The room's own Claude sign-in wins over the host's shared token (claude.env,
+# CLAUDE_CODE_OAUTH_TOKEN, which Claude Code would put first): once the room
+# signed in itself (from the web, into ~/.claude), or Business Mode gives rooms
+# their own Claude account, the token is left out. Decided at every start, so a
+# sign-in made from the web reaches the next start, and a sign-out brings the
+# shared token back.
+shared_token=${CLAUDE_CODE_OAUTH_TOKEN:-}
+biz_file=${AIAGENT_BUSINESS_FILE:-/run/aiagent-room/business.json}
+own_claude() {
+	grep -q '"accessToken"[[:space:]]*:[[:space:]]*"[^"]' "$HOME/.claude/.credentials.json" 2>/dev/null && return 0
+	[ -r "$biz_file" ] && grep -Eq '"enabled"[[:space:]]*:[[:space:]]*true' "$biz_file" && grep -Eq '"claude"[[:space:]]*:[[:space:]]*true' "$biz_file"
+}
+claude_env() {
 	unset CLAUDE_CODE_OAUTH_TOKEN
-fi
+	if [ -n "$shared_token" ] && ! own_claude; then export CLAUDE_CODE_OAUTH_TOKEN=$shared_token; fi
+	return 0
+}
+# owntoken:end
+claude_env
 
 # Commands the agent runs do not get the sign-in token in their environment,
 # and it is told not to read where secrets live. The account's own files and
@@ -102,6 +117,7 @@ boxtext() {
 		sed -n 's/^❯//p' | tail -n 1 | sed 's/\xc2\xa0//g; s/[[:space:]]//g'
 }
 while :; do
+	claude_env
 	mode=()
 	autoapprove_on && mode=(--permission-mode auto)
 	if signed_in; then

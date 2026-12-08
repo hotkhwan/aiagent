@@ -283,6 +283,10 @@ async function poll () {
       st.meFor = st.token
       st.tasks = undefined; st.pm = undefined; st.policy = undefined; st.revAt = 0; st.taskDetailFor = ''
       showMenu(st.me.role)
+      // an admin-duty account is an admin with a room of its own: it starts
+      // there, and "back" shows the whole machine as the admin sees it
+      // (not viewAs: that starts a poll of its own inside this one)
+      if (st.me.role === 'admin' && st.me.osUser) { st.as = st.me.osUser; $('asBar').hidden = false; $('asName').textContent = st.as }
       showPreview()
       safeSet(roleKey, st.me.role, safeLocal(tokenKey))
       if (isUser() && (st.view === 'pm' || st.view === 'tasks')) setView('list')
@@ -4347,7 +4351,6 @@ async function drawUserAccounts () {
   clearTimeout(st.accTimer)
   if (!$('accountsDlg').open) return
   const me = st.me || {}
-  const biz = me.business || {}
   const profile = h('div', { class: 'accCard' },
     h('div', { class: 'accTop' },
       h('b', null, (me.name || tr('บัญชีผู้ใช้'))),
@@ -4355,13 +4358,6 @@ async function drawUserAccounts () {
     me.osUser ? h('p', { class: 'note' }, tr('ห้องทำงาน: ') + me.osUser) : null,
     h('div', { class: 'accRow' },
       h('button', { type: 'button', class: 'warn', onclick: () => $('accLogout').click() }, tr('ออกจากระบบ'))))
-  if (!biz.enabled) {
-    $('accountsBody').replaceChildren(profile,
-      h('div', { class: 'accCard' },
-        h('div', { class: 'accTop' }, h('b', null, tr('บัญชี AI'))),
-        h('p', { class: 'note' }, tr('ตอนนี้ใช้บัญชี AI ร่วมกับบัญชีที่ admin login ไว้ (ยังไม่ได้เปิด Business Mode)'))))
-    return
-  }
   let accs
   try { accs = (await api('/accounts')).accounts } catch (e) {
     $('accountsBody').replaceChildren(profile, h('p', { class: 'note' }, tr('อ่านสถานะบัญชีไม่ได้: ') + e.message))
@@ -4370,10 +4366,11 @@ async function drawUserAccounts () {
   const sig = accs.map(accSig).join('¦')
   if (sig !== st.accSig) {
     st.accSig = sig
-    $('accountsBody').replaceChildren(profile, ...accs.map(accountCard).filter(Boolean),
-      h('p', { class: 'note' }, tr('Business Mode เปิดอยู่ — บัญชี AI ที่อนุญาตจะ login แยกเฉพาะห้องของคุณ ส่วนตัวที่ปิดจะใช้บัญชีที่ admin login ไว้')))
+    $('accountsBody').replaceChildren(profile,
+      h('p', { class: 'note' }, tr('ลงชื่อเข้าใช้บัญชี AI ของคุณเองได้ที่นี่ ใช้เฉพาะในห้องของคุณ — login ของคุณเองใช้ก่อนบัญชีที่ใช้ร่วมของเครื่อง')),
+      ...accs.map(accountCard).filter(Boolean))
   }
-  for (const a of accs) if (!a.sharedWithAdmin) setAccOut(a)
+  for (const a of accs) setAccOut(a)
   const running = accs.some(a => a.login && a.login.running)
   if (running || st.accRunning) st.accTimer = setTimeout(drawUserAccounts, running ? 2500 : 1500)
   st.accRunning = running
@@ -4759,6 +4756,17 @@ async function drawDevices (box) {
     }))
   }
   btn.addEventListener('click', () => { fill(); $('devicesDlg').showModal() })
+  // an admin-duty account lists its own phones; it may also manage every
+  // user's (never the root admin's)
+  const roomAdmin = st.me && st.me.role === 'admin' && st.me.osUser
+  const all = h('input', { type: 'checkbox' })
+  if (roomAdmin) {
+    box.append(h('label', { class: 'remember' }, all, ' ', tr('แสดงอุปกรณ์ของผู้ใช้ทุกคน')))
+    all.addEventListener('change', async () => {
+      try { list = (await api('/connect/devices' + (all.checked ? '?scope=all' : ''))).devices || [] } catch (e) { toast(tr('อ่านรายการอุปกรณ์ไม่ได้: ') + e.message, true); return }
+      fill()
+    })
+  }
   try {
     list = (await api('/connect/devices')).devices || []
   } catch (e) {
@@ -4979,7 +4987,7 @@ async function drawAccounts () {
 }
 function accSig (a) {
   const f = a.login || {}
-  return [a.provider, a.loggedIn, !!a.sharedWithAdmin, a.email, a.method, a.org, a.expiresAt, a.detail, !!a.login, f.running, f.needsCode, f.url, f.code, (a.logins || []).map(l => l.key + l.inUse).join()].join('·')
+  return [a.provider, a.loggedIn, !!a.shared, a.email, a.method, a.org, a.expiresAt, a.detail, !!a.login, f.running, f.needsCode, f.url, f.code, (a.logins || []).map(l => l.key + l.inUse).join()].join('·')
 }
 const accEls = {}
 function setAccOut (a) {
@@ -5009,11 +5017,6 @@ function claudeLoginsNote (logins) {
 }
 function accountCard (a) {
   const p = a.provider
-  if (a.sharedWithAdmin) {
-    return h('div', { class: 'accCard' },
-      h('div', { class: 'accTop' }, h('b', null, accountName[p] || p), h('span', { class: 'pill normal' }, h('i'), tr('ใช้บัญชีของ admin'))),
-      h('p', { class: 'note' }, tr('ไม่ได้เปิดแยกบัญชีสำหรับ AI นี้ ระบบใช้บัญชีที่ admin login ไว้')))
-  }
   const f = a.login
   if (!accEls[p]) {
     accEls[p] = {
@@ -5042,7 +5045,9 @@ function accountCard (a) {
     call('logout', null, 'logout ' + accountName[p] + tr(' แล้ว'))
   }
   return h('div', { class: 'accCard' },
-    h('div', { class: 'accTop' }, h('b', null, accountName[p]), h('span', { class: 'pill ' + (a.loggedIn ? 'normal' : 'reserve') }, h('i'), a.loggedIn ? tr('login อยู่') : tr('ยังไม่ได้ login'))),
+    h('div', { class: 'accTop' }, h('b', null, accountName[p]), h('span', { class: 'pill ' + (a.loggedIn ? 'normal' : 'reserve') }, h('i'), a.shared ? tr('ใช้บัญชีที่ใช้ร่วมของเครื่อง') : a.loggedIn ? tr('login อยู่') : tr('ยังไม่ได้ login'))),
+    // a room on the host's shared Claude token: its own sign-in goes first
+    a.shared ? h('p', { class: 'note' }, tr('ตอนนี้ใช้ Claude token ที่ใช้ร่วมของเครื่อง กด Login เพื่อใช้บัญชีของคุณเอง — session หลักของห้องจะเปลี่ยนเมื่อเริ่มใหม่ครั้งถัดไป')) : null,
     a.loggedIn ? h('p', null, [a.email, a.method, a.org].filter(Boolean).join(' · ') + (a.expiresAt ? tr(' · หมดอายุ ') + new Date(a.expiresAt).toLocaleString(localeTag(), { dateStyle: 'short', timeStyle: 'short' }) : '')) : h('p', { class: 'note' }, a.detail ? serverText(a.detail) : tr('ยังไม่มีบัญชีบนเครื่องนี้ กด Login เพื่อเริ่ม')),
     a.logins && a.logins.length > 1 ? claudeLoginsNote(a.logins) : null,
     f && f.running

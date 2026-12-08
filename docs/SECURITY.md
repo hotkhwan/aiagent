@@ -28,7 +28,7 @@ codes and other secrets out of the report; describe how to obtain them instead. 
   from any address, only misses are counted.
 - **Write rate limit.** One write per second per identity: the admin (every
   admin token and admin phone together) has its own, and each user token
-  (with its phones) its own, so a user can never slow the admin or another
+  (with its phones, an admin-duty one included) its own, so a user can never slow the admin or another
   user. Uploads likewise: 30 a minute for the admin, 30 for each user.
   Menu keys (`POST /sessions/:id/keys`) have their own limit, 10 per 5 seconds
   per identity, and are sent only while the pane shows a menu, never into an
@@ -40,6 +40,19 @@ codes and other secrets out of the report; describe how to obtain them instead. 
   the tunnel's hostname to shut out DNS-rebinding pages and stray names
   pointed at the box. A room's instance (`--listen systemd`) ignores it: it
   is reached only over its own socket.
+- **Admin-duty accounts** (`--os-users`). A user token whose room has duty
+  `admin` in the root-owned duties file is identified as an admin
+  (`Store.withDuty`), read at every request: removing the duty ends its
+  powers and its phones' at once, and a room's instance cannot grant it. It
+  keeps its own room, photo faces, write limits, phones (never stored as the
+  root admin's) and audit name (`aiagent-admin:<name>@<addr>`). It cannot
+  change the root admin's duty, nor revoke or list the root admin's phones and
+  browsers; the root admin token exists only on the host (`enable`,
+  `rotate-token`, `disable`). It lists its own phones, and every user's with
+  `?scope=all`. Granting the duty is granting what the admin has, including
+  commanding the admin's agents (root on a `--os-users` host). A new token
+  always writes its duty, so a stale `admin` line is never inherited.
+  Decision record: [adr/0001-admin-duty-accounts.md](adr/0001-admin-duty-accounts.md).
 - **Audit.** An append-only JSONL log records the *intent* before an action and
   the *result* after it, so a crash in between still leaves evidence that
   someone asked. Parameters are stored as a digest, never verbatim.
@@ -171,7 +184,8 @@ codes and other secrets out of the report; describe how to obtain them instead. 
   the page's: a new `kaw_` token with exactly the page's scope (the admin's,
   or one room's), stored as its SHA-256 in the state file. `GET
   /api/connect/devices` lists the phones in the caller's scope (the admin
-  sees all, a room's user only theirs) with no hashes, and with the name,
+  sees all, a room's user only theirs, an admin-duty account its own or with
+  `?scope=all` every user's but never the root admin's) with no hashes, and with the name,
   platform and model the app sent when it paired (free text, cleaned on the
   server: no control or bidi characters, cut to length, platform only
   `ios`/`android`; the web shows them as text, never HTML) and the address
@@ -364,6 +378,18 @@ service and `aiagent statusline` read Claude Code's stored token (env
 only a 16-hex truncated SHA-256 of it (`internal/world/claude_account.go`).
 The token is never written, logged or returned; the key also names the reading
 file, and is checked against `^[0-9a-f]{16}$` before it is used in a path.
+
+**Each room signs in its own AI accounts** (`--os-users`). A room user may
+call `GET /accounts` and `POST /accounts/(claude|codex|agy)/(login|code|cancel|logout)`
+whatever Business Mode says; the request goes only to their own instance,
+which runs as their OS user and writes only their home. Phones and
+QR-signed browsers still get 403 on these routes. Business Mode now decides
+only the model choice. A room's own Claude sign-in wins over the shared token:
+with a saved login in the room's home (or Business Mode on for Claude),
+`CLAUDE_CODE_OAUTH_TOKEN` is dropped (`env -u`, argv only) from what the room
+starts, and `packaging/agent-loop.sh` decides it again at every start; sign-in
+and sign-out in a room never use the shared token. The service only checks
+that the room's `.credentials.json` holds a login; it never returns it.
 
 > **`codex login` logs you out the moment it starts.** If the flow is
 > interrupted you are left signed out, and you must finish it on the machine to

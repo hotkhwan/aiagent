@@ -27,14 +27,16 @@ import (
 
 // Account is one CLI's sign-in state.
 type Account struct {
-	Provider        string     `json:"provider"` // claude | codex | agy
-	LoggedIn        bool       `json:"loggedIn"`
-	SharedWithAdmin bool       `json:"sharedWithAdmin,omitempty"`
-	Method          string     `json:"method,omitempty"`
-	Email           string     `json:"email,omitempty"`
-	Org             string     `json:"org,omitempty"`
-	Expires         *time.Time `json:"expiresAt,omitempty"`
-	Detail          string     `json:"detail,omitempty"`
+	Provider string `json:"provider"` // claude | codex | agy
+	LoggedIn bool   `json:"loggedIn"`
+	// Shared (Claude, a room) is the host's shared token (claude.env) in
+	// use: the room has no sign-in of its own yet.
+	Shared  bool       `json:"shared,omitempty"`
+	Method  string     `json:"method,omitempty"`
+	Email   string     `json:"email,omitempty"`
+	Org     string     `json:"org,omitempty"`
+	Expires *time.Time `json:"expiresAt,omitempty"`
+	Detail  string     `json:"detail,omitempty"`
 	// Logins (Claude, macOS) lists the keychain and the file sign-in when they
 	// are different accounts: Claude Code uses the keychain one, while the
 	// email above is from the last sign-in and may be the other one.
@@ -83,7 +85,8 @@ func (c *Collector) loginArgv(provider, email string) (string, []string, error) 
 			}
 			args = append(args, "--email", email)
 		}
-		if roomBusinessClaude() {
+		// in a room a sign-in is always the room's own (see roomOwnClaude)
+		if c.roomHasSharedClaude() {
 			return "env", append([]string{"-u", "CLAUDE_CODE_OAUTH_TOKEN", c.ClaudeBin()}, args...), nil
 		}
 		return c.ClaudeBin(), args, nil
@@ -118,28 +121,59 @@ func (c *Collector) run(ctx context.Context, bin string, args ...string) (string
 	return string(b), err
 }
 
-// roomBusinessClaude reports that this non-root room instance should ignore
-// the inherited admin CLAUDE_CODE_OAUTH_TOKEN because Business Mode is on for
-// Claude (/run/aiagent-room/business.json).
-func roomBusinessClaude() bool {
-	if os.Geteuid() == 0 || os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") == "" {
-		return false
-	}
-	b, err := os.ReadFile("/run/aiagent-room/business.json")
-	if err != nil {
-		return false
-	}
+// roomBusiness is the admin's Business Mode as the rooms read it.
+func roomBusiness() BusinessPolicy {
 	var p BusinessPolicy
-	return json.Unmarshal(b, &p) == nil && p.Allows("claude")
+	if b, err := os.ReadFile("/run/aiagent-room/business.json"); err == nil {
+		_ = json.Unmarshal(b, &p)
+	}
+	return p
+}
+
+func (c *Collector) getenv(k string) string {
+	if c.ClaudeEnv != nil {
+		return c.ClaudeEnv(k)
+	}
+	return os.Getenv(k)
+}
+
+// roomHasSharedClaude: this is a room's instance and systemd handed it the
+// host's shared Claude token (claude.env, CLAUDE_CODE_OAUTH_TOKEN).
+func (c *Collector) roomHasSharedClaude() bool {
+	return c.IsUserRoom && c.getenv("CLAUDE_CODE_OAUTH_TOKEN") != ""
+}
+
+// roomOwnClaude reports that this room's Claude runs on the room's own
+// sign-in, not on the shared token: the room signed in itself (a login in
+// its ~/.claude), or Business Mode gives rooms their own Claude account.
+// Claude Code puts CLAUDE_CODE_OAUTH_TOKEN before a saved login, so the
+// token is kept out of what the room starts (claudeArgv).
+func (c *Collector) roomOwnClaude() bool {
+	if !c.roomHasSharedClaude() {
+		return false
+	}
+	if roomBusiness().Allows("claude") {
+		return true
+	}
+	_, file := c.claudeCredsWith(false).Stored()
+	return file != nil
+}
+
+// claudeArgv is how this instance starts Claude Code: in a room with its own
+// sign-in, without the shared token.
+func (c *Collector) claudeArgv(bin string, args ...string) []string {
+	argv := append([]string{bin}, args...)
+	if c.roomOwnClaude() {
+		argv = append([]string{"env", "-u", "CLAUDE_CODE_OAUTH_TOKEN"}, argv...)
+	}
+	return argv
 }
 
 func (c *Collector) claudeAccount(ctx context.Context) Account {
 	a := Account{Provider: "claude", Logins: c.claudeLogins()}
-	bin, args := c.ClaudeBin(), []string{"auth", "status"}
-	if roomBusinessClaude() {
-		bin, args = "env", []string{"-u", "CLAUDE_CODE_OAUTH_TOKEN", bin, "auth", "status"}
-	}
-	out, err := c.run(ctx, bin, args...)
+	argv := c.claudeArgv(c.ClaudeBin(), "auth", "status")
+	a.Shared = c.roomHasSharedClaude() && argv[0] != "env"
+	out, err := c.run(ctx, argv[0], argv[1:]...)
 	var st struct {
 		LoggedIn       bool   `json:"loggedIn"`
 		AuthMethod     string `json:"authMethod"`
@@ -370,7 +404,7 @@ func (c *Collector) Logout(ctx context.Context, provider string) error {
 		argv := []string{c.codexBin(), "logout"}
 		if provider == "claude" {
 			argv = []string{c.ClaudeBin(), "auth", "logout"}
-			if roomBusinessClaude() {
+			if c.roomHasSharedClaude() {
 				argv = append([]string{"env", "-u", "CLAUDE_CODE_OAUTH_TOKEN"}, argv...)
 			}
 		}
