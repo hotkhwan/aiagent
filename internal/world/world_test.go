@@ -503,7 +503,7 @@ func newEnv(t *testing.T) *env {
 			t.Fatal(err)
 		}
 	}
-	e.col = &Collector{Homes: []string{e.home}, ProcRoot: e.proc, RunsDir: e.runs, AgcmdPath: "agcmd", TmuxPath: "tmux", Runner: e.runner, Now: func() time.Time { return e.now }, CacheTTL: 0, HistoryMax: 50, ClaudePath: "claude", ServiceHome: e.home, Sleep: func(time.Duration) {}, Workspaces: testWorkspaces(), agyAutoRunner: syncAgyAuto}
+	e.col = &Collector{Homes: []string{e.home}, ProcRoot: e.proc, RunsDir: e.runs, AgcmdPath: "agcmd", TmuxPath: "tmux", Runner: e.runner, Now: func() time.Time { return e.now }, CacheTTL: 0, HistoryMax: 50, ClaudePath: "claude", ServiceHome: e.home, Sleep: func(time.Duration) {}, Workspaces: testWorkspaces(), agyAutoRunner: syncAgyAuto, ClaudeEnv: func(string) string { return "" }}
 	e.store = NewStore(filepath.Join(dir, "state"))
 	e.auditFP = filepath.Join(dir, "audit.log")
 	auditor, err := audit.Open(e.auditFP)
@@ -1349,7 +1349,7 @@ func TestStatuslineUsageAndQuota(t *testing.T) {
 	e.now = now
 	in := `{"session_id":"x","cwd":"/secret/path","cost":{"total_cost_usd":9},"model":{"id":"claude-opus-5-5","display_name":"Opus 5.5"},"rate_limits":{"five_hour":{"used_percentage":82,"resets_at":` + fmt.Sprint(now.Add(time.Hour).Unix()) + `},"seven_day":{"used_percentage":40,"resets_at":"2026-11-03T00:00:00Z"}}}`
 	var out strings.Builder
-	if err := RunStatusline(strings.NewReader(in), &out, e.home, now); err != nil {
+	if err := RunStatusline(strings.NewReader(in), &out, e.home, "", now); err != nil {
 		t.Fatal(err)
 	}
 	if strings.TrimSpace(out.String()) != "Opus 5.5 · 5h 82% · 7d 40%" {
@@ -1486,7 +1486,7 @@ func TestUsageAfterAccountSwitch(t *testing.T) {
 	e := newEnv(t)
 	now := time.Now()
 	in := `{"rate_limits":{"seven_day":{"used_percentage":91}}}`
-	if err := RunStatusline(strings.NewReader(in), io.Discard, e.home, now.Add(-time.Minute)); err != nil {
+	if err := RunStatusline(strings.NewReader(in), io.Discard, e.home, "", now.Add(-time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(e.home, ".claude", ".credentials.json"), "{}")
@@ -1511,7 +1511,7 @@ func TestPolicyDowngradeRemoved(t *testing.T) {
 	writeFile(t, cfg, "model = \"gpt-6.1-sol\"\nmodel_reasoning_effort = \"medium\"\n\n[profiles.x]\nmodel = \"keep-me\"\n")
 	usage := func(p float64) {
 		in := fmt.Sprintf(`{"rate_limits":{"seven_day":{"used_percentage":%v}}}`, p)
-		if err := RunStatusline(strings.NewReader(in), io.Discard, e.home, time.Now()); err != nil {
+		if err := RunStatusline(strings.NewReader(in), io.Discard, e.home, "", time.Now()); err != nil {
 			t.Fatal(err)
 		}
 		e.col.invalidate()
@@ -1566,7 +1566,7 @@ func TestIdleIdeas(t *testing.T) {
 	e.runner.sessions = "docs\t1\n"
 	e.runner.panes = "docs\tagent\t1\tclaude\t900\n"
 	usage := func(p float64) {
-		_ = RunStatusline(strings.NewReader(fmt.Sprintf(`{"rate_limits":{"seven_day":{"used_percentage":%v}}}`, p)), io.Discard, e.home, time.Now())
+		_ = RunStatusline(strings.NewReader(fmt.Sprintf(`{"rate_limits":{"seven_day":{"used_percentage":%v}}}`, p)), io.Discard, e.home, "", time.Now())
 		e.col.invalidate()
 	}
 	if _, err := e.svc.SetIdlePolicy(true, 30, 50, "docs"); err != nil {

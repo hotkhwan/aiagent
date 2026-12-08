@@ -4979,7 +4979,7 @@ async function drawAccounts () {
 }
 function accSig (a) {
   const f = a.login || {}
-  return [a.provider, a.loggedIn, !!a.sharedWithAdmin, a.email, a.method, a.org, a.expiresAt, a.detail, !!a.login, f.running, f.needsCode, f.url, f.code].join('·')
+  return [a.provider, a.loggedIn, !!a.sharedWithAdmin, a.email, a.method, a.org, a.expiresAt, a.detail, !!a.login, f.running, f.needsCode, f.url, f.code, (a.logins || []).map(l => l.key + l.inUse).join()].join('·')
 }
 const accEls = {}
 function setAccOut (a) {
@@ -4993,6 +4993,19 @@ function setAccOut (a) {
   const failed = !!(a.login && !a.login.running)
   el.sum.textContent = failed ? tr('login ไม่สำเร็จ — ข้อความจาก CLI') : tr('ข้อความจาก CLI')
   if (failed) el.box.open = true
+}
+// two Claude sign-ins on this Mac: the keychain one, which Claude Code uses,
+// and the file one a web login wrote when it could not write the keychain
+function claudeLoginsNote (logins) {
+  const name = l => (l.where === 'keychain' ? 'Keychain' : '~/.claude/.credentials.json') + (l.plan ? ' · ' + l.plan : '') + ' · #' + l.key.slice(0, 6)
+  const used = logins.find(l => l.inUse)
+  const other = logins.find(l => !l.inUse)
+  return h('div', { class: 'note' },
+    h('p', null, h('b', null, tr('Claude มี login 2 ชุดบนเครื่องนี้'))),
+    used ? h('p', null, tr('session ของ Claude Code ใช้: ') + name(used)) : null,
+    other ? h('p', null, tr('อีกชุดที่ยังไม่ถูกใช้ (มักเป็น login จากหน้าเว็บ): ') + name(other)) : null,
+    h('p', null, tr('อีเมลด้านบนมาจากการ login ครั้งล่าสุด อาจไม่ใช่บัญชีที่ session ใช้อยู่')),
+    h('p', null, tr('ให้ Claude Code ใช้ login จากหน้าเว็บโดยไม่ใช้เทอร์มินัล: บน Mac เครื่องนี้ เปิดแอป Keychain Access ค้นหา "Claude Code-credentials" แล้วลบรายการนั้น (บัญชีเดิมจะถูกเอาออกจากเครื่องนี้) Claude Code จะใช้ login ในไฟล์แทน')))
 }
 function accountCard (a) {
   const p = a.provider
@@ -5031,6 +5044,7 @@ function accountCard (a) {
   return h('div', { class: 'accCard' },
     h('div', { class: 'accTop' }, h('b', null, accountName[p]), h('span', { class: 'pill ' + (a.loggedIn ? 'normal' : 'reserve') }, h('i'), a.loggedIn ? tr('login อยู่') : tr('ยังไม่ได้ login'))),
     a.loggedIn ? h('p', null, [a.email, a.method, a.org].filter(Boolean).join(' · ') + (a.expiresAt ? tr(' · หมดอายุ ') + new Date(a.expiresAt).toLocaleString(localeTag(), { dateStyle: 'short', timeStyle: 'short' }) : '')) : h('p', { class: 'note' }, a.detail ? serverText(a.detail) : tr('ยังไม่มีบัญชีบนเครื่องนี้ กด Login เพื่อเริ่ม')),
+    a.logins && a.logins.length > 1 ? claudeLoginsNote(a.logins) : null,
     f && f.running
       ? h('div', { class: 'accFlow' },
         h('p', null, tr('1) เปิดลิงก์นี้แล้ว sign in ด้วยบัญชีที่ต้องการ')),

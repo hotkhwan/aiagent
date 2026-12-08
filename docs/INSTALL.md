@@ -279,7 +279,9 @@ to get real quota numbers. In `~/.claude/settings.json`:
 ```
 
 It prints a short line for you and saves just the usage windows to
-`~/.claude/aiagent-usage.json`.
+`~/.claude/aiagent-usage/<account>.json`, one file per Claude sign-in (the
+name is a short hash of the token, never the token). The web shows the reading
+of the sign-in the service's Claude Code uses, the one on the Accounts page.
 
 ## Workspaces (optional — only needed to send work)
 

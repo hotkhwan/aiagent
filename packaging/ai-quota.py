@@ -2,7 +2,7 @@
 # packaging/ai-quota.py - read each plan's usage with the CLI's own /usage, which
 # spends no tokens, and save only the numbers where the service looks for them.
 # A CLI that is absent, signed out or answers differently changes nothing.
-import datetime as dt, json, os, re, shutil, subprocess
+import datetime as dt, hashlib, json, os, re, shutil, subprocess
 
 HOME = os.path.expanduser("~")
 UTC = dt.timezone.utc
@@ -41,6 +41,22 @@ def reset(text, now):
     return stamp(t)
 
 
+def claude_account():
+    # the key `aiagent statusline` gives this sign-in (internal/world/claude_account.go):
+    # never the token itself. Linux: CLAUDE_CODE_OAUTH_TOKEN, else the file.
+    token = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "")
+    if not token:
+        d = os.environ.get("CLAUDE_CONFIG_DIR") or HOME + "/.claude"
+        try:
+            with open(d + "/.credentials.json") as f:
+                token = (json.load(f).get("claudeAiOauth") or {}).get("accessToken") or ""
+        except (OSError, ValueError, AttributeError):
+            token = ""
+    if not token:
+        return ""
+    return hashlib.sha256(b"aiagent-claude-account\0" + token.encode()).hexdigest()[:16]
+
+
 def claude(now):
     out = ask(["claude", "-p", "/usage", "--output-format", "json", "--no-session-persistence"])
     text, u = str(out.get("result", "")), {"observedAt": stamp(now)}
@@ -52,7 +68,13 @@ def claude(now):
             if at:
                 u[key]["resetsAt"] = at
     if len(u) > 1:
-        write(HOME + "/.claude/aiagent-usage.json", u)
+        account = claude_account()
+        if not account:
+            write(HOME + "/.claude/aiagent-usage.json", u)
+            return
+        u["account"] = account
+        os.makedirs(HOME + "/.claude/aiagent-usage", mode=0o700, exist_ok=True)
+        write(HOME + "/.claude/aiagent-usage/" + account + ".json", u)
 
 
 def agy(now):
