@@ -51,7 +51,7 @@ func TestAgyLoginRunsTheCLIItselfWhereThereIsNoBox(t *testing.T) {
 	var started []string
 	for _, c := range e.runner.callsTo("tmux") {
 		if c[0] == "new-session" {
-			started = c
+			started = c[:slices.Index(c, ";")] // the pane's own command, before tmux's remain-on-exit
 		}
 	}
 	if len(started) == 0 || started[len(started)-1] != "/opt/bin/agy" || slices.Contains(started, "login") {

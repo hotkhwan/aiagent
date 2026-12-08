@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -152,7 +153,7 @@ func TestClaudeTokenSetFromTheWeb(t *testing.T) {
 	var startArgv []string
 	for _, c := range r.calls {
 		if len(c) > 1 && c[1] == "new-session" {
-			startArgv = c
+			startArgv = c[:slices.Index(c, ";")] // the pane's own command, before tmux's remain-on-exit
 		}
 	}
 	if got := strings.Join(startArgv[len(startArgv)-2:], " "); got != "claude setup-token" {
