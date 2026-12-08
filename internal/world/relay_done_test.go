@@ -114,8 +114,13 @@ func TestACopyOfTheSessionIsStoppedAndNeverTypedInto(t *testing.T) {
 	e.runner.noJob = true
 	e.runner.bgResumeOut = "backgrounded · cccc9999 (idle — send a prompt to start)\n"
 	_, err := e.col.SendToSession(context.Background(), outboxSession, "ทำต่อ")
-	if err == nil || !strings.Contains(err.Error(), "Claude Code อีกที่") {
-		t.Fatalf("err = %v, want one that says the session is open elsewhere", err)
+	// Nothing on this machine holds it (owner, 2026-12-08: told to close a
+	// terminal that was not there): the error says so, and offers a way on
+	// from the web instead of a terminal.
+	ae, ok := err.(*APIError)
+	if !ok || ae.Code != "AIAGENT_SESSION_COPY_ONLY" || strings.Contains(ae.Msg, "ปิดที่นั่น") ||
+		!strings.Contains(ae.Msg, "ไม่พบ") || !strings.Contains(ae.Msg, "เปิด session") {
+		t.Fatalf("err = %#v, want AIAGENT_SESSION_COPY_ONLY that finds no holder and points to a new session from the web", err)
 	}
 	if timesTyped(e, "ทำต่อ") != 0 {
 		t.Fatal("the message was typed although the CLI only offered a copy")
