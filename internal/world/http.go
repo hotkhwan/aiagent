@@ -114,6 +114,9 @@ type Service struct {
 
 	// OSUsers is set when each user token gets its own OS user (osusers.go).
 	OSUsers *OSUsers
+	// ClaudeToken lets the admin set every room's Claude token (claudetoken.go);
+	// nil without --os-users.
+	ClaudeToken *ClaudeTokenSetup
 	// AllowSharedUsers lets a user identity be made without --os-users
 	// (AIAGENT_ALLOW_SHARED_USERS=1, sharedmode.go); off by default.
 	AllowSharedUsers bool
@@ -564,6 +567,7 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Post("/accounts/:provider/code", s.handleLoginCode)
 	api.Post("/accounts/:provider/cancel", s.handleLoginCancel)
 	api.Post("/accounts/:provider/logout", s.handleLogout)
+	s.mountClaudeToken(api)
 	api.Post("/sessions/:id/pending/cancel", s.handleCancelPending)
 	api.Get("/reviews", s.handleReviews)
 	api.Get("/models", s.handleModels)
