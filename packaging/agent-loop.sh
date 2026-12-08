@@ -35,6 +35,14 @@ own_claude() {
 	grep -q '"accessToken"[[:space:]]*:[[:space:]]*"[^"]' "$HOME/.claude/.credentials.json" 2>/dev/null && return 0
 	[ -r "$biz_file" ] && grep -Eq '"enabled"[[:space:]]*:[[:space:]]*true' "$biz_file" && grep -Eq '"claude"[[:space:]]*:[[:space:]]*true' "$biz_file"
 }
+claude_state() { if own_claude; then echo own; else echo shared; fi; }
+# watch_login STATE PID: once the room's own sign-in comes or goes (made from
+# the web), end PID's claude so the loop starts it again on the account now
+# in use. Only this room's: it reads only this home.
+watch_login() {
+	while [ "$(claude_state)" = "$1" ]; do sleep "${AIAGENT_LOGIN_POLL:-3}"; done
+	pkill -TERM -x -P "$2" claude
+}
 claude_env() {
 	unset CLAUDE_CODE_OAUTH_TOKEN
 	if [ -n "$shared_token" ] && ! own_claude; then export CLAUDE_CODE_OAUTH_TOKEN=$shared_token; fi
@@ -122,11 +130,18 @@ while :; do
 	autoapprove_on && mode=(--permission-mode auto)
 	if signed_in; then
 		settle $$ </dev/null >/dev/null 2>&1 &
+		# a sign-in or sign-out of this room's own Claude restarts it at once
+		st=$(claude_state)
+		watch_login "$st" $$ </dev/null >/dev/null 2>&1 &
+		lwatch=$!
 		if compgen -G "$HOME/.claude/projects/*/*.jsonl" >/dev/null; then
-			claude "$@" "${mode[@]}" --model "$(model)" --continue || claude "$@" "${mode[@]}" --model "$(model)" -n "$name"
+			# a continue ended by that restart is not a failed continue: the
+			# loop starts it again on the new account, not a new conversation
+			claude "$@" "${mode[@]}" --model "$(model)" --continue || { [ "$(claude_state)" = "$st" ] && claude "$@" "${mode[@]}" --model "$(model)" -n "$name"; }
 		else
 			claude "$@" "${mode[@]}" --model "$(model)" -n "$name"
 		fi
+		kill -- -"$lwatch" 2>/dev/null || kill "$lwatch" 2>/dev/null
 	else
 		(until signed_in; do sleep 3; done; sleep 1; pkill -TERM -x -P $$ claude) </dev/null >/dev/null 2>&1 &
 		watcher=$!

@@ -49,7 +49,10 @@ codes and other secrets out of the report; describe how to obtain them instead. 
   change the root admin's duty, nor revoke or list the root admin's phones and
   browsers; the root admin token exists only on the host (`enable`,
   `rotate-token`, `disable`). It lists its own phones, and every user's with
-  `?scope=all`. Granting the duty is granting what the admin has, including
+  `?scope=all`. With no `X-Aiagent-As` (its web and its phones) it works from
+  its own room: workspaces, new sessions, uploads and AI accounts are its
+  room's, while every other session stays in reach and is sent to the room
+  that holds it, as for the admin. Granting the duty is granting what the admin has, including
   commanding the admin's agents (root on a `--os-users` host). A new token
   always writes its duty, so a stale `admin` line is never inherited.
   Decision record: [adr/0001-admin-duty-accounts.md](adr/0001-admin-duty-accounts.md).
@@ -382,8 +385,13 @@ file, and is checked against `^[0-9a-f]{16}$` before it is used in a path.
 **Each room signs in its own AI accounts** (`--os-users`). A room user may
 call `GET /accounts` and `POST /accounts/(claude|codex|agy)/(login|code|cancel|logout)`
 whatever Business Mode says; the request goes only to their own instance,
-which runs as their OS user and writes only their home. Phones and
-QR-signed browsers still get 403 on these routes. Business Mode now decides
+which runs as their OS user and writes only their home. A phone or
+QR-signed browser may call the same routes for its own room only (a user's
+device cannot name another room; an admin-duty device reaches its home
+room); the main service's own accounts answer 403 to every device and stay
+on the web with the admin token. A sign-in or sign-out of a room's own
+Claude restarts that room's main session (`agent-loop.sh` `watch_login`,
+which reads only that room's home). Business Mode now decides
 only the model choice. A room's own Claude sign-in wins over the shared token:
 with a saved login in the room's home (or Business Mode on for Claude),
 `CLAUDE_CODE_OAUTH_TOKEN` is dropped (`env -u`, argv only) from what the room

@@ -141,6 +141,9 @@ func (s *Service) forward(c fiber.Ctx, name string) error {
 	if status == 200 && path == "/snapshot" && identity(c).Role == RoleUser {
 		b = s.withOthers(c, name, b)
 	}
+	if status == 200 && path == "/snapshot" && identity(c).RoomAdmin() && c.Get(AsHeader) == "" {
+		b = s.withMachine(c.Context(), identity(c), name, b)
+	}
 	// The room hands out a one-load link to a review page; the frame asks
 	// this service for it, so it must know which room the link belongs to.
 	if t := roomReviewTicket(c.Method(), path, status, b); t != "" {
@@ -443,4 +446,54 @@ func (s *Service) forwardAudited(c fiber.Ctx, name string) error {
 		}
 	}
 	return s.forward(c, name)
+}
+
+// homePath is what an admin-duty account with no X-Aiagent-As sends to its
+// own room: the List with its room's workspaces (withMachine adds every
+// other session), new sessions, uploads, and its room's AI accounts and
+// models.
+// Everything else is the main service's, as for the admin; a session or a
+// review page still goes to the room that holds it (route).
+func homePath(method, path string) bool {
+	switch {
+	case method == "GET" && (path == "/snapshot" || path == "/accounts" || path == "/models"):
+		return true
+	case method == "POST" && (path == "/sessions" || path == "/codex/model" || path == "/uploads"):
+		return true
+	case method == "GET" && strings.HasPrefix(path, "/uploads/"):
+		return true // pictures sent from here live in its room, where its agents read them
+	}
+	return method == "POST" && userAccountActionPath.MatchString(path)
+}
+
+// withMachine adds to an admin-duty account's own room snapshot every other
+// session on the machine as the admin sees it: the main service's and the
+// other rooms', each still sent to where it lives (route).
+func (s *Service) withMachine(ctx context.Context, who Identity, home string, b []byte) []byte {
+	var env struct {
+		Code    string                     `json:"code"`
+		Details map[string]json.RawMessage `json:"details"`
+	}
+	var own []json.RawMessage
+	if json.Unmarshal(b, &env) != nil || env.Details == nil || json.Unmarshal(env.Details["sessions"], &own) != nil {
+		return b
+	}
+	for _, ss := range s.snapshotFor(ctx, who).Sessions {
+		if ss.Owner == home && ss.Room == home {
+			continue // its own room's, listed already
+		}
+		if j, err := json.Marshal(ss); err == nil {
+			own = append(own, j)
+		}
+	}
+	j, err := json.Marshal(own)
+	if err != nil {
+		return b
+	}
+	env.Details["sessions"] = j
+	out, err := json.Marshal(env)
+	if err != nil {
+		return b
+	}
+	return out
 }

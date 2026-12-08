@@ -31,12 +31,15 @@ type Account struct {
 	LoggedIn bool   `json:"loggedIn"`
 	// Shared (Claude, a room) is the host's shared token (claude.env) in
 	// use: the room has no sign-in of its own yet.
-	Shared  bool       `json:"shared,omitempty"`
-	Method  string     `json:"method,omitempty"`
-	Email   string     `json:"email,omitempty"`
-	Org     string     `json:"org,omitempty"`
-	Expires *time.Time `json:"expiresAt,omitempty"`
-	Detail  string     `json:"detail,omitempty"`
+	Shared bool `json:"shared,omitempty"`
+	// RoomRestart (Claude, a room): a sign-in or sign-out here restarts the
+	// room's main session at once (packaging/agent-loop.sh watch_login).
+	RoomRestart bool       `json:"roomRestart,omitempty"`
+	Method      string     `json:"method,omitempty"`
+	Email       string     `json:"email,omitempty"`
+	Org         string     `json:"org,omitempty"`
+	Expires     *time.Time `json:"expiresAt,omitempty"`
+	Detail      string     `json:"detail,omitempty"`
 	// Logins (Claude, macOS) lists the keychain and the file sign-in when they
 	// are different accounts: Claude Code uses the keychain one, while the
 	// email above is from the last sign-in and may be the other one.
@@ -173,6 +176,8 @@ func (c *Collector) claudeAccount(ctx context.Context) Account {
 	a := Account{Provider: "claude", Logins: c.claudeLogins()}
 	argv := c.claudeArgv(c.ClaudeBin(), "auth", "status")
 	a.Shared = c.roomHasSharedClaude() && argv[0] != "env"
+	a.RoomRestart = c.IsUserRoom
+	a.RoomRestart = c.IsUserRoom
 	out, err := c.run(ctx, argv[0], argv[1:]...)
 	var st struct {
 		LoggedIn       bool   `json:"loggedIn"`
