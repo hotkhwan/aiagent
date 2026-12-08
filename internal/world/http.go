@@ -204,6 +204,12 @@ type viewTicket struct {
 // NewService returns a service with packaged defaults.
 func NewService(store *Store, col *Collector, auditor *audit.Logger) *Service {
 	s := &Service{Store: store, Collector: col, Auditor: auditor, failures: map[string][]time.Time{}}
+	if store != nil && store.AdminRoom == nil {
+		// read at call time: Duties and OSUsers are set after NewService
+		store.AdminRoom = func(room string) bool {
+			return s.OSUsers != nil && s.Duties.Load()[room] == DutyAdmin
+		}
+	}
 	if col != nil && col.TrustedRoots == nil && store != nil {
 		col.TrustedRoots = func() []string { return LoadTrustedRoots(store.dir) }
 	}
@@ -742,11 +748,11 @@ func (s *Service) audited(c fiber.Ctx, rpc string, params []string, fn func() (a
 // userKey names a user token for the per-identity limits; "" is the admin.
 // A user's phones share their room's limit.
 func userKey(who Identity) string {
-	if who.Role == RoleAdmin {
-		return ""
-	}
 	if who.UserID != "" {
 		return "id:" + who.UserID
+	}
+	if who.Role == RoleAdmin {
+		return ""
 	}
 	return "name:" + who.Name
 }

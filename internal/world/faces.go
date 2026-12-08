@@ -84,11 +84,11 @@ type faceManifest struct {
 // faceOwner is the key an identity's photos are kept under.
 func faceOwner(id Identity) (string, bool) {
 	k := ""
-	switch id.Role {
-	case RoleAdmin:
-		k = RoleAdmin
-	case RoleUser:
+	switch {
+	case id.UserID != "": // a user, or an admin-duty account: its own
 		k = id.UserID
+	case id.Role == RoleAdmin:
+		k = RoleAdmin
 	}
 	return k, faceOwnerRE.MatchString(k)
 }
