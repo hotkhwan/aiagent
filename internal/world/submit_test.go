@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 const boxRule = "\x1b[38;5;244m────────────────────────────────\x1b[39m"
@@ -152,11 +153,62 @@ const ownerDraftMsg = "ข้อความที่อาจทำให้ง
 // sent alone instead of being typed after it and then refused.
 func TestSubmitClearsALeftDraftBeforeTyping(t *testing.T) {
 	f := &fakeBox{box: "[Image #14] "}
-	if err := f.typer().Submit(ownerDraftMsg); err != nil {
+	tp := f.typer()
+	var told []string
+	tp.OnCleared = func(draft string) { told = append(told, draft) }
+	if err := tp.Submit(ownerDraftMsg); err != nil {
 		t.Fatalf("err = %v; the box read %q", err, f.box)
 	}
 	if len(f.sent) != 1 || f.sent[0] != ownerDraftMsg || len(f.typed) != 1 {
 		t.Fatalf("the agent received %q, typed %d times; want the message alone, typed once", f.sent, len(f.typed))
+	}
+	// owner, 2026-12-08: what was cleared never vanishes silently
+	if len(told) != 1 || told[0] != "[Image #14]" {
+		t.Fatalf("the sender was told %q was cleared, want [\"[Image #14]\"]", told)
+	}
+}
+
+// An empty box, or the message an earlier try left there, is nothing cleared.
+func TestSubmitTellsNothingWhenNothingWasCleared(t *testing.T) {
+	for name, f := range map[string]*fakeBox{"empty": {}, "left by an earlier try": {box: "สวัสดี"}} {
+		tp := f.typer()
+		tp.OnCleared = func(draft string) { t.Errorf("%s: told %q was cleared", name, draft) }
+		if err := tp.Submit("สวัสดี"); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}
+
+// What the sender is told is short, one line and redacted: at most 40 runes
+// of the left text, never a secret, even one the box wrapped over two rows.
+func TestClearedDraftNoteIsShortAndRedacted(t *testing.T) {
+	secret := "sk-ant-api03-" + strings.Repeat("a", 90)
+	for name, c := range map[string]struct {
+		box  string
+		want func(string) bool
+	}{
+		"picture": {"[Image #14]", func(s string) bool { return s == "[Image #14]" }},
+		"long text": {strings.Repeat("ทำงานต่อ ", 20), func(s string) bool {
+			return utf8.RuneCountInString(s) == 41 && strings.HasSuffix(s, "…") && !strings.Contains(s, "\n")
+		}},
+		"secret":         {"key " + secret, func(s string) bool { return !strings.Contains(s, "aaaaaaaa") }},
+		"secret wrapped": {"key " + secret[:40] + "\n" + secret[40:], func(s string) bool { return !strings.Contains(s, "aaaaaaaa") }},
+	} {
+		if got := clearedDraftNote(c.box); !c.want(got) || utf8.RuneCountInString(got) > 41 {
+			t.Errorf("%s: clearedDraftNote = %q", name, got)
+		}
+	}
+}
+
+// agcmd runs in its own process and says what it cleared on a line of its
+// output; the service reads it back from there.
+func TestClearedDraftFromAgcmdOutput(t *testing.T) {
+	out := "warming up\n" + ClearedDraftPrefix + "[Image #14]\n"
+	if got := clearedDraftFrom(out); got != "[Image #14]" {
+		t.Errorf("clearedDraftFrom = %q", got)
+	}
+	if got := clearedDraftFrom("ok\n"); got != "" {
+		t.Errorf("clearedDraftFrom(no line) = %q", got)
 	}
 }
 

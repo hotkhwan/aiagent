@@ -870,6 +870,7 @@ func (c *Collector) sendManaged(ctx context.Context, tmuxSession, message string
 		Type: func(s string) error {
 			return c.pasteToPane(ctx, pane, s)
 		},
+		OnCleared: func(d string) { noteClearedDraft(ctx, d) },
 	}.Submit(message)
 	if err != nil {
 		var ns *ErrNotSubmitted
