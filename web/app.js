@@ -283,10 +283,6 @@ async function poll () {
       st.meFor = st.token
       st.tasks = undefined; st.pm = undefined; st.policy = undefined; st.revAt = 0; st.taskDetailFor = ''
       showMenu(st.me.role)
-      // an admin-duty account is an admin with a room of its own: it starts
-      // there, and "back" shows the whole machine as the admin sees it
-      // (not viewAs: that starts a poll of its own inside this one)
-      if (st.me.role === 'admin' && st.me.osUser) { st.as = st.me.osUser; $('asBar').hidden = false; $('asName').textContent = st.as }
       showPreview()
       safeSet(roleKey, st.me.role, safeLocal(tokenKey))
       if (isUser() && (st.view === 'pm' || st.view === 'tasks')) setView('list')
@@ -4363,6 +4359,7 @@ async function drawUserAccounts () {
     $('accountsBody').replaceChildren(profile, h('p', { class: 'note' }, tr('อ่านสถานะบัญชีไม่ได้: ') + e.message))
     return
   }
+  noteClaudeSwitch(accs)
   const sig = accs.map(accSig).join('¦')
   if (sig !== st.accSig) {
     st.accSig = sig
@@ -4974,6 +4971,7 @@ async function drawAccounts () {
   // The sign-in screen is polled while it runs, but rebuilding the card mid-flow
   // wiped the pasted code and swallowed the click on "confirm", so only a change
   // of shape redraws; the CLI's output is updated in place.
+  noteClaudeSwitch(accs)
   const sig = accs.map(accSig).join('¦')
   if (sig !== st.accSig) {
     st.accSig = sig
@@ -4984,6 +4982,17 @@ async function drawAccounts () {
   // one more read after the flow ends: the CLI writes the new account as it exits
   if (running || st.accRunning) st.accTimer = setTimeout(drawAccounts, running ? 2500 : 1500)
   st.accRunning = running
+}
+// A room's Claude sign-in that changed (a code accepted, a sign-out) restarts
+// the room's main session (agent-loop.sh): say so once, per room.
+function noteClaudeSwitch (accs) {
+  const a = accs.find(x => x.provider === 'claude')
+  if (!a || !a.roomRestart) return
+  const room = st.as || (st.me && st.me.osUser) || ''
+  const key = [a.loggedIn, !!a.shared, a.email || ''].join('|')
+  const prev = st.claudeSwitch
+  st.claudeSwitch = { room, key }
+  if (prev && prev.room === room && prev.key !== key) toast(tr('บัญชี Claude ของห้องเปลี่ยนแล้ว — กำลังเริ่ม session หลักของห้องใหม่'))
 }
 function accSig (a) {
   const f = a.login || {}
@@ -5042,11 +5051,12 @@ function accountCard (a) {
   }
   const logout = async () => {
     if (!await confirmBox('Logout ' + accountName[p], 'agent ' + accountName[p] + tr(' ทุกตัวบนเครื่องนี้จะหยุดใช้งานได้จนกว่าจะ login ใหม่'), a.email || a.method || '', 'Logout')) return
-    call('logout', null, 'logout ' + accountName[p] + tr(' แล้ว'))
+    call('logout', null, 'logout ' + accountName[p] + tr(' แล้ว') + (a.roomRestart ? tr(' — กำลังเริ่ม session หลักของห้องใหม่') : ''))
   }
   return h('div', { class: 'accCard' },
     h('div', { class: 'accTop' }, h('b', null, accountName[p]), h('span', { class: 'pill ' + (a.loggedIn ? 'normal' : 'reserve') }, h('i'), a.shared ? tr('ใช้บัญชีที่ใช้ร่วมของเครื่อง') : a.loggedIn ? tr('login อยู่') : tr('ยังไม่ได้ login'))),
     // a room on the host's shared Claude token: its own sign-in goes first
+    a.roomRestart ? h('p', { class: 'note' }, tr('login หรือ logout Claude ของห้องนี้จะเริ่ม session หลักของห้องใหม่ทันที')) : null,
     a.shared ? h('p', { class: 'note' }, tr('ตอนนี้ใช้ Claude token ที่ใช้ร่วมของเครื่อง กด Login เพื่อใช้บัญชีของคุณเอง — session หลักของห้องจะเปลี่ยนเมื่อเริ่มใหม่ครั้งถัดไป')) : null,
     a.loggedIn ? h('p', null, [a.email, a.method, a.org].filter(Boolean).join(' · ') + (a.expiresAt ? tr(' · หมดอายุ ') + new Date(a.expiresAt).toLocaleString(localeTag(), { dateStyle: 'short', timeStyle: 'short' }) : '')) : h('p', { class: 'note' }, a.detail ? serverText(a.detail) : tr('ยังไม่มีบัญชีบนเครื่องนี้ กด Login เพื่อเริ่ม')),
     a.logins && a.logins.length > 1 ? claudeLoginsNote(a.logins) : null,
@@ -5055,7 +5065,7 @@ function accountCard (a) {
         h('p', null, tr('1) เปิดลิงก์นี้แล้ว sign in ด้วยบัญชีที่ต้องการ')),
         f.url ? h('a', { href: f.url, target: '_blank', rel: 'noopener noreferrer', class: 'pri accLink' }, tr('เปิดหน้า login ↗')) : h('p', { class: 'note' }, tr('กำลังรอลิงก์…')),
         f.code ? h('p', null, tr('2) กรอกรหัสนี้ในหน้านั้น: '), h('code', { class: 'devCode' }, f.code), ' ', h('button', { type: 'button', class: 'ghost', onclick: e => copyText(f.code, e.currentTarget) }, tr('คัดลอก'))) : null,
-        p !== 'codex' ? h('div', { class: 'accRow' }, h('span', null, tr('2) วางโค้ดที่หน้าเว็บแสดง:')), code, h('button', { type: 'button', class: 'pri', onclick: () => call('code', { code: code.value }, tr('ส่งโค้ดแล้ว กำลังตรวจ…')) }, tr('ยืนยันโค้ด'))) : h('p', { class: 'note' }, tr('Codex จะเสร็จเองเมื่อกรอกรหัสบนเว็บแล้ว')),
+        p !== 'codex' ? h('div', { class: 'accRow' }, h('span', null, tr('2) วางโค้ดที่หน้าเว็บแสดง:')), code, h('button', { type: 'button', class: 'pri', onclick: () => call('code', { code: code.value }, tr('ส่งโค้ดแล้ว กำลังตรวจ…') + (a.roomRestart ? tr(' — เมื่อสำเร็จ session หลักของห้องจะเริ่มใหม่') : '')) }, tr('ยืนยันโค้ด'))) : h('p', { class: 'note' }, tr('Codex จะเสร็จเองเมื่อกรอกรหัสบนเว็บแล้ว')),
         out,
         h('button', { type: 'button', class: 'ghost', onclick: () => call('cancel', null, tr('ยกเลิกแล้ว')) }, tr('ยกเลิก login')))
       : h('div', { class: 'accRow' },

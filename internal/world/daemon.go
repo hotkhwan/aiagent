@@ -7,6 +7,7 @@
 package world
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"log"
@@ -76,6 +77,9 @@ func (c *Collector) daemonFetch(ctx context.Context) ([]daemonEntry, error) {
 		return nil, err
 	}
 	var list []daemonEntry
+	if len(bytes.TrimSpace(out)) == 0 {
+		return nil, nil // nothing listed
+	}
 	if err := json.Unmarshal(out, &list); err != nil {
 		return nil, err
 	}

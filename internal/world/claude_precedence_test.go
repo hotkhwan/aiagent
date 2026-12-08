@@ -54,8 +54,8 @@ func TestRoomWithoutItsOwnClaudeSignInUsesTheSharedToken(t *testing.T) {
 	if argv := strings.Join(spawnedClaude(t, e), " "); strings.HasPrefix(argv, dropShared) {
 		t.Fatalf("the shared token was dropped with no own sign-in: %s", argv)
 	}
-	if a := e.col.claudeAccount(context.Background()); !a.Shared {
-		t.Fatalf("account = %+v, want shared", a)
+	if a := e.col.claudeAccount(context.Background()); !a.Shared || !a.RoomRestart {
+		t.Fatalf("account = %+v, want shared, in a room that restarts", a)
 	}
 }
 

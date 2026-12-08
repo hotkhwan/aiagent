@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // The room's main Claude session (packaging/agent-loop.sh) follows the same
@@ -53,4 +55,81 @@ func TestRoomLoopUsesItsOwnClaudeSignInFirst(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A sign-in or sign-out of the room's own Claude restarts that room's main
+// session at once (the loop's claude ends; the loop starts it again with the
+// account now in use). Each switch, either way, does it again.
+func TestRoomLoopRestartsWhenItsClaudeSignInChanges(t *testing.T) {
+	for _, tool := range []string{"bash", "pkill", "sleep"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(tool + " not available")
+		}
+	}
+	m := regexp.MustCompile(`(?s)# owntoken:begin\n(.*?)# owntoken:end`).FindStringSubmatch(launcherScript(t, "agent-loop.sh"))
+	if m == nil {
+		t.Fatal("no owntoken block")
+	}
+	home, bin := t.TempDir(), t.TempDir()
+	// a stand-in named claude: the watcher ends the loop's child by that name
+	sleepBin, _ := exec.LookPath("sleep")
+	if err := os.Symlink(sleepBin, filepath.Join(bin, "claude")); err != nil {
+		t.Fatal(err)
+	}
+	creds := filepath.Join(home, ".claude", ".credentials.json")
+	// one switch per start: own sign-in, then sign-out
+	script := "set -u\n" + m[1] + `
+for i in 1 2; do
+	start=$(claude_state)
+	watch_login "$start" $$ &
+	w=$!
+	"$BIN/claude" 20 && echo "ran-out" || echo "restarted:$start"
+	kill $w 2>/dev/null
+	wait $w 2>/dev/null
+done
+`
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Env = append(os.Environ(), "HOME="+home, "BIN="+bin, "AIAGENT_LOGIN_POLL=0.2",
+		"AIAGENT_BUSINESS_FILE="+filepath.Join(home, "none"), "CLAUDE_CODE_OAUTH_TOKEN=shared")
+	out := &lockedBuf{}
+	cmd.Stdout, cmd.Stderr = out, out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor := func(n int) {
+		t.Helper()
+		for i := 0; i < 100 && strings.Count(out.String(), "restarted") < n; i++ {
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	time.Sleep(500 * time.Millisecond)
+	writeFile(t, creds, `{"claudeAiOauth":{"accessToken":"sk-ant-oat01-own"}}`)
+	waitFor(1)
+	time.Sleep(500 * time.Millisecond)
+	if err := os.Remove(creds); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(2)
+	_ = cmd.Wait()
+	if got := out.String(); !strings.Contains(got, "restarted:shared") || !strings.Contains(got, "restarted:own") || strings.Contains(got, "ran-out") {
+		t.Fatalf("loop output: %q", got)
+	}
+}
+
+// lockedBuf is a strings.Builder the command writes while the test reads.
+type lockedBuf struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lockedBuf) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuf) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }

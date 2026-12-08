@@ -91,3 +91,25 @@ func deviceMay(c fiber.Ctx) bool {
 	}
 	return false
 }
+
+var accountsPathRE = regexp.MustCompile(`^/accounts(/(claude|codex|agy)/(login|code|cancel|logout))?$`)
+
+// deviceRoomAccounts lets a phone or a QR-signed browser sign a room's own
+// AI accounts in and out, as that room's web token may: a user's device its
+// own room (route sends it nowhere else), an admin-duty account's device its
+// home room, an admin device a room it names. Never the main service's own
+// accounts: those stay on the web with the admin's token. The request is
+// forwarded, so it is audited as aiagent.forward.
+func (s *Service) deviceRoomAccounts(c fiber.Ctx, who Identity) bool {
+	path, ok := strings.CutPrefix(c.Path(), apiPrefix)
+	if !ok || s.OSUsers == nil || !accountsPathRE.MatchString(path) || (c.Method() == "GET") != (path == "/accounts") {
+		return false
+	}
+	switch {
+	case who.Role == RoleUser:
+		return who.OSUser != ""
+	case who.RoomAdmin():
+		return true
+	}
+	return c.Get(AsHeader) != ""
+}

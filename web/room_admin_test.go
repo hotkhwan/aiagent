@@ -22,14 +22,23 @@ func TestUserAccountsOfferOwnSignInWhateverBusinessMode(t *testing.T) {
 	}
 }
 
-// An admin-duty account starts in its own room, and may list every user's
-// phones.
-func TestRoomAdminStartsInItsOwnRoom(t *testing.T) {
+// An admin-duty account's home view comes from the server (its own room,
+// every session in reach); the page may list every user's phones. A room's
+// Claude card says a sign-in or sign-out restarts the room's main session.
+func TestRoomAdminPhonesAndClaudeRestartNotes(t *testing.T) {
 	app := readWebFile(t, "app.js")
-	if !strings.Contains(jsFunc(t, app, "poll"), "if (st.me.role === 'admin' && st.me.osUser) { st.as = st.me.osUser") {
-		t.Error("an admin-duty account does not land in its own room")
-	}
 	if !strings.Contains(jsFunc(t, app, "drawDevices"), "'?scope=all'") {
 		t.Error("an admin-duty account cannot list every user's phones")
+	}
+	card := jsFunc(t, app, "accountCard")
+	for _, want := range []string{"a.roomRestart ? h('p'", "tr(' — กำลังเริ่ม session หลักของห้องใหม่')", "tr(' — เมื่อสำเร็จ session หลักของห้องจะเริ่มใหม่')"} {
+		if !strings.Contains(card, want) {
+			t.Errorf("accountCard is missing %s", want)
+		}
+	}
+	for _, f := range []string{"drawAccounts", "drawUserAccounts"} {
+		if !strings.Contains(jsFunc(t, app, f), "noteClaudeSwitch(accs)") {
+			t.Errorf("%s does not say the room restarts", f)
+		}
 	}
 }

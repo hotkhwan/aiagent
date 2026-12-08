@@ -27,11 +27,21 @@ Shared with the root admin: every route and action the admin has (tokens,
 duties, Business Mode, the shared Claude token, vault, environments, policy,
 PM, tasks, updates, every room's sessions).
 
-Its own, as for any user token: its OS user, room and instance (the web
-starts there; "back" shows the whole machine as the admin sees it), its photo
+Its own, as for any user token: its OS user, room and instance, its photo
 faces, its write and upload limits, its phones and QR-signed browsers (kept
 under its token id, never as the root admin's), its AI sign-ins (those of its
 room), and its audit name (`aiagent-admin:<name>@<addr>`).
+
+Home room (owner, 2026-12-08). With no `X-Aiagent-As`, on the web and on
+its phones alike (the app sends no room header), an admin-duty account works
+from its own room: the List carries its room's workspaces, and new sessions,
+uploads, its AI accounts and model lists go to its room (`homePath`). Every
+other session on the machine is added to the List writable, and a session or
+review page is sent to the room that holds it, or handled by the main service
+when it is the root admin's: cross-room control, as the admin has. Machine
+routes (policy, PM, tasks, updates, CLIs, usage) stay the main service's.
+With `X-Aiagent-As` it acts in that room, as the admin does. A plain user
+never crosses rooms (teammates are read-only).
 
 Root admin only:
 
@@ -54,16 +64,25 @@ With `--os-users` every room is its own OS user with its own home, so a room
 user may always sign in, out, paste a code and cancel for Claude, Codex and
 Antigravity from the web (`GET /accounts`, `POST /accounts/:p/...`, sent to
 their own instance), whatever Business Mode says. Business Mode now only
-decides who may pick their own model. Phones and QR-signed browsers stay off
-these routes (device allowlist).
+decides who may pick their own model. Phones and QR-signed browsers may do
+the same for their own room (owner, 2026-12-08): a user's device its own
+room, an admin-duty account's device its home room (or a room it names);
+never the main service's own accounts, which stay on the web with the admin
+token (`deviceRoomAccounts`). The request is forwarded, audited as
+`aiagent.forward`. Room users may also sign out a Codex or Antigravity
+login an admin made for them (owner, accepted).
 
 Claude precedence in a room: the room's own sign-in wins over the shared
 token. When the room has a saved login (`~/.claude/.credentials.json`) or
 Business Mode gives rooms their own Claude, `CLAUDE_CODE_OAUTH_TOKEN` is left
 out of what the room starts (new sessions, `--bg --resume`, `auth status`);
 sign-in and sign-out always run without it. `agent-loop.sh` decides it again
-at every start, so a web sign-in reaches the room's main session at its next
-start and a sign-out brings the shared token back. The Accounts card says
+at every start, and watches the room's own sign-in while the session runs:
+when it comes or goes (a web sign-in or sign-out) the room's main session is
+restarted at once, on the account now in use (owner, 2026-12-08). Only that
+room's: each loop watches only its own home. Every switch, own ↔ shared,
+restarts it again; a restarted `--continue` continues the same conversation.
+The web says so (`roomRestart`). The Accounts card says
 when the shared token is in use (`shared`). Codex and Antigravity had no
 shared sign-in: each room's home always held its own.
 
@@ -93,11 +112,18 @@ running.
 - The rule is enforced at one place (identification), so every existing
   admin check covers admin-duty accounts with no route-by-route list.
 
-## Open questions for the owner
+## Owner's answers (2026-12-08)
 
-- Should an admin-duty account's phone default to its own room (today the
-  app has no room picker, so a phone sees the machine as the admin does)?
-- Should a room user's phone or QR-signed browser be allowed to sign in AI
-  accounts (kept off, like every account route on phones)?
-- Should a personal Claude sign-in restart the room's main session at once
-  (today: at its next start)?
+1. An admin-duty phone opens in its own room and keeps cross-room control:
+   the home room above, server side, so the app needs no change for it.
+2. Phones and QR-signed browsers sign their own room's AI accounts in and
+   out (above).
+3. A sign-in or sign-out of a room's own Claude restarts that room's main
+   session at once (above).
+4. Room users may sign out a Codex or Antigravity login the admin made.
+
+App follow-up (not in this change): the app has AI sign-in only in its
+admin setup wizard; a room's "my AI accounts" screen needs `GET /accounts`,
+`POST /accounts/:p/login|code|cancel|logout` (a `logout` call is new), and
+the `shared` and `roomRestart` notes. Optionally it can put the sessions
+whose `room` is the profile's `osUser` (`GET /me`) first.

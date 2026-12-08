@@ -357,7 +357,7 @@ func (s *Service) gate(c fiber.Ctx) error {
 	if who.Role != RoleAdmin && !s.userMay(c) {
 		return c.Status(fiber.StatusForbidden).JSON(failEnv("AIAGENT_ADMIN_ONLY", "ต้องใช้ token ของ admin"))
 	}
-	if who.DeviceID != "" && !deviceMay(c) {
+	if who.DeviceID != "" && !deviceMay(c) && !s.deviceRoomAccounts(c, who) {
 		return c.Status(fiber.StatusForbidden).JSON(failEnv("AIAGENT_DEVICE_FORBIDDEN", "ทำจากโทรศัพท์ไม่ได้ ใช้หน้าเว็บด้วย token ของ admin"))
 	}
 	if who.Role != RoleAdmin && !userTextAllowed(c) {
@@ -371,16 +371,25 @@ func (s *Service) gate(c fiber.Ctx) error {
 // own handlers.
 func (s *Service) route(c fiber.Ctx, who Identity) error {
 	if s.OSUsers != nil {
-		target := who.OSUser
+		target, home := who.OSUser, ""
 		if who.Role == RoleAdmin {
 			target = strings.Clone(c.Get(AsHeader))
+			if target == "" && who.RoomAdmin() {
+				home = who.OSUser
+			}
 		} else if target == "" {
 			// never let a user without an account reach the admin's own agents
 			return c.Status(fiber.StatusForbidden).JSON(failEnv("AIAGENT_ADMIN_ONLY", "token นี้ไม่มีห้อง ให้ขอ token ใหม่จาก admin"))
 		}
-		local := localPath(strings.TrimPrefix(c.Path(), apiPrefix))
+		path := strings.TrimPrefix(c.Path(), apiPrefix)
+		local := localPath(path)
 		if target != "" && !local {
 			return s.forwardAudited(c, target)
+		}
+		// an admin-duty account works from its own room (homePath); every
+		// session on the machine stays in reach through the routing below
+		if home != "" && !local && homePath(c.Method(), path) {
+			return s.forwardAudited(c, home)
 		}
 		// an admin acts on a room's session straight from the list: the
 		// request goes to the room that session lives in
