@@ -151,3 +151,33 @@ func TestReviewSendWithNoReachableSessionStaysOpen(t *testing.T) {
 		t.Fatalf("a failed send answered the review: %+v", got)
 	}
 }
+
+// A background job the daemon keeps as done (no process, `claude attach`
+// wakes it) is the review's own session. Owner, 2026-12-08: "ส่งให้ agent"
+// on a review answered "session นี้เปิดอยู่ใน Claude Code อีกที่" although
+// nothing had it open: the send took it for a stopped session and ran
+// `claude --bg --resume` on a session the daemon still lists, which only
+// starts a copy under a new id. It is reached by attach, like any other send.
+func TestReviewSendToADoneJobAttachesInsteadOfResumingACopy(t *testing.T) {
+	e := doneJobEnv(t)
+	e.runner.trustOnAttach = false
+	e.runner.bgResumeOut = "backgrounded · 9f9f9f9f (idle — send a prompt to start)\n"
+	tok, _ := e.store.Enable("test")
+	r := reviewFor(t, e, doneJob, "claudeCode")
+	code, m, _ := e.do(t, "POST", "/aiagent/api/reviews/"+r.ID+"/decision", tok, oneItem)
+	if code != 200 {
+		t.Fatalf("send to a done job: %d %v", code, m)
+	}
+	for _, run := range claudeRuns(e) {
+		if strings.Contains(run, "--resume") {
+			t.Fatalf("claude runs = %q, want no --resume for a job the daemon lists", claudeRuns(e))
+		}
+	}
+	starts := relayStarts(e)
+	if len(starts) != 1 || !strings.HasSuffix(starts[0], " claude attach bbbb2222") {
+		t.Fatalf("relay starts = %q, want one claude attach bbbb2222", starts)
+	}
+	if got := e.col.Reviews()[0]; got.SentAt == nil || got.Status != "revise" {
+		t.Fatalf("review not recorded as sent: %+v", got)
+	}
+}
