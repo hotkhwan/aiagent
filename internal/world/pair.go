@@ -337,7 +337,7 @@ func (s *Service) handleTokenPair(c fiber.Ctx) error {
 		return s.fail(c, err)
 	}
 	who, ok := s.Store.IdentifyHash(sha256.Sum256([]byte(body.Token)))
-	if !ok || who.Role != RoleUser || who.DeviceID != "" || who.UserID != id {
+	if !ok || who.UserID == "" || who.DeviceID != "" || who.UserID != id {
 		return s.fail(c, ErrNotFound("ไม่พบ token นี้"))
 	}
 	// a phone for a user is a new user identity: refused in shared mode

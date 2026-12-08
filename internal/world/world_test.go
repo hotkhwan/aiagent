@@ -87,6 +87,7 @@ type fakeRunner struct {
 	// <key>), for a dialog that redraws its cursor.
 	keyScreens   map[string]string
 	agentsJSON   string
+	agentsErr    error  // `claude agents` fails (its daemon is gone, a timeout)
 	crashOnEnter bool   // panic on the Enter that submits a typed message
 	psOut        string // what `ps` prints, for a host without /proc
 	gitHead      string // the HEAD of every checkout, the only commit that exists
@@ -286,6 +287,9 @@ func (f *fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte
 		return nil, nil
 	}
 	if name == "claude" && len(args) > 0 && args[0] == "agents" {
+		if f.agentsErr != nil {
+			return nil, f.agentsErr
+		}
 		return []byte(f.agentsJSON), nil
 	}
 	if name == "claude" && slices.Contains(args, "--bg") {

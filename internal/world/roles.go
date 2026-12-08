@@ -71,6 +71,12 @@ type Identity struct {
 	DeviceID string `json:"-"`
 }
 
+// RoomAdmin is a user token whose room has the admin duty (roomduties.go):
+// an admin in what it may do, its own account in what it owns (its room,
+// phones, photo faces, rate limits, AI sign-ins). See
+// docs/adr/0001-admin-duty-accounts.md.
+func (id Identity) RoomAdmin() bool { return id.Role == RoleAdmin && id.UserID != "" }
+
 var (
 	userNameRE = regexp.MustCompile(`^[\p{L}\p{M}\p{N} ._-]{1,40}$`)
 	tokensMu   sync.Mutex
@@ -110,10 +116,21 @@ func (s *Store) identifyIn(st State, sum [32]byte) (Identity, bool) {
 	}
 	for _, u := range st.Users {
 		if hashMatches(u.Hash, sum) {
-			return Identity{Role: RoleUser, Name: u.Name, OSUser: u.OSUser, UserID: u.ID}, true
+			return s.withDuty(Identity{Role: RoleUser, Name: u.Name, OSUser: u.OSUser, UserID: u.ID}), true
 		}
 	}
-	return identifyDevice(st, sum)
+	id, ok := identifyDevice(st, sum)
+	return s.withDuty(id), ok
+}
+
+// withDuty makes a user token whose room has the admin duty an admin. The
+// duty is read at every call from the root-owned duties file, so taking it
+// away ends the admin powers at once; a room's own instance cannot set it.
+func (s *Store) withDuty(id Identity) Identity {
+	if id.Role == RoleUser && id.OSUser != "" && s.AdminRoom != nil && s.AdminRoom(id.OSUser) {
+		id.Role = RoleAdmin
+	}
+	return id
 }
 
 // AddUser mints a user token and returns it once.
@@ -246,6 +263,8 @@ func identity(c fiber.Ctx) Identity {
 func subject(c fiber.Ctx) string {
 	if id := identity(c); id.Role == RoleUser {
 		return "aiagent-user:" + id.Name + "@" + clientAddr(c)
+	} else if id.RoomAdmin() {
+		return "aiagent-admin:" + id.Name + "@" + clientAddr(c)
 	}
 	return "aiagent-token@" + clientAddr(c)
 }
@@ -300,17 +319,17 @@ func (s *Service) userMay(c fiber.Ctx) bool {
 	}
 	who := identity(c)
 	biz := s.businessForUser(who)
-	// Business Mode: when the admin enables separate AI accounts on an
-	// --os-users host, room users may manage only their own room's allowed
-	// provider logins and Codex default (requests forward to their own OS user
-	// instance).
+	// On an --os-users host every room is its own OS user with its own home:
+	// a room user signs in their own AI accounts (Claude, Codex, Antigravity)
+	// whether or not Business Mode is on; the request goes to their own
+	// instance. Business Mode decides only who may pick their own model.
 	if s.OSUsers != nil && who.OSUser != "" {
 		if c.Method() == "GET" && path == "/accounts" {
-			return biz.Enabled
+			return true
 		}
 		if c.Method() == "POST" {
-			if m := userAccountActionPath.FindStringSubmatch(path); m != nil {
-				return biz.Allows(m[1])
+			if userAccountActionPath.MatchString(path) {
+				return true
 			}
 			if path == "/codex/model" {
 				return biz.Allows("codex")
@@ -656,10 +675,10 @@ func (s *Service) handleTokenCreate(c fiber.Ctx) error {
 				_ = s.Store.RevokeUser(u.ID)
 				return nil, err
 			}
-			if body.Duty != "" {
-				if err := s.Duties.Set(osUser, body.Duty); err != nil {
-					return nil, err
-				}
+			// always written, "" too: a stale line for this name (a removal
+			// that could not clear it) must not hand the new token a duty
+			if err := s.Duties.Set(osUser, body.Duty); err != nil {
+				return nil, err
 			}
 		}
 		return fiber.Map{"id": u.ID, "name": u.Name, "token": token, "duty": body.Duty}, nil

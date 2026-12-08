@@ -171,8 +171,10 @@ func (s *Store) addDevice(id Identity, info DeviceInfo) (DeviceToken, string, er
 	if err != nil || !st.Enabled {
 		return DeviceToken{}, "", ErrConflict("บริการยังไม่เปิดใช้งาน")
 	}
+	// an admin-duty account's phones are its own, as a user's are: they must
+	// not become the root admin's (devices with no UserID)
 	scope, limit := "", maxDevices
-	if id.Role == RoleUser {
+	if id.UserID != "" {
 		scope, limit = id.UserID, maxDevicesPerUser
 	}
 	n := 0
@@ -197,9 +199,7 @@ func (s *Store) addDevice(id Identity, info DeviceInfo) (DeviceToken, string, er
 		ID: hex.EncodeToString(raw[:]), Name: info.Name, Hash: hex.EncodeToString(sum[:]), CreatedAt: time.Now().UTC(),
 		Platform: info.Platform, Model: info.Model, PairedFrom: info.PairedFrom,
 	}
-	if id.Role == RoleUser {
-		d.UserID = id.UserID
-	}
+	d.UserID = scope
 	if id.DeviceID != "" {
 		parent := DeviceToken{}
 		for _, p := range st.Devices {
@@ -282,8 +282,26 @@ func endTokensOf(st *State, phones map[string]bool) error {
 	return nil
 }
 
+// inDeviceScope is who may revoke a phone. The root admin: any. An
+// admin-duty account: its own and every user's, never the root admin's, so
+// it cannot lock the root admin out of its phones. A user: its own.
 func inDeviceScope(by Identity, d DeviceToken) bool {
-	return by.Role == RoleAdmin || (by.Role == RoleUser && by.UserID != "" && d.UserID == by.UserID)
+	switch {
+	case by.RoomAdmin():
+		return d.UserID != ""
+	case by.Role == RoleAdmin:
+		return true
+	}
+	return by.Role == RoleUser && by.UserID != "" && d.UserID == by.UserID
+}
+
+// inDeviceList is what the phone list shows: an admin-duty account sees its
+// own phones, or with all (?scope=all) every one it may revoke.
+func inDeviceList(by Identity, d DeviceToken, all bool) bool {
+	if by.RoomAdmin() && !all {
+		return d.UserID == by.UserID
+	}
+	return inDeviceScope(by, d)
 }
 
 // devicesWithout drops the phones paired under userID ("" is the admin's).
@@ -309,8 +327,9 @@ func (s *Service) handleDeviceList(c fiber.Ctx) error {
 		names[u.ID] = u.Name
 	}
 	rows := []fiber.Map{}
+	all := c.Query("scope") == "all"
 	for _, d := range st.Devices {
-		if !inDeviceScope(me, d) {
+		if !inDeviceList(me, d, all) {
 			continue
 		}
 		owner := "admin"

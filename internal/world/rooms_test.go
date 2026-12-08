@@ -115,7 +115,11 @@ func TestUserCannotTypeModelCommands(t *testing.T) {
 	}
 }
 
-func TestBusinessModePerProviderUserAccessAndFiltering(t *testing.T) {
+// A room user signs in their own AI accounts from the web whether or not
+// Business Mode is on: each room is its own OS user with its own home, so
+// the sign-in is theirs alone (docs/adr/0001-admin-duty-accounts.md).
+// Business Mode still decides who may pick their own model.
+func TestRoomUserSignsInOwnAIAccountsWhateverBusinessMode(t *testing.T) {
 	e, _, o := osUserEnv(t)
 	o.ModelDir = t.TempDir()
 	admin, _ := e.store.Enable("t")
@@ -126,27 +130,42 @@ func TestBusinessModePerProviderUserAccessAndFiltering(t *testing.T) {
 		hits = append(hits, r.Method+" "+r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == apiPrefix+"/accounts" {
-			_, _ = w.Write([]byte(`{"code":"SUCCESS","details":{"accounts":[{"provider":"claude","loggedIn":true,"email":"anna@example.com"},{"provider":"codex","loggedIn":false},{"provider":"agy","loggedIn":true,"email":"secret-admin@example.com"}]}}`))
+			_, _ = w.Write([]byte(`{"code":"SUCCESS","details":{"accounts":[{"provider":"claude","loggedIn":true,"shared":true},{"provider":"codex","loggedIn":false},{"provider":"agy","loggedIn":true}]}}`))
 			return
 		}
 		_, _ = w.Write([]byte(`{"code":"SUCCESS","details":{"ok":true}}`))
 	})
-
-	// Off by default: user cannot access /accounts or login
-	if code, _, _ := e.do(t, "GET", apiPrefix+"/accounts", user, ""); code != 403 {
-		t.Fatalf("business off GET /accounts = %d, want 403", code)
+	signIn := func(when string) {
+		t.Helper()
+		code, accResp, raw := e.do(t, "GET", apiPrefix+"/accounts", user, "")
+		if code != 200 {
+			t.Fatalf("%s: GET /accounts = %d %s", when, code, raw)
+		}
+		accs := accResp["details"].(map[string]any)["accounts"].([]any)
+		if len(accs) != 3 || strings.Contains(raw, "sharedWithAdmin") || accs[0].(map[string]any)["shared"] != true {
+			t.Fatalf("%s: accounts = %s", when, raw)
+		}
+		for _, p := range []string{"claude", "codex", "agy"} {
+			for _, a := range []string{"login", "code", "cancel", "logout"} {
+				e.svc.userWrites = nil
+				hits = nil
+				if code, _, raw := e.do(t, "POST", apiPrefix+"/accounts/"+p+"/"+a, user, `{"code":"abcdefgh12"}`); code != 200 || len(hits) == 0 || hits[len(hits)-1] != "POST "+apiPrefix+"/accounts/"+p+"/"+a {
+					t.Fatalf("%s: %s %s = %d %s, room saw %v", when, p, a, code, raw, hits)
+				}
+			}
+		}
 	}
-	if code, _, _ := e.do(t, "POST", apiPrefix+"/accounts/claude/login", user, `{}`); code != 403 {
-		t.Fatalf("business off POST login = %d, want 403", code)
+	signIn("business off")
+	// Business Mode still keeps the model choice for those it allows
+	e.svc.userWrites = nil
+	if code, _, _ := e.do(t, "POST", apiPrefix+"/codex/model", user, `{"model":"x"}`); code != 403 {
+		t.Fatalf("business off codex model = %d, want 403", code)
 	}
-
-	// Admin enables Business Mode for claude + codex (leaving agy shared with admin)
 	e.svc.lastWrite = time.Time{}
-	code, _, raw := e.do(t, "POST", apiPrefix+"/rooms", admin, `{"enabled":true,"weeklyPct":80,"business":{"enabled":true,"claude":true,"codex":true,"agy":false}}`)
+	code, _, raw := e.do(t, "POST", apiPrefix+"/rooms", admin, `{"business":{"enabled":true,"claude":true,"codex":true,"agy":false}}`)
 	if code != 200 {
 		t.Fatalf("POST /rooms = %d %s", code, raw)
 	}
-	// business.json written in ModelDir for room scripts
 	b, err := os.ReadFile(filepath.Join(o.ModelDir, "business.json"))
 	if err != nil {
 		t.Fatalf("business.json missing: %v", err)
@@ -155,8 +174,6 @@ func TestBusinessModePerProviderUserAccessAndFiltering(t *testing.T) {
 	if err := json.Unmarshal(b, &saved); err != nil || !saved.Enabled || !saved.Claude || !saved.Codex || saved.Agy {
 		t.Fatalf("business.json = %s, parsed=%+v", b, saved)
 	}
-
-	// /me exposes business flags to the user's browser
 	code, meResp, raw := e.do(t, "GET", apiPrefix+"/me", user, "")
 	if code != 200 {
 		t.Fatalf("GET /me = %d %s", code, raw)
@@ -165,44 +182,9 @@ func TestBusinessModePerProviderUserAccessAndFiltering(t *testing.T) {
 	if bizMap["enabled"] != true || bizMap["claude"] != true || bizMap["codex"] != true || bizMap["agy"] != false {
 		t.Fatalf("GET /me business = %+v", bizMap)
 	}
-
-	// GET /accounts forwards to anna's room and hides agy behind sharedWithAdmin
-	code, accResp, raw := e.do(t, "GET", apiPrefix+"/accounts", user, "")
-	if code != 200 {
-		t.Fatalf("business on GET /accounts = %d %s", code, raw)
-	}
-	accs := accResp["details"].(map[string]any)["accounts"].([]any)
-	if len(accs) != 3 {
-		t.Fatalf("accounts len = %d: %s", len(accs), raw)
-	}
-	agy := accs[2].(map[string]any)
-	if agy["provider"] != "agy" || agy["sharedWithAdmin"] != true || agy["email"] != nil {
-		t.Fatalf("disabled provider must be sharedWithAdmin without email: %+v", agy)
-	}
-
-	// Enabled providers allow login; disabled provider (agy) is still 403
-	e.svc.lastWrite = time.Time{}
-	if code, _, raw := e.do(t, "POST", apiPrefix+"/accounts/claude/login", user, `{}`); code != 200 {
-		t.Fatalf("claude login = %d %s", code, raw)
-	}
-	e.svc.lastWrite = time.Time{}
-	if code, _, raw := e.do(t, "POST", apiPrefix+"/accounts/codex/login", user, `{}`); code != 200 {
-		t.Fatalf("codex login = %d %s", code, raw)
-	}
-	e.svc.lastWrite = time.Time{}
-	if code, _, _ := e.do(t, "POST", apiPrefix+"/accounts/agy/login", user, `{}`); code != 403 {
-		t.Fatalf("disabled agy login = %d, want 403", code)
-	}
-
-	// Master switch OFF falls back to admin account immediately
-	e.svc.lastWrite = time.Time{}
-	if code, _, raw := e.do(t, "POST", apiPrefix+"/rooms", admin, `{"enabled":true,"weeklyPct":80,"business":{"enabled":false,"claude":true,"codex":true,"agy":true}}`); code != 200 {
-		t.Fatalf("disable business = %d %s", code, raw)
-	}
-	if code, _, _ := e.do(t, "GET", apiPrefix+"/accounts", user, ""); code != 403 {
-		t.Fatalf("master off GET /accounts = %d, want 403", code)
-	}
-	if code, _, _ := e.do(t, "POST", apiPrefix+"/accounts/claude/login", user, `{}`); code != 403 {
-		t.Fatalf("master off POST login = %d, want 403", code)
+	signIn("business on")
+	e.svc.userWrites = nil
+	if code, _, raw := e.do(t, "POST", apiPrefix+"/codex/model", user, `{"model":"x"}`); code != 200 {
+		t.Fatalf("business on codex model = %d %s", code, raw)
 	}
 }
