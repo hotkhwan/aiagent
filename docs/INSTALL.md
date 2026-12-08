@@ -35,9 +35,9 @@ What you have afterwards:
 
 Then:
 
-1. In the same terminal: `claude setup-token`, then `aiagent-claude-token set`
-   (one Claude sign-in for every room; see below).
-2. Open the web, paste the admin token.
+1. Open the web, paste the admin token.
+2. **Accounts → Claude for every room → Set**: one Claude sign-in for every
+   room (see below).
 3. **Accounts**: sign in to Claude, Codex and Google Antigravity; create a room
    for each line of work.
 
@@ -87,7 +87,16 @@ nobody has to answer permission prompts at a terminal. Revoking the token stops
 the room, archives its home to `/var/backups/aiagent-users` and removes the OS
 user.
 
-One Claude sign-in serves every room. Set it once, as root, **in your own
+One Claude sign-in serves every room. Set it once from the web, with the
+admin token: **Accounts → Claude for every room → Set** (or **Replace**). The
+server runs `claude setup-token`; open the link it shows, sign in with your own
+Claude account, and paste the code back. The server reads the token off the
+setup-token screen itself, writes it, and restarts the running rooms; the
+token never comes to the browser and is not shown again. The card says whether
+a token is set and when. **Remove** sends the rooms back to their own sign-in.
+A user token or a phone cannot see or change it.
+
+Without the web (or on an older version), do the same as root **in your own
 terminal** (not through an agent or a chat, where the token would stay in the
 transcript):
 
@@ -102,8 +111,11 @@ aiagent-claude-token set      # paste that token (hidden)
 | `aiagent-claude-token set` | set or replace it; running rooms restart |
 | `aiagent-claude-token remove` | rooms go back to their own sign-in |
 
-The token is kept in `/etc/aiagent/claude.env` (root only). A room's agent can
-read the token it runs with. When it expires, run the two commands again.
+Both write the same file: `/etc/aiagent/claude.env` (root only, one line
+`CLAUDE_CODE_OAUTH_TOKEN=...`). The web's write runs `aiagent claude-token
+save|remove` in a pane of root's tmux server, because the web service itself
+cannot write `/etc`. A room's agent can read the token it runs with. When it
+expires, press **Replace** (or run the two commands again).
 
 | | Admin token | User token (a room) |
 | --- | --- | --- |
@@ -225,8 +237,8 @@ sharing a Free, Pro or Max account, or making it available to anyone else, and
 expect each end user to authenticate with their own credentials.
 
 - Do not give a room's token to another person while it uses your sign-in.
-- If someone else needs a room, do not use `aiagent-claude-token` on that
-  machine (it applies to every room); each person signs in to their own room
+- If someone else needs a room, do not set "Claude for every room" (or
+  `aiagent-claude-token`) on that machine (it applies to every room); each person signs in to their own room
   with their own account.
 - Usage limits are the account's, shared by every room.
 

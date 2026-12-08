@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.22.0 (2026-12-08)
+
+- feat(accounts): "Claude for every room" on the Accounts page (admin, `--os-users`): the one Claude sign-in every room uses is set, replaced and removed from the web, no terminal needed. Set runs `claude setup-token` on the server the way the Claude sign-in does (open the link, paste the code back); the server takes the token off the setup-token screen itself, checks it with the same pattern as `aiagent-claude-token`, writes `/etc/aiagent/claude.env` in the same format (0600, root-only folder, atomic) and restarts the running rooms. The card shows only whether a token is set and when; the token never reaches the browser, the audit log or a command line. The write runs as `aiagent claude-token save|remove` in a tmux pane (argv, no shell), outside the service's read-only `/etc`. Routes `GET /claude-token`, `POST /claude-token/start|code|cancel|remove`: admin token only (user tokens and phones get 403), audited as `aiagent.claudeToken*`, one write a second. `aiagent-claude-token` stays as the terminal fallback; docs/INSTALL.md and the admin guide now lead with the web.
+
 ## v1.21.0 (2026-12-08)
 
 - fix(pair): two people signed in with the same token can each pair a phone. Asking for a pairing code no longer ends the token's other codes (the second "📱 App" a few seconds later made the first phone's fresh code "already used or expired"): up to 5 live codes per token, the token's oldest dropped first, the global cap of 50 kept. `POST /connect/pair` (and `/tokens/:id/pair`) answers an `id` with the code, and `POST /connect/pair/cancel` takes `{"id": "…"}` and ends only that code, and only for the token that asked for it; the web's phone dialog sends its own code's id on close and on "new code". One-time use, the 10-minute life, the failure lockout and "a revoked token's code opens nothing" are unchanged.

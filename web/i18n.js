@@ -1522,7 +1522,22 @@ var EN = {
   'session นี้จบแล้ว และไม่รู้ว่าเคยทำงานในโฟลเดอร์ไหน จึงเปิดต่อไม่ได้ — กด + เปิด session เพื่อเริ่มงานใหม่': 'This session has ended and its folder is unknown, so it cannot be resumed — press + New session to start new work',
   'session นี้จบแล้ว และรหัสของมันเปิดต่อไม่ได้ — กด + เปิด session เพื่อเริ่มงานใหม่': 'This session has ended and its id cannot be resumed — press + New session to start new work',
   'session นี้จบแล้ว และโปรแกรมเปิดขึ้นเอง (Agent SDK) ไม่ใช่ agent ที่คนเปิด จึงเปิดต่อไม่ได้ — กด + เปิด session เพื่อเริ่มงานใหม่': 'This session has ended and was started by a program (Agent SDK), not by a person, so it cannot be resumed — press + New session to start new work',
-  'session นี้ปักหมุดเป็นของผู้ดูแล ข้อความจึงไม่เปิดมันต่อเอง — กด "เปิดต่อ" ก่อน แล้วส่งงานอีกครั้ง': 'This session is pinned to the admin, so a message does not resume it — press "Resume" first, then send the work again'
+  'session นี้ปักหมุดเป็นของผู้ดูแล ข้อความจึงไม่เปิดมันต่อเอง — กด "เปิดต่อ" ก่อน แล้วส่งงานอีกครั้ง': 'This session is pinned to the admin, so a message does not resume it — press "Resume" first, then send the work again',
+  // every room's Claude token, set from the Accounts page (claudetoken.go)
+  'Claude สำหรับทุกห้อง': 'Claude for every room',
+  'ตั้งไว้แล้ว': 'Set',
+  'ยังไม่ได้ตั้ง': 'Not set',
+  'ตั้งไว้เมื่อ ': 'Set on ',
+  'ทุกห้องบนเครื่องนี้ใช้ login Claude เดียวกันนี้ (claude setup-token ด้วยบัญชีของคุณ) · token อยู่บนเครื่องเท่านั้น ไม่ส่งมาที่เบราว์เซอร์': 'Every room on this machine uses this one Claude sign-in (claude setup-token with your account) · the token stays on the machine and is never sent to the browser',
+  'ใช้บัญชี Claude ของคุณเอง สำหรับห้องที่คุณใช้เองเท่านั้น คนอื่นควร login ด้วยบัญชีของตัวเอง · เมื่อบันทึกแล้ว ห้องที่เปิดอยู่จะเริ่มใหม่': 'Use your own Claude account, only for rooms you use yourself; anyone else should sign in with their own account · once saved, running rooms restart',
+  'ตั้งค่า': 'Set',
+  'ลบ Claude ของทุกห้อง': 'Remove Claude for every room',
+  'ห้องจะกลับไปใช้ login ของตัวเอง และห้องที่เปิดอยู่จะเริ่มใหม่': 'Rooms go back to their own sign-in, and running rooms restart',
+  'ส่งโค้ดแล้ว กำลังรอ token และบันทึก…': 'Code sent; waiting for the token and saving…',
+  'บันทึกแล้ว ห้องที่เปิดอยู่กำลังเริ่มใหม่': 'Saved; running rooms are restarting',
+  'ลบแล้ว ห้องที่เปิดอยู่กำลังเริ่มใหม่': 'Removed; running rooms are restarting',
+  'อ่านสถานะ Claude ของทุกห้องไม่ได้: ': 'Could not read Claude for every room: ',
+  'กำลังบันทึก token…': 'Saving the token…'
 }
 
 // English first; a Thai, Japanese or Russian browser gets its own language. A
@@ -1638,7 +1653,17 @@ var SERVER_PARTS = [
   ['run นี้เป็น ', 'run is already '],
   [' กำลังรัน ', ' is running '],
   [' ตัวอักษร', ' characters'],
-  ['รหัสย่อ ', 'short id ']
+  ['รหัสย่อ ', 'short id '],
+  ['ใช้ได้เฉพาะเครื่องที่เปิดห้องแยกตามผู้ใช้ (--os-users)', 'only on a machine with a room per user (--os-users)'],
+  ['กำลังทำอีกคำสั่งของ Claude สำหรับทุกห้องอยู่ รอสักครู่', 'another Claude-for-every-room step is running; wait a moment'],
+  ['claude setup-token ไม่ได้ให้ token: ', 'claude setup-token gave no token: '],
+  ['ไม่พบ token เดียวบนหน้าจอของ claude setup-token ให้เริ่มใหม่', 'no single token on the claude setup-token screen; start again'],
+  ['ไม่ใช่ token จาก claude setup-token จึงไม่ได้เปลี่ยนอะไร', 'that is not a claude setup-token token; nothing changed'],
+  ['สร้างโฟลเดอร์ของ token ไม่ได้: ', 'could not create the token folder: '],
+  ['เขียนไฟล์ token ไม่ได้: ', 'could not write the token file: '],
+  ['ลบไฟล์ token ไม่ได้: ', 'could not remove the token file: '],
+  ['อ่านรายชื่อห้องไม่ได้: ', 'could not list the rooms: '],
+  ['เริ่มห้องใหม่ไม่ได้: ', 'could not restart the rooms: ']
 ]
 // Japanese and Russian use their own fragments first and the English ones for
 // anything they do not cover, so a message is never left half Thai.
