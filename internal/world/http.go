@@ -579,6 +579,7 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Post("/runs/:id/abort", s.handleRunStatus("abort"))
 	api.Get("/accounts", s.handleAccounts)
 	api.Post("/accounts/own", s.handleOwnAccounts)
+	api.Post("/accounts/codex/api-key", s.handleCodexAPIKey)
 	api.Post("/accounts/:provider/login", s.handleLogin)
 	api.Post("/accounts/:provider/code", s.handleLoginCode)
 	api.Post("/accounts/:provider/cancel", s.handleLoginCancel)
@@ -1248,6 +1249,15 @@ func (s *Service) handleAccounts(c fiber.Ctx) error {
 	if col := s.Collector; col.IsUserRoom {
 		// the room's "use my own AI accounts" switch (ownaccounts.go)
 		m["ownAccounts"], m["room"] = col.OwnAccounts(), col.RoomName
+	} else if s.OSUsers != nil {
+		// whether the rooms have root's Codex key (roomcodex.go), never the key
+		set := s.codexAPIKey() != ""
+		accs := m["accounts"].([]Account)
+		for i := range accs {
+			if accs[i].Provider == "codex" {
+				accs[i].APIKey = &set
+			}
+		}
 	}
 	return c.JSON(okEnv(m))
 }

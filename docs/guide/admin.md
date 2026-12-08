@@ -48,8 +48,12 @@ sudo ./packaging/setup.sh --site ชื่อไซต์
 | | ห้องรับต่อจาก root |
 | --- | --- |
 | Claude | ได้: ห้องได้ access token ของ root (root ต่ออายุเองทุกไม่กี่ชั่วโมง) ไม่ได้ refresh token |
-| Codex | ไม่ได้: login ChatGPT ใช้ refresh token ครั้งเดียว ถ้าแจกให้ห้อง root จะหลุด login ห้องต้อง login เอง |
-| Antigravity | ไม่ได้: ห้องต้อง login เอง |
+| Codex | ได้ ผ่าน OpenAI API key ที่ admin ใส่ในหน้า **บัญชี** → Codex → "API key สำหรับห้อง" (login ChatGPT ของ root ไม่ถูกส่งต่อ และ root ยังใช้ login นั้นเหมือนเดิม) |
+| Antigravity | ไม่ได้: ไฟล์ login เก็บ refresh token ของบัญชี Google ห้องต้อง login เอง |
+
+**API key ของ Codex สำหรับห้อง** ใส่ครั้งเดียวในช่องรหัส (ไม่แสดงอีก) ระบบเก็บไว้ในโฟลเดอร์ state ของ root (0600) และส่งให้ทุกห้องที่ใช้บัญชีของ root ภายใน 1 นาที ค่าใช้จ่ายคิดตามการใช้ API ของ key นั้น agent ในห้องอ่าน key ได้ ถ้าจะเลิกใช้ ให้กดลบ key แล้ว revoke key ใน OpenAI dashboard ด้วย
+
+**ติดตั้ง Antigravity (`agy`)** ถ้าเครื่องยังไม่มี กด **อัปเดต CLI ทั้งหมด** ในหน้าเว็บ ระบบจะติดตั้ง `agy` ให้ (ดาวน์โหลดจาก Google ตรวจ SHA-512 แล้วใส่ใน `~/.local/bin/agy`) ก่อน login Antigravity ของ root ให้มี `/usr/local/lib/aiagent/agent-box.sh` บนเครื่องด้วย
 
 ห้องที่รับต่อจาก root ใช้บัญชีและโควตาของ root และ agent ในห้องอ่าน token ในห้องตัวเองได้ ห้องของคนอื่นให้เปิดสวิตช์แล้ว login บัญชีของเขาเอง (ข้อกำหนดของ Anthropic ห้ามแชร์บัญชี) ต้องเปิด timer `aiagent-room-env.timer` ไว้ เพราะเป็นตัวส่งบัญชีต่อให้ห้องทุกนาที ข้อกำหนดของ Antigravity จำกัดการใช้เครื่องมือภายนอก อ่านก่อนให้ agent อื่นสั่งงาน
 
