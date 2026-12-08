@@ -259,7 +259,6 @@ if [ "$with_service" = yes ]; then
 			[ -e /etc/aiagent/room-base.md ] || install -m 0644 "$root/packaging/room-base.md" /etc/aiagent/room-base.md
 			[ -e /usr/local/share/aiagent/room/settings.json ] || install -m 0644 "$root/packaging/room-settings.json" /usr/local/share/aiagent/room/settings.json
 			[ -e /etc/aiagent/share.conf ] || printf 'BASE=/etc/aiagent/room-base.md\nRULES=\nSKILLS=%s/.claude/skills\nMEMORY=\n' "$HOME" > /etc/aiagent/share.conf
-			install -m 0755 "$root/packaging/claude-token.sh" /usr/local/sbin/aiagent-claude-token
 			c=$(PATH="$HOME/.local/bin:$PATH" command -v claude || true)
 			if [ -n "$c" ] && [ "$c" != /usr/local/bin/claude ]; then
 				install -m 0755 "$(readlink -f "$c")" /usr/local/bin/claude
@@ -273,14 +272,13 @@ First run (as root), in this order:
   systemctl daemon-reload
   systemctl enable --now aiagent-tmux@root aiagent@root aiagent-agents@root aiagent-keep@root.timer aiagent-quota@root.timer aiagent-room-share.timer aiagent-room-env.timer
   aiagent enable              keep the admin token it prints (shown once)
-  then on the web, Accounts:  "Claude for every room" -> Set (one Claude
-                              sign-in for every room, YOUR account), then sign
-                              in to Claude, Codex and Google Antigravity
+  then sign root in to Claude (as root: claude auth login) and on the
+  web, Accounts, to Codex and Google Antigravity
 
-No web? As root in your own terminal: claude setup-token, then
-aiagent-claude-token set. Never through an agent or a chat: the token would
-stay in the transcript. This is for rooms you use yourself; anyone
-else needs their own Claude account (see "One person, several rooms" in docs/INSTALL.md).
+Every room uses root's Claude sign-in until its "use my own AI accounts"
+switch is turned on (docs/adr/0001-admin-duty-accounts.md): its agents then
+work on YOUR account. A room for someone else should turn the switch on and
+sign in with their own account.
 EOF_FIRST
 		else
 			echo "  systemctl daemon-reload && systemctl enable --now aiagent-tmux@\$USER aiagent@\$USER aiagent-agents@\$USER aiagent-keep@\$USER.timer aiagent-quota@\$USER.timer"

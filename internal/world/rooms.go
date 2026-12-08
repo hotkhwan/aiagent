@@ -236,8 +236,12 @@ func (s *Service) StartRooms(ctx context.Context) {
 	s.writeRoomModel(defs.ClaudeNew, defs)
 	s.writeRoomAutoApprove(pol.AutoApproveStart)
 	s.writeBusinessFile(s.loadRoomPolicy().Business)
+	if err := s.publishOwnAccounts(s.ownAccountRooms()); err != nil {
+		log.Printf("room own accounts: %v", err)
+	}
 	s.StartRoomCaptures(ctx)
 	s.StartAdminList(ctx)
+	s.StartRootClaudeKeeper(ctx)
 }
 
 // userCommands are the slash commands a user may type into their agent. The
@@ -302,6 +306,7 @@ func (s *Service) handleSetRooms(c fiber.Ctx) error {
 		}
 		s.writeBusinessFile(p.Business)
 		if prev.Business.Allows("claude") != p.Business.Allows("claude") {
+			s.kickRoomEnv() // rooms inherit root's Claude or not (roomclaude.go)
 			go s.restartRoomsForBusiness(context.Background())
 		}
 		return fiber.Map{"policy": p}, nil

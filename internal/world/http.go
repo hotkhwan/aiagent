@@ -114,9 +114,9 @@ type Service struct {
 
 	// OSUsers is set when each user token gets its own OS user (osusers.go).
 	OSUsers *OSUsers
-	// ClaudeToken lets the admin set every room's Claude token (claudetoken.go);
-	// nil without --os-users.
-	ClaudeToken *ClaudeTokenSetup
+	// rootClaudeAt is when root's Claude was last made to refresh
+	// (keepRootClaude); guarded by ownAccountsMu.
+	rootClaudeAt time.Time
 	// AllowSharedUsers lets a user identity be made without --os-users
 	// (AIAGENT_ALLOW_SHARED_USERS=1, sharedmode.go); off by default.
 	AllowSharedUsers bool
@@ -578,11 +578,11 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Post("/runs/:id/approve", s.handleRunStatus("approve"))
 	api.Post("/runs/:id/abort", s.handleRunStatus("abort"))
 	api.Get("/accounts", s.handleAccounts)
+	api.Post("/accounts/own", s.handleOwnAccounts)
 	api.Post("/accounts/:provider/login", s.handleLogin)
 	api.Post("/accounts/:provider/code", s.handleLoginCode)
 	api.Post("/accounts/:provider/cancel", s.handleLoginCancel)
 	api.Post("/accounts/:provider/logout", s.handleLogout)
-	s.mountClaudeToken(api)
 	api.Post("/sessions/:id/pending/cancel", s.handleCancelPending)
 	api.Get("/reviews", s.handleReviews)
 	api.Get("/models", s.handleModels)
@@ -1244,7 +1244,12 @@ func (s *Service) handleSessionName(c fiber.Ctx) error {
 }
 
 func (s *Service) handleAccounts(c fiber.Ctx) error {
-	return c.JSON(okEnv(fiber.Map{"accounts": s.Collector.Accounts(c.Context())}))
+	m := fiber.Map{"accounts": s.Collector.Accounts(c.Context())}
+	if col := s.Collector; col.IsUserRoom {
+		// the room's "use my own AI accounts" switch (ownaccounts.go)
+		m["ownAccounts"], m["room"] = col.OwnAccounts(), col.RoomName
+	}
+	return c.JSON(okEnv(m))
 }
 
 func (s *Service) handleLogin(c fiber.Ctx) error {

@@ -85,6 +85,9 @@ type Collector struct {
 	// IsUserRoom marks a collector running inside a user room instance
 	// (--listen systemd), where un-overridden Claude spawns use claudeNew.
 	IsUserRoom bool
+	// RoomName and OwnAccountsPath (a room): this room's name and the list
+	// of rooms using their own AI accounts (ownaccounts.go).
+	RoomName, OwnAccountsPath string
 	// Channels reaches terminal and VS Code sessions that run `aiagent
 	// channel` (channels.go); nil, the default, leaves them read-only.
 	Channels *ChannelHub

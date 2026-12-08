@@ -87,7 +87,7 @@ Linux)
 	$s rm -rf /usr/local/lib/aiagent /usr/local/share/aiagent /etc/aiagent \
 		/run/aiagent-users /run/aiagent-tmux /run/aiagent-room /run/agent-box \
 		/run/aiagent-capture /run/aiagent-capture-box
-	$s rm -f /usr/local/sbin/aiagent-claude-token
+	$s rm -f /usr/local/sbin/aiagent-claude-token # before v1.25.0
 	# the copy of claude the rooms ran: only a plain file beside this user's own
 	if [ "$(id -u)" = 0 ] && [ -f /usr/local/bin/claude ] && [ ! -L /usr/local/bin/claude ] && [ -e "$home/.local/bin/claude" ]; then
 		rm -f /usr/local/bin/claude
