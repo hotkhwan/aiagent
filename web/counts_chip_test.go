@@ -28,12 +28,18 @@ function renderEnergy () { __renders++ }
 
 func runChipJS(t *testing.T, fns []string, body string, out interface{}) {
 	t.Helper()
+	runChipJSWith(t, chipJSStub, fns, body, out)
+}
+
+// runChipJSWith runs functions of app.js in node after the given stubs.
+func runChipJSWith(t *testing.T, stub string, fns []string, body string, out interface{}) {
+	t.Helper()
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node is not on PATH")
 	}
 	app := readWebFile(t, "app.js")
 	var src strings.Builder
-	src.WriteString(chipJSStub)
+	src.WriteString(stub)
 	for _, fn := range fns {
 		src.WriteString(jsFunc(t, app, fn))
 		src.WriteString("\n}\n")
