@@ -1248,6 +1248,7 @@ var EN = {
   'session ของงานรีวิวนี้ไม่ได้รันอยู่และเปิดต่อจากที่นี่ไม่ได้ ให้คัดลอกคำตอบไปวางใน session': 'the session of this review is not running and cannot be resumed from here; copy the reply and paste it into the session',
   'session ของเพื่อนร่วมทีมอ่านได้อย่างเดียว': 'a teammate\'s session can only be read',
   'session นี้เปิดอยู่ใน Claude Code อีกที่ (เทอร์มินัลหรือ VS Code) จึงทำต่อจากที่นี่ไม่ได้ ให้ปิดที่นั่นก่อน หรือส่งจากที่นั่น': 'the session is open in another Claude Code process (a terminal or VS Code), so it cannot be continued from here; close it there, or send from there',
+  'Claude Code ไม่ยอมเปิด session นี้ต่อ (เปิดให้ได้แค่สำเนาใหม่) และไม่พบ Claude Code ตัวอื่นในเครื่องนี้ที่เปิด session นี้อยู่ ยังไม่ได้ส่ง ลองส่งใหม่อีกครั้ง หรือคัดลอกข้อความแล้วกด + เปิด session เพื่อส่งเป็นงานใหม่จากเว็บ': 'Claude Code would not continue this session (it could only start a copy), and no other Claude Code on this machine has it open. Nothing was sent: try again, or copy the text and press + Open session to send it as new work from the web',
   'session นี้ไม่มีหน้าต่างที่เว็บเข้าถึงได้': 'this session has no window the web can reach',
   'session นี้ไม่มีโฟลเดอร์ให้เปิดต่อ': 'the session has no folder to resume in',
   'session ยังไม่พร้อมรับข้อความ น่าจะยังทำงานอยู่ ลองใหม่เมื่อว่าง': 'the session did not become ready to receive text — it is probably still working; try again when it is idle',

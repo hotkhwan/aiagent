@@ -506,11 +506,16 @@ func (c *Collector) SendReview(ctx context.Context, r *Review, reply string) (st
 	return r.SessionID, "relay " + relayName(short) + " (resume)", nil
 }
 
-// resolveSession accepts a full id or a unique prefix of a live session.
+// resolveSession accepts a full id or a unique prefix of a session a message
+// reaches as it is: a live one, or a background job the daemon keeps as done,
+// which `claude attach` wakes. Owner, 2026-12-08: a done job was taken for a
+// stopped session and woken with `claude --bg --resume`, which on a session
+// the daemon still lists only starts a copy, and the send then said the
+// session was open in another Claude Code.
 func (c *Collector) resolveSession(ctx context.Context, id string) (string, error) {
 	var hit string
 	for _, s := range c.Snapshot(ctx).Sessions {
-		if s.Live && strings.HasPrefix(s.SessionID, id) {
+		if s.reachable() && strings.HasPrefix(s.SessionID, id) {
 			if hit != "" {
 				return "", ErrConflict("รหัส session " + id + " ซ้ำกับ session อื่น")
 			}
