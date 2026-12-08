@@ -1476,7 +1476,7 @@ func TestAccountsFlow(t *testing.T) {
 			argv = strings.Join(c, " ")
 		}
 	}
-	if argv != "new-session -d -s aiagent-login-claude -x 220 -y 50 claude auth login --claudeai --email me@example.com" {
+	if argv != "new-session -d -s aiagent-login-claude -x 220 -y 50 claude auth login --claudeai --email me@example.com ; set-option -w remain-on-exit on" {
 		t.Fatalf("login argv = %q", argv)
 	}
 	if err := e.col.SubmitLoginCode(context.Background(), "claude", "abc; rm -rf /"); err == nil {

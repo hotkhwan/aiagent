@@ -78,6 +78,16 @@ func agyBin() string {
 	return findBin("agy")
 }
 
+// agyInstalled: AIAGENT_AGY is taken as given; otherwise agy must be on PATH
+// or in ~/.local/bin, where the box (agent-box.sh) looks for it too.
+func agyInstalled() bool {
+	if os.Getenv("AIAGENT_AGY") != "" {
+		return true
+	}
+	_, err := lookBin("agy")
+	return err == nil
+}
+
 func (c *Collector) loginArgv(provider, email string) (string, []string, error) {
 	switch provider {
 	case "claude":
@@ -98,6 +108,10 @@ func (c *Collector) loginArgv(provider, email string) (string, []string, error) 
 	case "agy":
 		if c.agySignedIn() {
 			return "", nil, ErrConflict("Antigravity login อยู่ ให้ logout ก่อนจึงใช้บัญชีอื่นได้")
+		}
+		// without it the pane ended at once and the web was told nothing
+		if !agyInstalled() {
+			return "", nil, &APIError{statusShown, "AIAGENT_CLI_MISSING", "ยังไม่ได้ติดตั้ง Antigravity CLI (agy) บนเครื่องนี้ ให้ admin ติดตั้งก่อน"}
 		}
 		if fileExists(agentBox) {
 			return agentBox, []string{"agy", "login"}, nil
@@ -250,6 +264,8 @@ func (c *Collector) agyAccount() Account {
 	a := Account{Provider: "agy", LoggedIn: c.agySignedIn()}
 	if a.LoggedIn {
 		a.Method = "Google"
+	} else if !agyInstalled() {
+		a.Detail = statusDetail(exec.ErrNotFound)
 	}
 	return a
 }
@@ -343,14 +359,16 @@ func (c *Collector) startLoginPane(ctx context.Context, provider, bin string, ar
 	if provider == "agy" {
 		width = "2000" // it breaks its link at the edge with real line ends
 	}
+	// remain-on-exit in the same tmux call: a CLI that ends at once (not
+	// installed, a bad flag) takes a new session away before a second call
+	// could set it, and the sign-in then had nothing to show
 	argv := append([]string{"new-session", "-d", "-s", name, "-x", width, "-y", "50", bin}, args...)
+	argv = append(argv, ";", "set-option", "-w", "remain-on-exit", "on")
 	if out, err := c.tmux(ctx, argv...); err != nil {
 		// tmux's own words say why (often: no server, and the service's sandbox
 		// may not create one; see packaging/aiagent-tmux@.service)
 		return nil, &APIError{statusShown, "AIAGENT_LOGIN_FAILED", "เริ่ม login ไม่สำเร็จ: " + err.Error() + " " + truncateRunes(Redact(strings.TrimSpace(out)), 200)}
 	}
-	// keep the pane after the CLI exits so its last words can be read
-	_, _ = c.tmux(ctx, "set-option", "-w", "-t", "="+name+":", "remain-on-exit", "on")
 	for i := 0; i < 30; i++ {
 		if f := c.loginFlow(ctx, provider); f != nil && (f.URL != "" || !f.Running) {
 			return f, nil
