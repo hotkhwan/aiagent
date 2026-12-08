@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"image/png"
 	"io"
 	"net/http/httptest"
@@ -39,6 +40,7 @@ func pairCall(t *testing.T, e *env, path, token, body, ip string) (int, string, 
 }
 
 type pairIssued struct {
+	ID        string `json:"id"`
 	Code      string `json:"code"`
 	ExpiresAt string `json:"expiresAt"`
 	QR        string `json:"qr"`
@@ -285,11 +287,24 @@ func TestPairFailedRedeemsAreRateLimited(t *testing.T) {
 
 func TestPairTableIsCapped(t *testing.T) {
 	e := newEnv(t)
+	e.svc.AllowSharedUsers = true // a user identity is minted here; the escape hatch keeps the test on that path
 	admin, _ := e.store.Enable("test")
+	now := time.Now()
+	e.svc.pair.now = func() time.Time { return now }
 	_, first := issuePair(t, e, admin)
+	// many tokens, so the global cap is reached before any token's own
+	var toks []string
+	for i := 0; i*pairMaxPerToken < pairMaxTickets; i++ {
+		_, tok, err := e.store.AddUser(fmt.Sprintf("u%d", i), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		toks = append(toks, tok)
+	}
 	var last string
 	for i := 0; i < pairMaxTickets; i++ {
-		_, last = issuePair(t, e, admin)
+		now = now.Add(time.Millisecond)
+		_, last = issuePair(t, e, toks[i/pairMaxPerToken])
 	}
 	e.svc.pair.mu.Lock()
 	n := len(e.svc.pair.tickets)
@@ -362,51 +377,97 @@ func TestPairIssueIsAnsweredHere(t *testing.T) {
 	}
 }
 
-// A code on the screen is a key to the token behind it. Only the newest one
-// for a token works: asking again (the dialog's "new code") ends the code
-// shown before, so a photo of an old screen opens nothing. Codes of other
-// tokens are not touched.
-func TestPairNewCodeEndsTheOldOne(t *testing.T) {
+// Two people signed in with the same token each open the phone dialog a few
+// seconds apart (2026-12-08): the second code must not end the first, or the
+// first person's phone is told its fresh code "was already used".
+func TestPairTwoBrowsersOfOneTokenBothPair(t *testing.T) {
 	e := newEnv(t)
-	e.svc.AllowSharedUsers = true // a user identity is minted here; the escape hatch keeps the test on that path
 	admin, _ := e.store.Enable("test")
-	_, user, _ := e.store.AddUser("nok", "")
-	_, old := issuePair(t, e, admin)
-	_, other := issuePair(t, e, user)
-	_, fresh := issuePair(t, e, admin)
-	if code, _, _ := redeem(t, e, old, "192.0.2.30"); code != 404 {
-		t.Fatalf("the replaced code still works: %d", code)
+	a, first := issuePair(t, e, admin)
+	b, second := issuePair(t, e, admin)
+	if a.ID == "" || b.ID == "" || a.ID == b.ID {
+		t.Fatalf("each code needs its own id: %q %q", a.ID, b.ID)
 	}
-	if code, _, body := redeem(t, e, fresh, "192.0.2.30"); code != 200 {
-		t.Fatalf("the new code: %d %s", code, body)
+	if code, _, body := redeem(t, e, second, "192.0.2.30"); code != 200 {
+		t.Fatalf("the second browser's code: %d %s", code, body)
+	}
+	if code, _, body := redeem(t, e, first, "192.0.2.31"); code != 200 {
+		t.Fatalf("the first browser's code was ended by the second: %d %s", code, body)
 	} else if id, ok := e.store.Identify(redeemedToken(t, body)); !ok || id.Role != RoleAdmin {
-		t.Fatalf("the new code paired %+v %v", id, ok)
-	}
-	if code, _, body := redeem(t, e, other, "192.0.2.30"); code != 200 {
-		t.Fatalf("another token's code was ended: %d %s", code, body)
-	} else if id, ok := e.store.Identify(redeemedToken(t, body)); !ok || id.Role != RoleUser {
-		t.Fatalf("the other code paired %+v %v", id, ok)
+		t.Fatalf("the first code paired %+v %v", id, ok)
 	}
 }
 
-// Closing the dialog ends the code it showed; nobody else's.
-func TestPairCancelEndsTheCallersCode(t *testing.T) {
+// One token holds at most pairMaxPerToken live codes: asking for more drops
+// that token's oldest, and leaves other tokens' codes alone.
+func TestPairCodesPerTokenAreCapped(t *testing.T) {
 	e := newEnv(t)
 	e.svc.AllowSharedUsers = true // a user identity is minted here; the escape hatch keeps the test on that path
 	admin, _ := e.store.Enable("test")
 	_, user, _ := e.store.AddUser("nok", "")
-	_, mine := issuePair(t, e, admin)
-	_, theirs := issuePair(t, e, user)
-	if code, _, body := pairCall(t, e, "/aiagent/api/connect/pair/cancel", admin, "{}", ""); code != 200 {
+	now := time.Now()
+	e.svc.pair.now = func() time.Time { return now }
+	_, other := issuePair(t, e, user)
+	var tickets []string
+	for i := 0; i < pairMaxPerToken+1; i++ {
+		now = now.Add(time.Second)
+		_, tk := issuePair(t, e, admin)
+		tickets = append(tickets, tk)
+	}
+	if code, _, _ := redeem(t, e, tickets[0], "192.0.2.32"); code != 404 {
+		t.Fatalf("the token's oldest code outlived the cap: %d", code)
+	}
+	for i, tk := range tickets[1:] {
+		if code, _, body := redeem(t, e, tk, "192.0.2.32"); code != 200 {
+			t.Fatalf("code %d of the token: %d %s", i+1, code, body)
+		}
+	}
+	if code, _, _ := redeem(t, e, other, "192.0.2.32"); code != 200 {
+		t.Fatalf("another token's code was dropped: %d", code)
+	}
+}
+
+func cancelPair(t *testing.T, e *env, token, id string) (int, string) {
+	t.Helper()
+	code, cc, body := pairCall(t, e, "/aiagent/api/connect/pair/cancel", token, `{"id":"`+id+`"}`, "")
+	if code == 200 && !strings.Contains(cc, "no-store") {
+		t.Fatalf("cancel cache-control %q", cc)
+	}
+	return code, body
+}
+
+// Closing the dialog ends the code that dialog showed, and nothing else: not
+// another browser's code of the same token, not another token's code.
+func TestPairCancelEndsOnlyThatCode(t *testing.T) {
+	e := newEnv(t)
+	e.svc.AllowSharedUsers = true // a user identity is minted here; the escape hatch keeps the test on that path
+	admin, _ := e.store.Enable("test")
+	_, user, _ := e.store.AddUser("nok", "")
+	mine, mineT := issuePair(t, e, admin)
+	_, sameTokenT := issuePair(t, e, admin)
+	theirs, theirsT := issuePair(t, e, user)
+	if code, body := cancelPair(t, e, admin, mine.ID); code != 200 {
 		t.Fatalf("cancel: %d %s", code, body)
 	}
-	if code, _, _ := pairCall(t, e, "/aiagent/api/connect/pair/cancel", "", "{}", ""); code == 200 {
+	// a token cannot end a code it did not ask for
+	if code, body := cancelPair(t, e, admin, theirs.ID); code != 200 {
+		t.Fatalf("cancel of another token's id: %d %s", code, body)
+	}
+	if code, _ := cancelPair(t, e, "", mine.ID); code == 200 {
 		t.Fatal("cancel without a token was answered")
 	}
-	if code, _, _ := redeem(t, e, mine, "192.0.2.31"); code != 404 {
+	for _, bad := range []string{"", "nope", strings.Repeat("g", 64)} {
+		if code, _ := cancelPair(t, e, admin, bad); code != 400 {
+			t.Errorf("cancel with id %q: %d", bad, code)
+		}
+	}
+	if code, _, _ := redeem(t, e, mineT, "192.0.2.33"); code != 404 {
 		t.Fatalf("a cancelled code still works: %d", code)
 	}
-	if code, _, _ := redeem(t, e, theirs, "192.0.2.31"); code != 200 {
+	if code, _, _ := redeem(t, e, sameTokenT, "192.0.2.33"); code != 200 {
+		t.Fatalf("cancel ended another browser's code of the same token: %d", code)
+	}
+	if code, _, _ := redeem(t, e, theirsT, "192.0.2.33"); code != 200 {
 		t.Fatalf("cancel ended another token's code: %d", code)
 	}
 }

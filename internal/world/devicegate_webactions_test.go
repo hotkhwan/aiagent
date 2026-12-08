@@ -14,7 +14,7 @@ func TestAdminPhoneMayUseAgentActionsButNotMachineSettings(t *testing.T) {
 	if _, err := e.store.Enable("test"); err != nil {
 		t.Fatal(err)
 	}
-	_, phone, err := e.store.AddDevice(Identity{Role: RoleAdmin}, "AdminPhone")
+	_, phone, err := e.store.AddDevice(Identity{Role: RoleAdmin}, DeviceInfo{Name: "AdminPhone"})
 	if err != nil {
 		t.Fatal(err)
 	}

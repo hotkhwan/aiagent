@@ -16,6 +16,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/gofiber/fiber/v3"
 )
@@ -36,6 +38,12 @@ type DeviceToken struct {
 	Name   string `json:"name"`
 	Hash   string `json:"hash"`
 	UserID string `json:"userId,omitempty"`
+	// Platform, Model and PairedFrom tell the owner which phone this is:
+	// what the app said when it paired (sanitized, deviceInfo) and the
+	// client address it paired from. Records older than these have none.
+	Platform   string `json:"platform,omitempty"`
+	Model      string `json:"model,omitempty"`
+	PairedFrom string `json:"pairedFrom,omitempty"`
 	// ParentID is the phone that signed this one in (a browser approved by
 	// QR, loginqr.go). It works only while that phone does.
 	ParentID  string    `json:"parentId,omitempty"`
@@ -74,14 +82,89 @@ func hasDevice(ds []DeviceToken, id string) bool {
 	return false
 }
 
+// DeviceInfo is what a device says about itself when it pairs, and where
+// from. It is free text from the caller: AddDevice cleans it before it is
+// kept or shown.
+type DeviceInfo struct {
+	Name, Platform, Model, PairedFrom string
+}
+
+const (
+	maxDeviceName  = 40 // runes
+	maxDeviceModel = 60
+	maxDeviceAddr  = 64
+)
+
+// devicePlatforms are the platforms a device may name; "web" is set only by
+// this server (a browser signed in by QR, loginqr.go).
+var devicePlatforms = map[string]bool{"ios": true, "android": true}
+
+// deviceText makes caller text safe to show another person as plain text:
+// no control characters, no bidi controls that could reorder or hide what
+// is shown, no line breaks, valid UTF-8, trimmed and at most max runes.
+func deviceText(s string, max int) string {
+	var b strings.Builder
+	n := 0
+	for _, r := range strings.TrimSpace(s) {
+		if r == utf8.RuneError || unicode.IsControl(r) || isBidiControl(r) || r == '\u2028' || r == '\u2029' {
+			continue
+		}
+		if n == max {
+			break
+		}
+		b.WriteRune(r)
+		n++
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func isBidiControl(r rune) bool {
+	switch {
+	case r == '\u061c', r == '\u200e', r == '\u200f':
+		return true
+	case r >= '\u202a' && r <= '\u202e':
+		return true
+	case r >= '\u2066' && r <= '\u2069':
+		return true
+	}
+	return false
+}
+
+// clean is info as it may be kept: sanitized, the platform from the list or
+// none, and a name always there (the model, else "Phone").
+func (info DeviceInfo) clean(platforms map[string]bool) DeviceInfo {
+	out := DeviceInfo{
+		Name:       deviceText(info.Name, maxDeviceName),
+		Model:      deviceText(info.Model, maxDeviceModel),
+		PairedFrom: deviceText(info.PairedFrom, maxDeviceAddr),
+	}
+	if p := strings.ToLower(strings.TrimSpace(info.Platform)); platforms[p] {
+		out.Platform = p
+	}
+	if out.Name == "" {
+		out.Name = deviceText(out.Model, maxDeviceName)
+	}
+	if out.Name == "" {
+		out.Name = "Phone"
+	}
+	return out
+}
+
 // AddDevice mints a token for a phone with the scope of id and returns it once.
 // When id is itself a device, the new one is tied to it (to the phone at the
 // root, so a chain never grows): revoking that phone ends this one too.
-func (s *Store) AddDevice(id Identity, name string) (DeviceToken, string, error) {
-	name = strings.TrimSpace(name)
-	if !userNameRE.MatchString(name) {
-		name = "Phone"
-	}
+func (s *Store) AddDevice(id Identity, info DeviceInfo) (DeviceToken, string, error) {
+	return s.addDevice(id, info.clean(devicePlatforms))
+}
+
+// addWebDevice is AddDevice for a browser this server signed in: its
+// platform is "web", which no app may claim.
+func (s *Store) addWebDevice(id Identity, info DeviceInfo) (DeviceToken, string, error) {
+	info.Platform = "web"
+	return s.addDevice(id, info.clean(map[string]bool{"web": true}))
+}
+
+func (s *Store) addDevice(id Identity, info DeviceInfo) (DeviceToken, string, error) {
 	tokensMu.Lock()
 	defer tokensMu.Unlock()
 	st, err := s.Load()
@@ -110,7 +193,10 @@ func (s *Store) AddDevice(id Identity, name string) (DeviceToken, string, error)
 		return DeviceToken{}, "", err
 	}
 	sum := sha256.Sum256([]byte(token))
-	d := DeviceToken{ID: hex.EncodeToString(raw[:]), Name: name, Hash: hex.EncodeToString(sum[:]), CreatedAt: time.Now().UTC()}
+	d := DeviceToken{
+		ID: hex.EncodeToString(raw[:]), Name: info.Name, Hash: hex.EncodeToString(sum[:]), CreatedAt: time.Now().UTC(),
+		Platform: info.Platform, Model: info.Model, PairedFrom: info.PairedFrom,
+	}
 	if id.Role == RoleUser {
 		d.UserID = id.UserID
 	}
@@ -231,7 +317,10 @@ func (s *Service) handleDeviceList(c fiber.Ctx) error {
 		if d.UserID != "" {
 			owner = names[d.UserID]
 		}
-		row := fiber.Map{"id": d.ID, "name": d.Name, "owner": owner, "createdAt": d.CreatedAt.UTC().Format(time.RFC3339), "current": d.ID == me.DeviceID}
+		row := fiber.Map{
+			"id": d.ID, "name": d.Name, "owner": owner, "createdAt": d.CreatedAt.UTC().Format(time.RFC3339), "current": d.ID == me.DeviceID,
+			"platform": d.Platform, "model": d.Model, "pairedFrom": d.PairedFrom,
+		}
 		if d.ParentID != "" {
 			row["via"] = d.ParentID
 		}

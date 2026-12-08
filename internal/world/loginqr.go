@@ -222,27 +222,70 @@ const (
 	pollApproved
 )
 
-// collect answers one poll. An approved request is removed in the same step,
-// so two polls never both collect.
-func (l *loginQRState) collect(id, nonce string, now time.Time) (pollResult, [32]byte) {
+// collect answers one poll, with the request when it is approved. An
+// approved request is removed in the same step, so two polls never both
+// collect.
+func (l *loginQRState) collect(id, nonce string, now time.Time) (pollResult, loginReq) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	r, ok := l.reqs[id]
 	if !ok {
-		return pollInvalid, [32]byte{}
+		return pollInvalid, loginReq{}
 	}
 	if !sumEqual(r.nonce, sha256.Sum256([]byte(nonce))) {
-		return pollInvalid, [32]byte{}
+		return pollInvalid, loginReq{}
 	}
 	if !now.Before(r.expires) {
 		delete(l.reqs, id)
-		return pollInvalid, [32]byte{}
+		return pollInvalid, loginReq{}
 	}
 	if !r.approved {
-		return pollPending, [32]byte{}
+		return pollPending, loginReq{}
 	}
 	delete(l.reqs, id)
-	return pollApproved, r.approver
+	return pollApproved, *r
+}
+
+// browserLabel is a short description of a browser from its User-Agent,
+// such as "Chrome on macOS", for the device list. Only known words are
+// picked out, so nothing the caller wrote is shown as it is.
+func browserLabel(ua string) string {
+	has := func(s string) bool { return strings.Contains(ua, s) }
+	browser := ""
+	switch {
+	case has("Edg/") || has("EdgA/") || has("EdgiOS/"):
+		browser = "Edge"
+	case has("OPR/") || has("Opera"):
+		browser = "Opera"
+	case has("Firefox/") || has("FxiOS/"):
+		browser = "Firefox"
+	case has("Chrome/") || has("CriOS/") || has("Chromium/"):
+		browser = "Chrome"
+	case has("Safari/"):
+		browser = "Safari"
+	}
+	if browser == "" {
+		return "Browser"
+	}
+	system := ""
+	switch {
+	case has("iPhone") || has("iPad") || has("iPod"):
+		system = "iOS"
+	case has("Android"):
+		system = "Android"
+	case has("CrOS"):
+		system = "ChromeOS"
+	case has("Windows"):
+		system = "Windows"
+	case has("Macintosh") || has("Mac OS X"):
+		system = "macOS"
+	case has("Linux"):
+		system = "Linux"
+	}
+	if system == "" {
+		return browser
+	}
+	return browser + " on " + system
 }
 
 // userAgent is a browser's own description, cut to printable ASCII so it can
@@ -331,7 +374,7 @@ func (s *Service) handleLoginQRPoll(c fiber.Ctx) error {
 		s.loginQR.failed(addr, now)
 		return loginInvalidReply(c)
 	}
-	res, approver := s.loginQR.collect(id, nonce, now)
+	res, req := s.loginQR.collect(id, nonce, now)
 	switch res {
 	case pollPending:
 		return c.JSON(okEnv(fiber.Map{"status": "pending"}))
@@ -340,7 +383,7 @@ func (s *Service) handleLoginQRPoll(c fiber.Ctx) error {
 		return loginInvalidReply(c)
 	}
 	// the approver is named again now: a token revoked since opens nothing
-	who, ok := s.Store.IdentifyHash(approver)
+	who, ok := s.Store.IdentifyHash(req.approver)
 	if !ok {
 		_ = s.auditLoginQR(addr, "", "denied")
 		return loginInvalidReply(c)
@@ -353,7 +396,7 @@ func (s *Service) handleLoginQRPoll(c fiber.Ctx) error {
 	if err := s.auditLoginQR(addr, who.Name, "ok"); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(failEnv("AIAGENT_AUDIT_FAILED", "audit log unavailable — action not performed"))
 	}
-	_, token, err := s.Store.AddDevice(who, loginQRDeviceName)
+	_, token, err := s.Store.addWebDevice(who, DeviceInfo{Name: loginQRDeviceName, Model: browserLabel(req.agent), PairedFrom: addr})
 	if err != nil {
 		return s.fail(c, err)
 	}

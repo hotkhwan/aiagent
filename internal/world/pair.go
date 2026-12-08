@@ -3,9 +3,10 @@
 // Pairing codes: how the phone app gets a token without the token ever being
 // drawn on the screen.
 //
-//	POST /aiagent/api/connect/pair  token — {origin} → {code, expiresAt, qr}
+//	POST /aiagent/api/connect/pair         token — {origin} → {id, code, expiresAt, qr}
+//	POST /aiagent/api/connect/pair/cancel  token — {id} ends that one code
 //	(redeeming a code gives the phone its own token with the page's scope)
-//	POST /aiagent/pair              no token — {code: "pair_…"} → {token}
+//	POST /aiagent/pair              no token — {code: "pair_…", name?, platform?, model?} → {token}
 //
 // The page asks for a code; the QR holds only a one-time ticket and this
 // server's address:
@@ -26,7 +27,9 @@ package world
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"net/url"
 	"regexp"
@@ -42,12 +45,16 @@ import (
 const (
 	pairTTL           = 10 * time.Minute
 	pairMaxTickets    = 50
+	pairMaxPerToken   = 5
 	pairMaxFailures   = 10
 	pairFailureWindow = time.Minute
 	pairPrefix        = "pair_"
 )
 
-var pairCodeRE = regexp.MustCompile(`^pair_[A-Za-z0-9_-]{43}$`)
+var (
+	pairCodeRE = regexp.MustCompile(`^pair_[A-Za-z0-9_-]{43}$`)
+	pairIDRE   = regexp.MustCompile(`^[0-9a-f]{64}$`)
+)
 
 type pairTicket struct {
 	token   string
@@ -69,11 +76,15 @@ func (p *pairState) clock() time.Time {
 	return time.Now()
 }
 
-// issue stores a new ticket for token and returns it.
-func (p *pairState) issue(token string, now time.Time) (string, time.Time, error) {
+// issue stores a new ticket for token and returns it with its id (the hex
+// SHA-256 of the ticket: it names the code to cancel and opens nothing).
+// Several codes of one token live side by side, so two browsers signed in
+// with the same token each pair their own phone; a token holds at most
+// pairMaxPerToken, and its oldest goes first.
+func (p *pairState) issue(token string, now time.Time) (string, string, time.Time, error) {
 	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {
-		return "", time.Time{}, err
+		return "", "", time.Time{}, err
 	}
 	ticket := pairPrefix + base64.RawURLEncoding.EncodeToString(raw[:])
 	expires := now.Add(pairTTL)
@@ -82,35 +93,45 @@ func (p *pairState) issue(token string, now time.Time) (string, time.Time, error
 	if p.tickets == nil {
 		p.tickets = map[[32]byte]pairTicket{}
 	}
+	mine := 0
 	for k, v := range p.tickets {
-		// only the newest code for a token works: an old screen opens nothing
-		if !now.Before(v.expires) || v.token == token {
+		if !now.Before(v.expires) {
 			delete(p.tickets, k)
+		} else if v.token == token {
+			mine++
 		}
+	}
+	for ; mine >= pairMaxPerToken; mine-- {
+		p.dropOldest(func(v pairTicket) bool { return v.token == token })
 	}
 	for len(p.tickets) >= pairMaxTickets {
-		// every ticket lives as long, so the one that ends first is the oldest
-		var oldest [32]byte
-		var at time.Time
-		for k, v := range p.tickets {
-			if at.IsZero() || v.expires.Before(at) {
-				oldest, at = k, v.expires
-			}
-		}
-		delete(p.tickets, oldest)
+		p.dropOldest(func(pairTicket) bool { return true })
 	}
-	p.tickets[sha256.Sum256([]byte(ticket))] = pairTicket{token: token, expires: expires}
-	return ticket, expires, nil
+	sum := sha256.Sum256([]byte(ticket))
+	p.tickets[sum] = pairTicket{token: token, expires: expires}
+	return ticket, hex.EncodeToString(sum[:]), expires, nil
 }
 
-// cancel ends every code issued for token.
-func (p *pairState) cancel(token string) {
+// dropOldest removes the oldest ticket that match accepts. Every ticket lives
+// as long, so the one that ends first is the oldest. p.mu is held.
+func (p *pairState) dropOldest(match func(pairTicket) bool) {
+	var oldest [32]byte
+	var at time.Time
+	for k, v := range p.tickets {
+		if match(v) && (at.IsZero() || v.expires.Before(at)) {
+			oldest, at = k, v.expires
+		}
+	}
+	delete(p.tickets, oldest)
+}
+
+// cancel ends the code named id, only if token asked for it: a caller ends
+// its own dialog's code, never another browser's or another token's.
+func (p *pairState) cancel(token string, id [32]byte) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for k, v := range p.tickets {
-		if v.token == token {
-			delete(p.tickets, k)
-		}
+	if v, ok := p.tickets[id]; ok && subtle.ConstantTimeCompare([]byte(v.token), []byte(token)) == 1 {
+		delete(p.tickets, id)
 	}
 }
 
@@ -187,7 +208,7 @@ func (s *Service) handleConnectPair(c fiber.Ctx) error {
 	}
 	// the header points into a reused buffer; the ticket outlives the request
 	token := strings.Clone(c.Get(TokenHeader))
-	ticket, expires, err := s.pair.issue(token, s.pair.clock())
+	ticket, id, expires, err := s.pair.issue(token, s.pair.clock())
 	if err != nil {
 		return s.fail(c, err)
 	}
@@ -201,17 +222,30 @@ func (s *Service) handleConnectPair(c fiber.Ctx) error {
 	}
 	img.Scale = 6
 	return c.JSON(okEnv(fiber.Map{
+		"id":        id,
 		"code":      code,
 		"expiresAt": expires.UTC().Format(time.RFC3339),
 		"qr":        "data:image/png;base64," + base64.StdEncoding.EncodeToString(img.PNG()),
 	}))
 }
 
-// handleConnectPairCancel ends the caller's code when the dialog closes, so a
+// handleConnectPairCancel ends the code a dialog showed when it closes, so a
 // code left on a screen or in a photo does not stay a key for ten minutes.
+// The body names the code by the id the issue answered with; a code of
+// another token is left alone, with the same answer.
 func (s *Service) handleConnectPairCancel(c fiber.Ctx) error {
 	c.Set("Cache-Control", "no-store")
-	s.pair.cancel(c.Get(TokenHeader))
+	var body struct {
+		ID string `json:"id"`
+	}
+	if json.Unmarshal(c.Body(), &body) != nil || !pairIDRE.MatchString(body.ID) {
+		return s.fail(c, ErrBadRequest(`expected {"id": "<the code's id>"}`))
+	}
+	var id [32]byte
+	if _, err := hex.Decode(id[:], []byte(body.ID)); err != nil {
+		return s.fail(c, ErrBadRequest(`expected {"id": "<the code's id>"}`))
+	}
+	s.pair.cancel(c.Get(TokenHeader), id)
 	return c.JSON(okEnv(fiber.Map{}))
 }
 
@@ -240,8 +274,11 @@ func (s *Service) handlePairRedeem(c fiber.Ctx) error {
 	}
 	var body struct {
 		Code string `json:"code"`
-		// Name labels the phone in the device list; optional.
-		Name string `json:"name"`
+		// Name, Platform and Model label the phone in the device list; all
+		// optional, free text, cleaned by AddDevice.
+		Name     string `json:"name"`
+		Platform string `json:"platform"`
+		Model    string `json:"model"`
 	}
 	if json.Unmarshal(c.Body(), &body) != nil || !pairCodeRE.MatchString(body.Code) {
 		return miss()
@@ -266,7 +303,7 @@ func (s *Service) handlePairRedeem(c fiber.Ctx) error {
 	}
 	// the phone gets a token of its own with the page's scope, never the
 	// page's token: a lost phone is then one revoke (devices.go)
-	_, phone, err := s.Store.AddDevice(page, body.Name)
+	_, phone, err := s.Store.AddDevice(page, DeviceInfo{Name: body.Name, Platform: body.Platform, Model: body.Model, PairedFrom: ip})
 	if err != nil {
 		return s.fail(c, err)
 	}
@@ -312,7 +349,7 @@ func (s *Service) handleTokenPair(c fiber.Ctx) error {
 			return c.Status(fiber.StatusInternalServerError).JSON(failEnv("AIAGENT_AUDIT_FAILED", "เขียนบันทึก audit ไม่ได้ จึงไม่ได้ทำคำสั่งนี้"))
 		}
 	}
-	ticket, expires, err := s.pair.issue(strings.Clone(body.Token), s.pair.clock())
+	ticket, ticketID, expires, err := s.pair.issue(strings.Clone(body.Token), s.pair.clock())
 	if err != nil {
 		return s.fail(c, err)
 	}
@@ -326,6 +363,7 @@ func (s *Service) handleTokenPair(c fiber.Ctx) error {
 	}
 	img.Scale = 6
 	return c.JSON(okEnv(fiber.Map{
+		"id":        ticketID,
 		"code":      code,
 		"expiresAt": expires.UTC().Format(time.RFC3339),
 		"qr":        "data:image/png;base64," + base64.StdEncoding.EncodeToString(img.PNG()),
