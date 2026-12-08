@@ -4659,8 +4659,16 @@ async function sendReach (text, targets, id) {
     await act('/sessions/' + encodeURIComponent(target.sessionId) + '/message', { message: text, sendId: newSendId() }, () => tr('ส่งคำสั่งให้ ') + target.displayName + tr(' แล้ว'))
   })
 }
+// Ends the code this dialog showed, by the id its issue answered with: never
+// another browser's code, even one signed in with the same token.
+function cancelPairCode (id = st.pairId) {
+  if (id === st.pairId) st.pairId = ''
+  if (id) api('/connect/pair/cancel', { method: 'POST', body: { id } }).catch(() => {})
+}
 async function drawPair () {
   clearInterval(st.pairTimer)
+  // "new code" replaces the one on screen: that one ends now
+  cancelPairCode()
   const seq = st.pairSeq = (st.pairSeq || 0) + 1
   const box = $('connectBody')
   const again = h('button', { type: 'button', class: 'ghost', onclick: () => drawPair() }, tr('รหัสใหม่'))
@@ -4672,8 +4680,9 @@ async function drawPair () {
     if (seq === st.pairSeq) box.replaceChildren(h('p', { class: 'note' }, tr('สร้างรหัสไม่ได้: ') + e.message), again)
     return
   }
-  // a newer request, or a closed dialog, owns the box now
-  if (seq !== st.pairSeq || !$('connectDlg').open) return
+  // a newer request, or a closed dialog, owns the box now: this code is shown nowhere
+  if (seq !== st.pairSeq || !$('connectDlg').open) { cancelPairCode(p.id); return }
+  st.pairId = p.id
   // never count past ten minutes, even if this computer's clock runs behind
   const ends = Math.min(Date.parse(p.expiresAt), Date.now() + 10 * 60 * 1000)
   const img = h('img', { src: p.qr, alt: tr('QR รหัสจับคู่แอป'), class: 'connectQR' })
@@ -4699,6 +4708,14 @@ async function drawPair () {
   tick()
   if (Date.now() < ends) st.pairTimer = setInterval(tick, 1000)
   drawDevices(box)
+}
+// The icon and its name for a device's platform (devices.go): what the app
+// said it runs on, "web" for a browser signed in by QR.
+function deviceIcon (platform) {
+  if (platform === 'ios') return { icon: '🍎', label: 'iOS' }
+  if (platform === 'android') return { icon: '🤖', label: 'Android' }
+  if (platform === 'web') return { icon: '🌐', label: tr('เว็บ') }
+  return { icon: '📱', label: tr('ไม่ทราบ') }
 }
 // The paired phones in this page's scope, each with its own token (the list
 // carries none), and a way to end one: a lost phone costs one revoke. The
@@ -4728,9 +4745,14 @@ async function drawDevices (box) {
         list = list.filter(x => x.id !== d.id)
         fill()
       })
+      // a device's name and model are text its app sent: text nodes only (h)
+      const p = deviceIcon(d.platform)
       return h('div', { class: 'accRow deviceRow' },
-        h('span', null, d.name + ' · ' + d.owner + (d.current ? ' (' + tr('เครื่องนี้') + ')' : ''),
-          h('br'), h('small', null, tr('จับคู่เมื่อ ') + new Date(d.createdAt).toLocaleString())),
+        h('span', null,
+          h('span', { class: 'deviceIcon', title: p.label, 'aria-label': p.label, role: 'img' }, p.icon), ' ',
+          h('b', null, d.name), d.current ? ' (' + tr('เครื่องนี้') + ')' : '',
+          h('br'), h('small', null, [d.model, tr('เจ้าของ') + ': ' + d.owner].filter(Boolean).join(' · ')),
+          h('br'), h('small', null, tr('จับคู่เมื่อ ') + new Date(d.createdAt).toLocaleString() + (d.pairedFrom ? tr(' · จาก ') + d.pairedFrom : ''))),
         revoke)
     }))
   }
@@ -4747,7 +4769,7 @@ async function drawDevices (box) {
 $('connectDlg').addEventListener('close', () => {
   clearInterval(st.pairTimer)
   // the code on screen is a key to this page's token: end it with the dialog
-  api('/connect/pair/cancel', { method: 'POST' }).catch(() => {})
+  cancelPairCode()
   st.pairSeq = (st.pairSeq || 0) + 1
   $('connectBody').replaceChildren()
   $('connectReach').replaceChildren()

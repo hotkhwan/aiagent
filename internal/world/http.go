@@ -21,7 +21,7 @@
 //	                                   (agcmd dispatch, or relay for own bg sessions)
 //	POST /aiagent/api/sessions/:id/keys     token — {key: "Up"} one key on a menu the screen shows (keys.go)
 //	POST /aiagent/api/connect/pair     token — {origin} → one-time pairing code + QR for the phone app (pair.go)
-//	POST /aiagent/api/connect/pair/cancel token — ends the caller's pairing codes (pair.go)
+//	POST /aiagent/api/connect/pair/cancel token — ends one of the caller's pairing codes, by id (pair.go)
 //	GET  /aiagent/api/connect/devices     token — paired phones in the caller's scope (devices.go)
 //	POST /aiagent/api/connect/devices/:id/revoke token — end one paired phone (devices.go)
 //	POST /aiagent/pair                 no token — {code} → the token, once, within 10 minutes (pair.go)

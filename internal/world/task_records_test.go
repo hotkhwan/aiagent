@@ -494,12 +494,12 @@ func TestBriefReadableFromAdminPhoneOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, adminPhone, err := e.store.AddDevice(Identity{Role: RoleAdmin}, "AdminPhone")
+	_, adminPhone, err := e.store.AddDevice(Identity{Role: RoleAdmin}, DeviceInfo{Name: "AdminPhone"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	u, _, _ := e.store.AddUser("anna", "")
-	_, userPhone, err := e.store.AddDevice(Identity{Role: RoleUser, Name: u.Name, OSUser: u.OSUser, UserID: u.ID}, "AnnaPhone")
+	_, userPhone, err := e.store.AddDevice(Identity{Role: RoleUser, Name: u.Name, OSUser: u.OSUser, UserID: u.ID}, DeviceInfo{Name: "AnnaPhone"})
 	if err != nil {
 		t.Fatal(err)
 	}
