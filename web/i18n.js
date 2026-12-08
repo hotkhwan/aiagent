@@ -1550,6 +1550,22 @@ var EN = {
   'ห้องนี้ใช้บัญชี Claude ของ root อยู่ ไม่ต้อง login · เปิด "ใช้บัญชี AI ของตัวเอง" เพื่อใช้บัญชีของคุณเอง': 'This room runs on root\'s Claude account; no sign-in needed · turn on "Use my own AI accounts" to use your own',
   'รอบัญชี Claude ของ root: root ยังไม่ได้ login Claude บนเครื่องนี้ หรือยังส่งต่อมาไม่ถึง (ไม่เกิน 1 นาที)': 'Waiting for root\'s Claude account: root has not signed in to Claude on this machine, or it has not reached this room yet (up to 1 minute)',
   'บัญชีนี้ของ root ส่งต่อให้ห้องไม่ได้ ห้องต้อง login เอง': 'root\'s sign-in for this cannot be handed to rooms; sign in here',
+  'ปิดอยู่: ห้องนี้ใช้บัญชี Claude ของ root และ OpenAI API key ที่ admin ตั้งให้ Codex โดยไม่ต้อง login · Antigravity ของ root ส่งต่อให้ห้องไม่ได้ ห้องต้อง login เอง': 'Off: this room uses root\'s Claude account and the OpenAI API key the admin set for Codex, with no sign-in · root\'s Antigravity cannot be handed to rooms; sign in here',
+  'ห้องนี้ใช้ OpenAI API key ที่ admin ตั้งไว้ให้ห้อง ไม่ต้อง login · เปิด "ใช้บัญชี AI ของตัวเอง" เพื่อใช้บัญชีของคุณเอง': 'This room uses the OpenAI API key the admin set for rooms; no sign-in needed · turn on "Use my own AI accounts" to use your own',
+  'รอ API key ของ Codex: admin ยังไม่ได้ตั้ง OpenAI API key ให้ห้อง หรือยังส่งต่อมาไม่ถึง (ไม่เกิน 1 นาที)': 'Waiting for Codex\'s API key: the admin has not set an OpenAI API key for rooms, or it has not reached this room yet (up to 1 minute)',
+  'ลบ API key แล้ว': 'API key removed',
+  'บันทึก API key แล้ว — ห้องจะได้รับภายใน 1 นาที': 'API key saved — rooms get it within 1 minute',
+  'ลบ API key ของ Codex': 'Remove Codex\'s API key',
+  'ห้องที่ใช้บัญชีของ root จะใช้ Codex ไม่ได้จนกว่าจะตั้ง key ใหม่': 'Rooms on root\'s accounts cannot use Codex until a new key is set',
+  'API key สำหรับห้อง': 'API key for rooms',
+  'ตั้งไว้แล้ว': 'Set',
+  'ห้องที่ใช้บัญชีของ root จะใช้ Codex ด้วย OpenAI API key นี้ (คิดเงินตามการใช้ API) · Codex ของ root เองยังใช้ login ด้านบนเหมือนเดิม · key จะไม่ถูกแสดงอีก': 'Rooms on root\'s accounts use Codex with this OpenAI API key (billed per API use) · root\'s own Codex keeps the sign-in above · the key is never shown again',
+  'เปลี่ยน key': 'Change key',
+  'บันทึก key': 'Save key',
+  'ลบ key': 'Remove key',
+  'Antigravity เก็บ refresh token ของบัญชี Google ไว้ในไฟล์ login ถ้าส่งต่อ ห้องจะได้สิทธิ์บัญชี Google ของ root ไปใช้ได้ไม่มีกำหนด และยังไม่ได้พิสูจน์ว่า agy ใช้ access token อย่างเดียวได้ ห้องจึงต้อง login เอง': 'Antigravity keeps the Google account\'s refresh token in its sign-in file; handed on, a room could use root\'s Google account with no end date, and agy was not shown to work with an access token alone, so rooms sign in themselves',
+  'ไม่ใช่ OpenAI API key (ขึ้นต้นด้วย sk-)': 'Not an OpenAI API key (starts with sk-)',
+  'ใช้ได้เฉพาะเครื่องหลักที่เปิดห้องแยกตามผู้ใช้ (--os-users)': 'Only on the main service of a machine with per-user rooms (--os-users)',
 }
 
 // English first; a Thai, Japanese or Russian browser gets its own language. A

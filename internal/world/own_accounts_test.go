@@ -152,10 +152,18 @@ func TestRoomAccountsFollowTheOwnAccountsSwitch(t *testing.T) {
 	if a := accountOf(accs, "claude"); !a.Shared || a.Inherit != InheritRoot {
 		t.Fatalf("switch off: claude = %+v, want root's account", a)
 	}
-	for _, p := range []string{"codex", "agy"} {
-		if a := accountOf(accs, p); a.Inherit != InheritUnavailable {
-			t.Fatalf("switch off: %s = %+v, want inherit unavailable", p, a)
-		}
+	if a := accountOf(accs, "codex"); a.Shared || a.Inherit != InheritWaiting {
+		t.Fatalf("no key from root yet: codex = %+v, want waiting", a)
+	}
+	if err := ApplyRoomCodex(e.home, true, rootCodexKey); err != nil {
+		t.Fatal(err)
+	}
+	accs = e.col.Accounts(context.Background())
+	if a := accountOf(accs, "codex"); !a.Shared || a.Inherit != InheritRoot {
+		t.Fatalf("switch off: codex = %+v, want root's API key", a)
+	}
+	if a := accountOf(accs, "agy"); a.Inherit != InheritUnavailable || a.InheritNote == "" {
+		t.Fatalf("switch off: agy = %+v, want inherit unavailable with a reason", a)
 	}
 	if e.col.OwnAccounts() {
 		t.Fatal("switch off read as on")
@@ -203,7 +211,14 @@ func TestRoomAccountsNeverCarryRootsToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(b), "root-access") || strings.Contains(string(b), "root-refresh") {
+	if err := ApplyRoomCodex(e.home, true, rootCodexKey); err != nil {
+		t.Fatal(err)
+	}
+	b, err = json.Marshal(e.col.Accounts(context.Background()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "root-access") || strings.Contains(string(b), "root-refresh") || strings.Contains(string(b), "ROOTKEY") {
 		t.Fatalf("accounts carry root's token: %s", b)
 	}
 	e2, _, _, dev, _, _ := roomAdminEnv(t)

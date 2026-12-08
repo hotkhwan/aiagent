@@ -38,7 +38,13 @@ type Account struct {
 	// Inherit (a room with "use my own AI accounts" off): "root" runs on the
 	// root admin's account now, "waiting" would once the admin shares it,
 	// "unavailable" root's sign-in cannot be shared (ownaccounts.go).
-	Inherit string     `json:"inherit,omitempty"`
+	Inherit string `json:"inherit,omitempty"`
+	// InheritNote says why, when Inherit is "unavailable".
+	InheritNote string `json:"inheritNote,omitempty"`
+	// APIKey (Codex, the main service of a host with rooms): whether the
+	// admin gave the rooms an OpenAI API key (roomcodex.go), never the key.
+	// Absent elsewhere.
+	APIKey  *bool      `json:"apiKey,omitempty"`
 	Method  string     `json:"method,omitempty"`
 	Email   string     `json:"email,omitempty"`
 	Org     string     `json:"org,omitempty"`
@@ -132,6 +138,9 @@ func (c *Collector) Accounts(ctx context.Context) []Account {
 	for i := range out {
 		out[i].Login = c.loginFlow(ctx, out[i].Provider)
 		out[i].Inherit = c.inheritOf(out[i].Provider)
+		if out[i].Inherit == InheritUnavailable {
+			out[i].InheritNote = inheritNotes[out[i].Provider]
+		}
 		out[i].Shared = out[i].Inherit == InheritRoot
 	}
 	return out

@@ -5000,8 +5000,8 @@ function noteClaudeSwitch (accs) {
   if (prev && prev.room === room && prev.key !== key) toast(tr('บัญชี Claude ของห้องเปลี่ยนแล้ว — กำลังเริ่ม session หลักของห้องใหม่'))
 }
 // A room's "use my own AI accounts" switch (POST /accounts/own). Off, the
-// default: the room inherits the root admin's AI accounts (Claude today;
-// Codex and Antigravity cannot be handed on). Either way the room's main
+// default: the room inherits the root admin's AI accounts (Claude, and Codex
+// through the API key the admin set; Antigravity cannot be handed on). Either way the room's main
 // session restarts on the account now in use. Not shown outside a room.
 function ownSig (d) { return typeof d.ownAccounts === 'boolean' ? d.room + ':' + d.ownAccounts + '¦' : '' }
 function ownAccountsCard (d) {
@@ -5025,11 +5025,11 @@ function ownAccountsCard (d) {
     h('div', { class: 'accTop' }, h('label', null, box, ' ', h('b', null, tr('ใช้บัญชี AI ของตัวเอง'))), h('span', { class: 'pill ' + (on ? 'normal' : 'reserve') }, h('i'), on ? tr('บัญชีของห้องเอง') : tr('บัญชีของ root'))),
     h('p', { class: 'note' }, on
       ? tr('เปิดอยู่: ห้องนี้ใช้บัญชีที่ login ไว้เองในห้อง ปิดเพื่อกลับไปใช้บัญชีของ root')
-      : tr('ปิดอยู่: ห้องนี้ใช้บัญชี Claude ของ root โดยไม่ต้อง login · Codex และ Antigravity ของ root ส่งต่อให้ห้องไม่ได้ ห้องต้อง login เอง')))
+      : tr('ปิดอยู่: ห้องนี้ใช้บัญชี Claude ของ root และ OpenAI API key ที่ admin ตั้งให้ Codex โดยไม่ต้อง login · Antigravity ของ root ส่งต่อให้ห้องไม่ได้ ห้องต้อง login เอง')))
 }
 function accSig (a) {
   const f = a.login || {}
-  return [a.provider, a.loggedIn, !!a.shared, a.inherit, a.email, a.method, a.org, a.expiresAt, a.detail, !!a.login, f.running, f.needsCode, f.url, f.code, (a.logins || []).map(l => l.key + l.inUse).join()].join('·')
+  return [a.provider, a.loggedIn, !!a.shared, a.inherit, a.apiKey, a.email, a.method, a.org, a.expiresAt, a.detail, !!a.login, f.running, f.needsCode, f.url, f.code, (a.logins || []).map(l => l.key + l.inUse).join()].join('·')
 }
 const accEls = {}
 function setAccOut (a) {
@@ -5092,9 +5092,9 @@ function accountCard (a) {
     h('div', { class: 'accTop' }, h('b', null, accountName[p]), h('span', { class: 'pill ' + (a.loggedIn || a.shared ? 'normal' : 'reserve') }, h('i'), a.shared ? tr('ใช้บัญชีของ root') : a.loggedIn ? tr('login อยู่') : tr('ยังไม่ได้ login'))),
     // a room that inherits root's Claude: no sign-in of its own until its switch is on
     inheriting ? null : a.roomRestart ? h('p', { class: 'note' }, tr('login หรือ logout Claude ของห้องนี้จะเริ่ม session หลักของห้องใหม่ทันที')) : null,
-    a.inherit === 'root' ? h('p', { class: 'note' }, tr('ห้องนี้ใช้บัญชี Claude ของ root อยู่ ไม่ต้อง login · เปิด "ใช้บัญชี AI ของตัวเอง" เพื่อใช้บัญชีของคุณเอง')) : null,
-    a.inherit === 'waiting' ? h('p', { class: 'note' }, tr('รอบัญชี Claude ของ root: root ยังไม่ได้ login Claude บนเครื่องนี้ หรือยังส่งต่อมาไม่ถึง (ไม่เกิน 1 นาที)')) : null,
-    a.inherit === 'unavailable' ? h('p', { class: 'note' }, tr('บัญชีนี้ของ root ส่งต่อให้ห้องไม่ได้ ห้องต้อง login เอง')) : null,
+    a.inherit === 'root' ? h('p', { class: 'note' }, p === 'codex' ? tr('ห้องนี้ใช้ OpenAI API key ที่ admin ตั้งไว้ให้ห้อง ไม่ต้อง login · เปิด "ใช้บัญชี AI ของตัวเอง" เพื่อใช้บัญชีของคุณเอง') : tr('ห้องนี้ใช้บัญชี Claude ของ root อยู่ ไม่ต้อง login · เปิด "ใช้บัญชี AI ของตัวเอง" เพื่อใช้บัญชีของคุณเอง')) : null,
+    a.inherit === 'waiting' ? h('p', { class: 'note' }, p === 'codex' ? tr('รอ API key ของ Codex: admin ยังไม่ได้ตั้ง OpenAI API key ให้ห้อง หรือยังส่งต่อมาไม่ถึง (ไม่เกิน 1 นาที)') : tr('รอบัญชี Claude ของ root: root ยังไม่ได้ login Claude บนเครื่องนี้ หรือยังส่งต่อมาไม่ถึง (ไม่เกิน 1 นาที)')) : null,
+    a.inherit === 'unavailable' ? h('p', { class: 'note' }, a.inheritNote ? serverText(a.inheritNote) : tr('บัญชีนี้ของ root ส่งต่อให้ห้องไม่ได้ ห้องต้อง login เอง')) : null,
     inheriting ? null : a.loggedIn ? h('p', null, [a.email, a.method, a.org].filter(Boolean).join(' · ') + (a.expiresAt ? tr(' · หมดอายุ ') + new Date(a.expiresAt).toLocaleString(localeTag(), { dateStyle: 'short', timeStyle: 'short' }) : '')) : h('p', { class: 'note' }, a.detail ? serverText(a.detail) : tr('ยังไม่มีบัญชีบนเครื่องนี้ กด Login เพื่อเริ่ม')),
     a.logins && a.logins.length > 1 ? claudeLoginsNote(a.logins) : null,
     f && f.running
@@ -5109,7 +5109,34 @@ function accountCard (a) {
         p === 'claude' ? email : null,
         p === 'agy' && a.loggedIn ? null : h('button', { type: 'button', class: 'pri', onclick: start }, a.loggedIn ? tr('สลับบัญชี') : 'Login'),
         a.loggedIn ? h('button', { type: 'button', class: 'warn', onclick: logout }, 'Logout') : null),
-    f && !f.running ? out : null)
+    f && !f.running ? out : null,
+    p === 'codex' && typeof a.apiKey === 'boolean' ? codexKeyBox(a.apiKey) : null)
+}
+// The OpenAI API key the rooms' Codex inherits (POST /accounts/codex/api-key).
+// Root's own Codex keeps its sign-in above. The key is sent once and never
+// shown again: the server answers only whether one is set.
+function codexKeyBox (set) {
+  const key = h('input', { type: 'password', placeholder: 'sk-...', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'OpenAI API key' })
+  const send = async body => {
+    try {
+      await api('/accounts/codex/api-key', { method: 'POST', body })
+      toast(body.remove ? tr('ลบ API key แล้ว') : tr('บันทึก API key แล้ว — ห้องจะได้รับภายใน 1 นาที'))
+    } catch (e) { toast(tr('ไม่สำเร็จ: ') + e.message, true) }
+    key.value = ''
+    st.accSig = ''
+    drawAccounts()
+  }
+  const save = () => { const v = key.value.trim(); key.value = ''; if (v) send({ key: v }) }
+  const remove = async () => {
+    if (!await confirmBox(tr('ลบ API key ของ Codex'), tr('ห้องที่ใช้บัญชีของ root จะใช้ Codex ไม่ได้จนกว่าจะตั้ง key ใหม่'), '', tr('ลบ'))) return
+    send({ remove: true })
+  }
+  return h('div', { class: 'accFlow' },
+    h('p', null, h('b', null, tr('API key สำหรับห้อง')), ' ', h('span', { class: 'pill ' + (set ? 'normal' : 'reserve') }, h('i'), set ? tr('ตั้งไว้แล้ว') : tr('ยังไม่ได้ตั้ง'))),
+    h('p', { class: 'note' }, tr('ห้องที่ใช้บัญชีของ root จะใช้ Codex ด้วย OpenAI API key นี้ (คิดเงินตามการใช้ API) · Codex ของ root เองยังใช้ login ด้านบนเหมือนเดิม · key จะไม่ถูกแสดงอีก')),
+    h('div', { class: 'accRow' }, key,
+      h('button', { type: 'button', class: 'pri', onclick: save }, set ? tr('เปลี่ยน key') : tr('บันทึก key')),
+      set ? h('button', { type: 'button', class: 'warn', onclick: remove }, tr('ลบ key')) : null))
 }
 // ----- manuals and slides -----
 async function downloadGuide (name) {

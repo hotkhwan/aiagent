@@ -15,10 +15,11 @@
 // What inheriting means per provider today:
 //   - Claude: root's own sign-in, handed down without its refresh token
 //     (roomclaude.go).
-//   - Codex, Antigravity: not shared ("unavailable"); the room signs in
-//     itself. Codex's ChatGPT login refreshes with a refresh token that is
-//     replaced at each use, and its CLI was not shown to pick up a token
-//     handed to it; Antigravity is not installed on the rooms' host.
+//   - Codex: the OpenAI API key the admin entered for the rooms
+//     (roomcodex.go), never root's own ChatGPT login, whose refresh token is
+//     replaced at each use.
+//   - Antigravity: not shared ("unavailable", inheritNotes); the room signs
+//     in itself.
 package world
 
 import (
@@ -47,6 +48,11 @@ const (
 	InheritWaiting     = "waiting"     // would, once the admin shares it
 	InheritUnavailable = "unavailable" // root's sign-in cannot be shared
 )
+
+// inheritNotes says why a provider's root sign-in is not handed down.
+var inheritNotes = map[string]string{
+	"agy": "Antigravity เก็บ refresh token ของบัญชี Google ไว้ในไฟล์ login ถ้าส่งต่อ ห้องจะได้สิทธิ์บัญชี Google ของ root ไปใช้ได้ไม่มีกำหนด และยังไม่ได้พิสูจน์ว่า agy ใช้ access token อย่างเดียวได้ ห้องจึงต้อง login เอง",
+}
 
 var ownAccountsMu sync.Mutex
 
@@ -80,14 +86,21 @@ func (c *Collector) inheritOf(provider string) string {
 	if !c.IsUserRoom || c.OwnAccounts() {
 		return ""
 	}
-	if provider != "claude" {
+	if provider != "claude" && provider != "codex" {
 		return InheritUnavailable
 	}
-	if roomBusiness().Allows("claude") {
-		return "" // Business Mode gives rooms their own Claude
+	if roomBusiness().Allows(provider) {
+		return "" // Business Mode gives rooms their own
+	}
+	home := c.serviceHome()
+	if provider == "codex" {
+		// root's key is here once `aiagent room-env-sync` has handed it down
+		if b, err := os.ReadFile(filepath.Join(home, ".codex", codexAuthName)); err == nil && RoomInheritsCodex(home) && handedCodex(home, b) {
+			return InheritRoot
+		}
+		return InheritWaiting
 	}
 	// root's login is here once `aiagent room-env-sync` has handed it down
-	home := c.serviceHome()
 	if b, err := os.ReadFile(filepath.Join(home, ".claude", claudeCredsName)); err == nil && RoomInherits(home) && !hasRefresh(b) {
 		if _, err := RootClaudeRelay(b); err == nil {
 			return InheritRoot

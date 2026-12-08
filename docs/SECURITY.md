@@ -416,10 +416,60 @@ home. How it is handed down (`internal/world/roomclaude.go`):
   turned on. Root never writes into a room's home.
 - No route returns a token: `GET /accounts` says only `inherit`
   (`root`/`waiting`/`unavailable`) and `shared`.
-- Codex and Antigravity are not handed down (`inherit: unavailable`): Codex's
-  ChatGPT login renews with a refresh token that is replaced at each use, so
-  a copy in a room would sign root out; Antigravity is not installed on the
-  rooms' host.
+- Root's own Codex sign-in is never handed down: its ChatGPT login renews
+  with a refresh token that is replaced at each use, so a copy in a room would
+  sign root out. Since v1.26.0 the rooms' Codex inherits an **OpenAI API key**
+  the admin enters instead (below). Antigravity is not handed down
+  (`inherit: unavailable`, `inheritNote` says why): its sign-in file holds the
+  Google account's refresh token, which would give a room root's Google
+  account with no end date, and agy was not shown to work with an access
+  token alone.
+
+**The rooms' Codex API key** (v1.26.0, `internal/world/roomcodex.go`). State
+plainly: every inheriting room's Codex works on, and is billed to, the OpenAI
+API organisation of that key, and its agents can read the key in their own
+home (`~/.codex/auth.json`). An API key does not expire on its own: to take it
+back, remove or change it on the web **and revoke it in the OpenAI
+dashboard**, because a room may have copied it.
+
+- Entered once on the web: `POST /accounts/codex/api-key {"key":"sk-..."}`
+  (or `{"remove":true}`). The admin's (and an admin-duty account's) only, on
+  the main service: never forwarded to a room (also with `X-Aiagent-As`), 403
+  for a user token, closed to phones (`devicegate.go`), 409 on a room's own
+  instance or a host without rooms, one write a second. The input is a
+  password field; the answer is only `{"provider":"codex","apiKey":bool}`; a
+  bad key is refused (400) without echoing it.
+- Audited as `aiagent.codexApiKey` with the params `codex` and `set` or
+  `remove` only: the key is not in the audit record, its hash, the log or any
+  error text.
+- Kept in the main service's state folder, `<state>/codex-api-key`, 0600,
+  root only (`/root/.local/state/aiagent`, 0700). Root's `~/.codex` is not
+  touched: root's own Codex keeps its ChatGPT sign-in.
+- `GET /accounts` on the main service says only whether a key is set (codex
+  `apiKey`); in a room, codex `inherit` is `root` (the key is in the room) or
+  `waiting`. No route returns the key.
+- Handed down by `aiagent room-env-sync` (root, no network) to
+  `aiagent room-codex-write`, run as the room's own user with the key **on
+  stdin** (never in argv or the environment), which writes
+  `~/.codex/auth.json` 0600 as `codex login --with-api-key` would
+  (`{"auth_mode":"apikey","OPENAI_API_KEY":...}`), keeps the room's own Codex
+  login aside in `~/.codex/auth.own.json`, and marks the home with
+  `~/.codex/.aiagent-inherited` (the SHA-256 of the file it wrote, so a login
+  the room makes itself meanwhile is kept, never overwritten). Turning the
+  switch on, or Business Mode giving rooms their own Codex, removes the key
+  from the room and puts its own login back.
+- Free text shown on the web is redacted for `sk-` keys (`Redact`), so a
+  Codex status line or a CLI's output never shows the key.
+
+**Installing Antigravity from the web** (v1.26.0). "Update all CLIs" on a
+Linux main service installs a missing `agy`: it runs `tmux run-shell
+'<this aiagent>' install-agy` (the only thing in the shell line is this
+binary's own path, quoted), which does what Google's
+`https://antigravity.google/cli/install.sh` does: reads the platform's
+manifest from Google's updater, downloads the archive it names (refused
+unless https), checks its SHA-512 against the manifest and writes only the
+binary to `~/.local/bin/agy` (no shell profile edits). Nothing is written when
+the checksum does not match.
 - `POST /accounts/own {"on":bool,"room":"name"}` is the main service's own
   route (never forwarded): a user token, or its phone, flips only its own
   room (another room: 403); an admin names the room (body or

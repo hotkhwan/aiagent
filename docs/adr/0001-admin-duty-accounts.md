@@ -182,7 +182,7 @@ out. Hence: only root ever refreshes, and a room gets only the access token
   next token is not a switch.
 - A `CLAUDE_CODE_OAUTH_TOKEN` left in a room's environment is never used.
 
-### Codex and Antigravity: not handed down
+### Codex and Antigravity: not handed down (Codex superseded in v1.26.0, below)
 
 Codex's ChatGPT login (`~/.codex/auth.json`, `auth_mode: chatgpt` on
 point-core) renews with a refresh token that is single-use; a room's copy would
@@ -211,3 +211,66 @@ copied safely.
   `details.ownAccounts`, `details.roomRestart` (always true: say the room's
   main session is restarting). Errors: 400 no `on`/no room, 403 another room,
   404 unknown room, 429 more than one write a second.
+
+## Addendum (v1.26.0, 2026-12-08): Codex through an API key; installing agy
+
+Owner: root's Codex for the rooms is an OpenAI API key, inherited by default
+like Claude; a room with "use my own AI accounts" on uses its own Codex login.
+The key is entered on the web with no terminal.
+
+### How Codex takes an API key (checked, not assumed)
+
+`codex login --with-api-key` reads the key from stdin and writes
+`~/.codex/auth.json` as `{"auth_mode": "apikey", "OPENAI_API_KEY": "sk-..."}`
+(0600); `codex login status` then answers "Logged in using an API key". The
+same file came out of Codex 0.142.5 (`/usr/bin/codex`, what the rooms run on
+point-core) and 0.172.0, with a fake key in a throwaway `CODEX_HOME`. One
+auth.json holds either that or a ChatGPT login, never both.
+
+### Decision
+
+- Root's own `~/.codex` is not touched: root keeps its ChatGPT sign-in for
+  root's own Codex. The key is kept apart for the rooms in the main service's
+  state folder (`<state>/codex-api-key`, 0600). Trade-off: root's own Codex
+  does not use the key; if the owner wants root on the key too, root signs in
+  with it the CLI's way (`codex login --with-api-key` on the host). Not done
+  from the web: it would replace root's ChatGPT sign-in.
+- `POST /accounts/codex/api-key {"key"}` / `{"remove": true}`: the main
+  service's (admin, admin-duty) only, never forwarded, closed to phones;
+  answers only `apiKey: bool`; audited without the key.
+- `aiagent room-env-sync` hands it to each inheriting room through `aiagent
+  room-codex-write` (as the room's user, key on stdin), which writes the
+  room's `~/.codex/auth.json` in the CLI's own form and keeps the room's own
+  login aside in `auth.own.json`; `.aiagent-inherited` holds the SHA-256 of
+  the file it wrote, so a login the room makes meanwhile is its own and kept.
+  A room is skipped (gets its own back) when its switch is on or Business Mode
+  gives rooms their own Codex.
+- `inherit` for Codex in a room: `root` once the key is there, `waiting`
+  while root has none or it has not arrived.
+- A Codex process already running in a room keeps the login it started with;
+  the next Codex started there uses the key (the room's main session is
+  Claude, so nothing is restarted).
+
+### Antigravity
+
+Not handed down (`inherit: unavailable`, with `inheritNote`). Its sign-in
+file (`~/.gemini/antigravity-cli/antigravity-oauth-token`) holds the Google
+account's refresh token: a copy would give a room root's Google account with
+no end date, and agy was not shown to work from an access token alone (the
+way Claude's hand-down works). Root has no agy sign-in on point-core anyway.
+
+Installing: Google's installer (`https://antigravity.google/cli/install.sh`)
+reads `<updater>/manifests/<platform>.json`, downloads the archive named
+there, checks its SHA-512 and puts the binary in `~/.local/bin/agy`, then runs
+`agy install` (shell profiles). `aiagent install-agy` does the same minus the
+profile edits; the web's "Update all CLIs" runs it through root's tmux when
+agy is missing (the service sees its home read-only). `install-clis.sh`
+already did this for `install.sh`.
+
+### App contract
+
+- Room: `GET /aiagent/api/accounts` → codex `inherit` (`root`/`waiting`,
+  absent when the room uses its own), `shared`; agy `inherit: unavailable`
+  and `inheritNote` (text, Thai).
+- Main service with rooms: codex `apiKey` (bool), present only there. Setting
+  the key is web only (phones get 403).
