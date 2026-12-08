@@ -75,6 +75,9 @@ const (
 	// submitLeave: how long after an Enter the text may stay before another.
 	submitLeave   = 1500 * time.Millisecond
 	submitRetries = 2
+	// submitDraftClears: C-u presses that may go to emptying other text
+	// left in the box before the message is typed (a press takes one line).
+	submitDraftClears = 20
 )
 
 // Submit types text and presses Enter, and reports an error unless the input
@@ -105,6 +108,20 @@ func (t Typer) Submit(text string) error {
 			t.Sleep(submitPoll)
 			if before, _, dialog = t.look(); dialog {
 				return &ErrOnDialog{}
+			}
+		}
+		// Other text that stays (a picture pasted in the terminal and not
+		// sent) is emptied first: typed after it, the box is that text and
+		// the message, which is never sent and was cleared and refused
+		// (owner, 2026-12-08: "[Image #14]" then a Thai message).
+		if before != "" {
+			log.Printf("submit: the input box of pane %s holds other text, clearing it before typing: %s", t.Pane, boxDiff(before, text))
+			emptied, dialog := t.emptyBox(submitDraftClears)
+			if dialog {
+				return &ErrOnDialog{}
+			}
+			if !emptied {
+				return &ErrNotSubmitted{Msg: "the agent's input box holds other text that could not be cleared; the message was not typed"}
 			}
 		}
 		if err := t.Type(text); err != nil {
@@ -232,25 +249,33 @@ func rowIs(row, text string) bool {
 	return sameText(row, Redact(text)) || sameText(row, text)
 }
 
-// clearBox empties an input box that holds something other than the message,
-// one C-u at a time: Claude Code deletes a paste chip, or one line, per press
-// (measured on 2.1.325 through `claude attach`). It stops at a dialog, where
-// keys would answer it.
+// clearBox empties an input box that holds something other than the message
+// it was typed into, and reports the message as not submitted.
 func (t Typer) clearBox(text string) error {
-	for i := 0; i < strings.Count(text, "\n")*2+6; i++ {
+	if emptied, _ := t.emptyBox(strings.Count(text, "\n")*2 + 6); emptied {
+		return &ErrNotSubmitted{Msg: "the agent's input box held other text than the message, so it was cleared and nothing was submitted", Cleared: true}
+	}
+	return &ErrNotSubmitted{Msg: "the agent's input box holds other text than the message; it was not submitted"}
+}
+
+// emptyBox presses C-u at most presses times, one at a time: Claude Code
+// deletes a paste chip, or one line, per press (measured on 2.1.325 through
+// `claude attach`). It stops at a dialog, where keys would answer it.
+func (t Typer) emptyBox(presses int) (emptied, dialog bool) {
+	for i := 0; i < presses; i++ {
 		if _, err := t.Tmux("send-keys", "-t", t.Pane, "C-u"); err != nil {
-			break
+			return false, false
 		}
 		t.Sleep(submitPoll)
 		box, known, dialog := t.look()
 		if dialog || !known {
-			break
+			return false, dialog
 		}
 		if box == "" {
-			return &ErrNotSubmitted{Msg: "the agent's input box held other text than the message, so it was cleared and nothing was submitted", Cleared: true}
+			return true, false
 		}
 	}
-	return &ErrNotSubmitted{Msg: "the agent's input box holds other text than the message; it was not submitted"}
+	return false, false
 }
 
 func (t Typer) enter() error {
