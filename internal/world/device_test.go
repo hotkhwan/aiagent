@@ -199,3 +199,164 @@ func TestAPhoneCannotPairAnotherPhone(t *testing.T) {
 		t.Fatalf("a phone drew a pairing code: %s", body)
 	}
 }
+
+type deviceInfoRow struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Owner      string `json:"owner"`
+	Platform   string `json:"platform"`
+	Model      string `json:"model"`
+	PairedFrom string `json:"pairedFrom"`
+}
+
+func listDeviceInfo(t *testing.T, e *env, token string) []deviceInfoRow {
+	t.Helper()
+	code, _, raw := e.do(t, "GET", "/aiagent/api/connect/devices", token, "")
+	if code != 200 {
+		t.Fatalf("list: %d %s", code, raw)
+	}
+	var env struct {
+		Details struct {
+			Devices []deviceInfoRow `json:"devices"`
+		} `json:"details"`
+	}
+	if err := json.Unmarshal([]byte(raw), &env); err != nil {
+		t.Fatal(err)
+	}
+	return env.Details.Devices
+}
+
+// pairWith redeems a fresh code of token with the given redeem body (the
+// code is filled in) and returns the phone's token.
+func pairWith(t *testing.T, e *env, token string, fields map[string]any) string {
+	t.Helper()
+	_, ticket := issuePair(t, e, token)
+	body := map[string]any{"code": ticket}
+	for k, v := range fields {
+		body[k] = v
+	}
+	b, _ := json.Marshal(body)
+	code, _, raw := pairCall(t, e, "/aiagent/pair", "", string(b), "")
+	if code != 200 {
+		t.Fatalf("redeem: %d %s", code, raw)
+	}
+	return redeemedToken(t, raw)
+}
+
+// The device list tells the owner which phone is which, so they revoke the
+// right one: the app sends its name, platform and model when it pairs, and
+// the server keeps where the pairing came from.
+func TestPairedPhonesAreNamedByWhatTheAppSends(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.store.Enable("test")
+	ios := pairWith(t, e, admin, map[string]any{"name": "Nok's iPhone", "platform": "ios", "model": "iPhone 15 Pro"})
+	pairWith(t, e, admin, map[string]any{"name": "", "platform": "android", "model": "SM-N986B Galaxy Note20 Ultra"})
+	pairWith(t, e, admin, nil) // an older app: the code alone
+
+	rows := listDeviceInfo(t, e, admin)
+	if len(rows) != 3 {
+		t.Fatalf("rows: %+v", rows)
+	}
+	want := []deviceInfoRow{
+		{Name: "Nok's iPhone", Platform: "ios", Model: "iPhone 15 Pro"},
+		{Name: "SM-N986B Galaxy Note20 Ultra", Platform: "android", Model: "SM-N986B Galaxy Note20 Ultra"},
+		{Name: "Phone"},
+	}
+	for i, w := range want {
+		r := rows[i]
+		if r.Name != w.Name || r.Platform != w.Platform || r.Model != w.Model || r.Owner != "admin" {
+			t.Errorf("row %d = %+v; want %+v", i, r, w)
+		}
+		if r.PairedFrom == "" {
+			t.Errorf("row %d has no pairedFrom", i)
+		}
+	}
+	if id, ok := idOf(t, e, ios); !ok || id.Role != RoleAdmin {
+		t.Fatalf("the named phone = %+v %v", id, ok)
+	}
+}
+
+// What an app sends is text another person reads: it is cut to size, and
+// nothing in it can hide or reorder what is shown (control characters, bidi
+// overrides). A platform outside the list is dropped, not stored.
+func TestDeviceInfoIsSanitized(t *testing.T) {
+	long := strings.Repeat("ก", 50)
+	tests := []struct {
+		name string
+		in   DeviceInfo
+		want DeviceInfo
+	}{
+		{"trimmed", DeviceInfo{Name: "  Pixel 8  ", Platform: "android", Model: " Pixel 8 "}, DeviceInfo{Name: "Pixel 8", Platform: "android", Model: "Pixel 8"}},
+		{"control chars", DeviceInfo{Name: "a\x00b\nc\td\x7f", Model: "m\r\nx"}, DeviceInfo{Name: "abcd", Model: "mx"}},
+		{"bidi overrides", DeviceInfo{Name: "evil\u202egnp.exe\u2066\u2069\u200f\u061c\u202a\u200e"}, DeviceInfo{Name: "evilgnp.exe"}},
+		{"line separators", DeviceInfo{Name: "a\u2028b\u2029c"}, DeviceInfo{Name: "abc"}},
+		{"invalid utf-8", DeviceInfo{Name: "ok\xffname"}, DeviceInfo{Name: "okname"}},
+		{"name cut to 40 runes", DeviceInfo{Name: long}, DeviceInfo{Name: strings.Repeat("ก", 40)}},
+		{"model cut to 60 runes", DeviceInfo{Model: strings.Repeat("m", 70)}, DeviceInfo{Name: strings.Repeat("m", 40), Model: strings.Repeat("m", 60)}},
+		{"platform allowlist", DeviceInfo{Name: "x", Platform: "windows"}, DeviceInfo{Name: "x"}},
+		{"platform case", DeviceInfo{Name: "x", Platform: "iOS"}, DeviceInfo{Name: "x", Platform: "ios"}},
+		{"web platform from the app", DeviceInfo{Name: "x", Platform: "web"}, DeviceInfo{Name: "x"}},
+		{"empty name falls back to model", DeviceInfo{Model: "iPad Air"}, DeviceInfo{Name: "iPad Air", Model: "iPad Air"}},
+		{"only junk falls back to Phone", DeviceInfo{Name: "\u202e\x00 ", Model: "\u2066"}, DeviceInfo{Name: "Phone"}},
+		{"emoji and Thai kept", DeviceInfo{Name: "มือถือของนก 📱"}, DeviceInfo{Name: "มือถือของนก 📱"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t)
+			_, _ = e.store.Enable("test")
+			d, _, err := e.store.AddDevice(Identity{Role: RoleAdmin}, tt.in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d.Name != tt.want.Name || d.Platform != tt.want.Platform || d.Model != tt.want.Model {
+				t.Fatalf("got name %q platform %q model %q; want %q %q %q", d.Name, d.Platform, d.Model, tt.want.Name, tt.want.Platform, tt.want.Model)
+			}
+		})
+	}
+}
+
+// A state.json written before devices carried a platform, model and address
+// still loads, and its phones list with those fields empty.
+func TestOldDeviceRecordsStillLoad(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.store.Enable("test")
+	st, err := e.store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(st)
+	var raw map[string]any
+	_ = json.Unmarshal(b, &raw)
+	raw["devices"] = []any{map[string]any{"id": "0123456789ab", "name": "Phone", "hash": strings.Repeat("0", 64), "createdAt": "2026-11-01T00:00:00Z"}}
+	b, _ = json.Marshal(raw)
+	var old State
+	if err := json.Unmarshal(b, &old); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.write(old); err != nil {
+		t.Fatal(err)
+	}
+	rows := listDeviceInfo(t, e, admin)
+	if len(rows) != 1 || rows[0].Name != "Phone" || rows[0].Platform != "" || rows[0].Model != "" || rows[0].PairedFrom != "" {
+		t.Fatalf("old record lists as %+v", rows)
+	}
+}
+
+// The new fields keep to the list's scope: a room's user sees only the
+// phones of their room, the admin every phone.
+func TestDeviceInfoKeepsToTheListScope(t *testing.T) {
+	e := newEnv(t)
+	e.svc.AllowSharedUsers = true // a user identity is minted here; the escape hatch keeps the test on that path
+	admin, _ := e.store.Enable("test")
+	_, user, _ := e.store.AddUser("nok", "")
+	pairWith(t, e, admin, map[string]any{"name": "Boss phone", "platform": "ios", "model": "iPhone 15 Pro"})
+	pairWith(t, e, user, map[string]any{"name": "Nok phone", "platform": "android", "model": "Pixel 8"})
+
+	if rows := listDeviceInfo(t, e, admin); len(rows) != 2 {
+		t.Fatalf("admin sees %+v", rows)
+	}
+	rows := listDeviceInfo(t, e, user)
+	if len(rows) != 1 || rows[0].Name != "Nok phone" || rows[0].Owner != "nok" || rows[0].Platform != "android" || rows[0].Model != "Pixel 8" {
+		t.Fatalf("user sees %+v", rows)
+	}
+}

@@ -27,7 +27,7 @@ func TestAdminSnapshotKeepsProtectedSessionsVisibleAndUnblockedOnMobile(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, adminPhoneTok, err := e.store.AddDevice(Identity{Role: RoleAdmin}, "AdminPhone")
+	_, adminPhoneTok, err := e.store.AddDevice(Identity{Role: RoleAdmin}, DeviceInfo{Name: "AdminPhone"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestAdminSnapshotKeepsProtectedSessionsVisibleAndUnblockedOnMobile(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, lewPhoneTok, err := e.store.AddDevice(Identity{Role: RoleUser, Name: lewUser.Name, OSUser: lewUser.OSUser, UserID: lewUser.ID}, "LewPhone")
+	_, lewPhoneTok, err := e.store.AddDevice(Identity{Role: RoleUser, Name: lewUser.Name, OSUser: lewUser.OSUser, UserID: lewUser.ID}, DeviceInfo{Name: "LewPhone"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ func TestMainAgentModelAndSessionModelRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, phoneTok, err := e.store.AddDevice(Identity{Role: RoleAdmin}, "Phone")
+	_, phoneTok, err := e.store.AddDevice(Identity{Role: RoleAdmin}, DeviceInfo{Name: "Phone"})
 	if err != nil {
 		t.Fatal(err)
 	}

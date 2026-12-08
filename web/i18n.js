@@ -570,6 +570,8 @@ var EN = {
   'อ่านรายการอุปกรณ์ไม่ได้: ': 'Could not read the paired phones: ',
   'เครื่องนี้': 'this phone',
   'จับคู่เมื่อ ': 'paired ',
+  ' · จาก ': ' · from ',
+  'เว็บ': 'Web',
   'เพิกถอน': 'Revoke',
   'เพิกถอนอุปกรณ์นี้?': 'Revoke this phone?',
   'แอปบนเครื่องนี้จะใช้งานไม่ได้ทันที ต้องจับคู่ใหม่ถ้าจะใช้อีก': 'The app on it stops working at once; pair it again to use it.',

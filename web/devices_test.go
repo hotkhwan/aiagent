@@ -60,3 +60,27 @@ func TestThePhoneDialogUsesTwoColumnsOnAWideScreen(t *testing.T) {
 		t.Error("the dialog must switch to two columns when the reach card is shown")
 	}
 }
+
+// Each paired device says which one it is, so the owner revokes the right
+// phone: an icon by platform, its name, model, owner, when and from where it
+// paired. These are text a phone sent, so they go in as text, never as HTML.
+func TestPairedPhonesShowWhichPhoneIsWhich(t *testing.T) {
+	app := readWebFile(t, "app.js")
+	icon := jsFunc(t, app, "deviceIcon")
+	for _, want := range []string{"'ios'", "'android'", "'web'", "🍎", "🤖", "🌐", "📱"} {
+		if !strings.Contains(icon, want) {
+			t.Errorf("deviceIcon is missing %s", want)
+		}
+	}
+	list := jsFunc(t, app, "drawDevices")
+	for _, want := range []string{"deviceIcon(d.platform)", "d.name", "d.model", "d.owner", "d.createdAt", "d.pairedFrom"} {
+		if !strings.Contains(list, want) {
+			t.Errorf("drawDevices does not show %s", want)
+		}
+	}
+	for _, no := range []string{"innerHTML", "insertAdjacentHTML", "outerHTML", "document.write"} {
+		if strings.Contains(list, no) || strings.Contains(icon, no) {
+			t.Errorf("the device list must not build HTML from a device's text (%s)", no)
+		}
+	}
+}
