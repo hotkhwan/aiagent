@@ -476,6 +476,11 @@ var EN = {
     'The current account keeps working until the code is accepted — after the switch, open sessions move to the new account when their token refreshes',
   'สลับบัญชี ': 'Switch account ',
   'ปัจจุบัน: ': 'Currently: ',
+  'Claude มี login 2 ชุดบนเครื่องนี้': 'Claude has two sign-ins on this machine',
+  'session ของ Claude Code ใช้: ': 'Claude Code sessions use: ',
+  'อีกชุดที่ยังไม่ถูกใช้ (มักเป็น login จากหน้าเว็บ): ': 'Not used (usually the sign-in made on this web page): ',
+  'อีเมลด้านบนมาจากการ login ครั้งล่าสุด อาจไม่ใช่บัญชีที่ session ใช้อยู่': 'The email above is from the latest sign-in and may not be the account sessions use',
+  'ให้ Claude Code ใช้ login จากหน้าเว็บโดยไม่ใช้เทอร์มินัล: บน Mac เครื่องนี้ เปิดแอป Keychain Access ค้นหา "Claude Code-credentials" แล้วลบรายการนั้น (บัญชีเดิมจะถูกเอาออกจากเครื่องนี้) Claude Code จะใช้ login ในไฟล์แทน': 'To make Claude Code use the web sign-in without a terminal: on this Mac, open the Keychain Access app, search for "Claude Code-credentials" and delete that item (the old account is removed from this machine). Claude Code then uses the sign-in in the file',
   'เริ่ม login': 'Start login',
   ' ทุกตัวบนเครื่องนี้จะหยุดใช้งานได้จนกว่าจะ login ใหม่':
     ' on this machine will stop working until the new login finishes',

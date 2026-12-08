@@ -357,6 +357,14 @@ codes and other secrets out of the report; describe how to obtain them instead. 
 Switching accounts runs the provider's own login flow; this service never
 handles a password and never stores a provider credential.
 
+To tell Claude sign-ins apart (quota per account, two logins on a Mac), the
+service and `aiagent statusline` read Claude Code's stored token (env
+`CLAUDE_CODE_OAUTH_TOKEN`, the macOS keychain item through
+`/usr/bin/security` with argv only, or `.credentials.json`) in memory and keep
+only a 16-hex truncated SHA-256 of it (`internal/world/claude_account.go`).
+The token is never written, logged or returned; the key also names the reading
+file, and is checked against `^[0-9a-f]{16}$` before it is used in a path.
+
 > **`codex login` logs you out the moment it starts.** If the flow is
 > interrupted you are left signed out, and you must finish it on the machine to
 > get back in. This is the CLI's behaviour, not something this service can fix.

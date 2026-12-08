@@ -37,7 +37,7 @@ func TestModelDefaultsAutoDowngradeNeverRuns(t *testing.T) {
 
 	setUsage := func(p float64) {
 		in := fmt.Sprintf(`{"rate_limits":{"seven_day":{"used_percentage":%v}}}`, p)
-		if err := RunStatusline(strings.NewReader(in), io.Discard, e.home, time.Now()); err != nil {
+		if err := RunStatusline(strings.NewReader(in), io.Discard, e.home, "", time.Now()); err != nil {
 			t.Fatal(err)
 		}
 		e.col.invalidate()
