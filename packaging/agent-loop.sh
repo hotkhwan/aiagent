@@ -22,11 +22,34 @@ if [ -f "$room/CLAUDE.md" ] && { [ ! -e "$HOME/.claude/CLAUDE.md" ] || [ -L "$HO
 	ln -sfn "$room/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
 fi
 
-# Business Mode: when the admin enables separate Claude accounts for rooms,
-# drop the shared CLAUDE_CODE_OAUTH_TOKEN so this room uses its own ~/.claude.
-if [ -r /run/aiagent-room/business.json ] && grep -Eq '"enabled"[[:space:]]*:[[:space:]]*true' /run/aiagent-room/business.json && grep -Eq '"claude"[[:space:]]*:[[:space:]]*true' /run/aiagent-room/business.json; then
+# owntoken:begin
+# The room's own Claude sign-in wins over the host's shared token (claude.env,
+# CLAUDE_CODE_OAUTH_TOKEN, which Claude Code would put first): once the room
+# signed in itself (from the web, into ~/.claude), or Business Mode gives rooms
+# their own Claude account, the token is left out. Decided at every start, so a
+# sign-in made from the web reaches the next start, and a sign-out brings the
+# shared token back.
+shared_token=${CLAUDE_CODE_OAUTH_TOKEN:-}
+biz_file=${AIAGENT_BUSINESS_FILE:-/run/aiagent-room/business.json}
+own_claude() {
+	grep -q '"accessToken"[[:space:]]*:[[:space:]]*"[^"]' "$HOME/.claude/.credentials.json" 2>/dev/null && return 0
+	[ -r "$biz_file" ] && grep -Eq '"enabled"[[:space:]]*:[[:space:]]*true' "$biz_file" && grep -Eq '"claude"[[:space:]]*:[[:space:]]*true' "$biz_file"
+}
+claude_state() { if own_claude; then echo own; else echo shared; fi; }
+# watch_login STATE PID: once the room's own sign-in comes or goes (made from
+# the web), end PID's claude so the loop starts it again on the account now
+# in use. Only this room's: it reads only this home.
+watch_login() {
+	while [ "$(claude_state)" = "$1" ]; do sleep "${AIAGENT_LOGIN_POLL:-3}"; done
+	pkill -TERM -x -P "$2" claude
+}
+claude_env() {
 	unset CLAUDE_CODE_OAUTH_TOKEN
-fi
+	if [ -n "$shared_token" ] && ! own_claude; then export CLAUDE_CODE_OAUTH_TOKEN=$shared_token; fi
+	return 0
+}
+# owntoken:end
+claude_env
 
 # Commands the agent runs do not get the sign-in token in their environment,
 # and it is told not to read where secrets live. The account's own files and
@@ -102,15 +125,23 @@ boxtext() {
 		sed -n 's/^❯//p' | tail -n 1 | sed 's/\xc2\xa0//g; s/[[:space:]]//g'
 }
 while :; do
+	claude_env
 	mode=()
 	autoapprove_on && mode=(--permission-mode auto)
 	if signed_in; then
 		settle $$ </dev/null >/dev/null 2>&1 &
+		# a sign-in or sign-out of this room's own Claude restarts it at once
+		st=$(claude_state)
+		watch_login "$st" $$ </dev/null >/dev/null 2>&1 &
+		lwatch=$!
 		if compgen -G "$HOME/.claude/projects/*/*.jsonl" >/dev/null; then
-			claude "$@" "${mode[@]}" --model "$(model)" --continue || claude "$@" "${mode[@]}" --model "$(model)" -n "$name"
+			# a continue ended by that restart is not a failed continue: the
+			# loop starts it again on the new account, not a new conversation
+			claude "$@" "${mode[@]}" --model "$(model)" --continue || { [ "$(claude_state)" = "$st" ] && claude "$@" "${mode[@]}" --model "$(model)" -n "$name"; }
 		else
 			claude "$@" "${mode[@]}" --model "$(model)" -n "$name"
 		fi
+		kill -- -"$lwatch" 2>/dev/null || kill "$lwatch" 2>/dev/null
 	else
 		(until signed_in; do sleep 3; done; sleep 1; pkill -TERM -x -P $$ claude) </dev/null >/dev/null 2>&1 &
 		watcher=$!

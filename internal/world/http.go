@@ -204,6 +204,12 @@ type viewTicket struct {
 // NewService returns a service with packaged defaults.
 func NewService(store *Store, col *Collector, auditor *audit.Logger) *Service {
 	s := &Service{Store: store, Collector: col, Auditor: auditor, failures: map[string][]time.Time{}}
+	if store != nil && store.AdminRoom == nil {
+		// read at call time: Duties and OSUsers are set after NewService
+		store.AdminRoom = func(room string) bool {
+			return s.OSUsers != nil && s.Duties.Load()[room] == DutyAdmin
+		}
+	}
 	if col != nil && col.TrustedRoots == nil && store != nil {
 		col.TrustedRoots = func() []string { return LoadTrustedRoots(store.dir) }
 	}
@@ -351,7 +357,7 @@ func (s *Service) gate(c fiber.Ctx) error {
 	if who.Role != RoleAdmin && !s.userMay(c) {
 		return c.Status(fiber.StatusForbidden).JSON(failEnv("AIAGENT_ADMIN_ONLY", "ต้องใช้ token ของ admin"))
 	}
-	if who.DeviceID != "" && !deviceMay(c) {
+	if who.DeviceID != "" && !deviceMay(c) && !s.deviceRoomAccounts(c, who) {
 		return c.Status(fiber.StatusForbidden).JSON(failEnv("AIAGENT_DEVICE_FORBIDDEN", "ทำจากโทรศัพท์ไม่ได้ ใช้หน้าเว็บด้วย token ของ admin"))
 	}
 	if who.Role != RoleAdmin && !userTextAllowed(c) {
@@ -365,16 +371,25 @@ func (s *Service) gate(c fiber.Ctx) error {
 // own handlers.
 func (s *Service) route(c fiber.Ctx, who Identity) error {
 	if s.OSUsers != nil {
-		target := who.OSUser
+		target, home := who.OSUser, ""
 		if who.Role == RoleAdmin {
 			target = strings.Clone(c.Get(AsHeader))
+			if target == "" && who.RoomAdmin() {
+				home = who.OSUser
+			}
 		} else if target == "" {
 			// never let a user without an account reach the admin's own agents
 			return c.Status(fiber.StatusForbidden).JSON(failEnv("AIAGENT_ADMIN_ONLY", "token นี้ไม่มีห้อง ให้ขอ token ใหม่จาก admin"))
 		}
-		local := localPath(strings.TrimPrefix(c.Path(), apiPrefix))
+		path := strings.TrimPrefix(c.Path(), apiPrefix)
+		local := localPath(path)
 		if target != "" && !local {
 			return s.forwardAudited(c, target)
+		}
+		// an admin-duty account works from its own room (homePath); every
+		// session on the machine stays in reach through the routing below
+		if home != "" && !local && homePath(c.Method(), path) {
+			return s.forwardAudited(c, home)
 		}
 		// an admin acts on a room's session straight from the list: the
 		// request goes to the room that session lives in
@@ -742,11 +757,11 @@ func (s *Service) audited(c fiber.Ctx, rpc string, params []string, fn func() (a
 // userKey names a user token for the per-identity limits; "" is the admin.
 // A user's phones share their room's limit.
 func userKey(who Identity) string {
-	if who.Role == RoleAdmin {
-		return ""
-	}
 	if who.UserID != "" {
 		return "id:" + who.UserID
+	}
+	if who.Role == RoleAdmin {
+		return ""
 	}
 	return "name:" + who.Name
 }

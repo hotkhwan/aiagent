@@ -7,8 +7,10 @@
 package world
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log"
 	"time"
 )
 
@@ -32,6 +34,10 @@ type daemonEntry struct {
 // agent-view state changes slowly, so reuse it across snapshots.
 const daemonTTL = 10 * time.Second
 
+// daemonStale is how long the last good list stands in for one that could
+// not be read.
+const daemonStale = 2 * time.Minute
+
 func (c *Collector) daemonList(ctx context.Context) []daemonEntry {
 	c.daemonMu.Lock()
 	if c.daemonCache != nil && c.now().Sub(c.daemonAt) < daemonTTL {
@@ -40,28 +46,44 @@ func (c *Collector) daemonList(ctx context.Context) []daemonEntry {
 		return v
 	}
 	c.daemonMu.Unlock()
-	v := c.daemonFetch(ctx)
+	v, err := c.daemonFetch(ctx)
 	c.daemonMu.Lock()
-	c.daemonCache, c.daemonAt = v, c.now()
-	if v == nil {
+	defer c.daemonMu.Unlock()
+	now := c.now()
+	c.daemonAt = now
+	if err != nil {
+		// A job with no process (done, parked) is known only from this list:
+		// one failed read must not take it off the List or make a send to it
+		// "no open session". The last good list stands in for a while.
+		log.Printf("claude agents: %v", err)
+		if c.daemonCache != nil && now.Sub(c.daemonOK) < daemonStale {
+			return c.daemonCache
+		}
 		c.daemonCache = []daemonEntry{}
+		return nil
 	}
-	c.daemonMu.Unlock()
+	if v == nil {
+		v = []daemonEntry{}
+	}
+	c.daemonCache, c.daemonOK = v, now
 	return v
 }
 
-func (c *Collector) daemonFetch(ctx context.Context) []daemonEntry {
+func (c *Collector) daemonFetch(ctx context.Context) ([]daemonEntry, error) {
 	cctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	out, err := c.Runner.Run(cctx, c.ClaudeBin(), "agents", "--json", "--all")
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var list []daemonEntry
-	if json.Unmarshal(out, &list) != nil {
-		return nil
+	if len(bytes.TrimSpace(out)) == 0 {
+		return nil, nil // nothing listed
 	}
-	return list
+	if err := json.Unmarshal(out, &list); err != nil {
+		return nil, err
+	}
+	return list, nil
 }
 
 // mergeDaemon applies agent-view state to known sessions and adds parked

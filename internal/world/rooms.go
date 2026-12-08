@@ -78,12 +78,7 @@ func (s *Service) businessForUser(_ Identity) BusinessPolicy {
 		return p
 	}
 	if s.Collector != nil && s.Collector.IsUserRoom {
-		if b, err := os.ReadFile("/run/aiagent-room/business.json"); err == nil {
-			var p BusinessPolicy
-			if json.Unmarshal(b, &p) == nil {
-				return p
-			}
-		}
+		return roomBusiness()
 	}
 	return BusinessPolicy{}
 }
