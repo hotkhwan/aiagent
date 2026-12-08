@@ -3,6 +3,12 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.26.0 (2026-12-08)
+
+- feat(accounts): rooms inherit Codex through an OpenAI API key the admin enters on the web (Accounts → Codex → "API key for rooms", a password field), with no terminal. `POST /accounts/codex/api-key {"key":"sk-..."}` or `{"remove":true}`: the main service's own route (admin and admin-duty accounts; 403 for users, closed to phones, never forwarded), answers only `{"provider":"codex","apiKey":bool}`, audited as `aiagent.codexApiKey` without the key. The key is kept 0600 in root's state folder; root's own Codex keeps its ChatGPT sign-in. `aiagent room-env-sync` hands it to every inheriting room through the new `aiagent room-codex-write` (as the room's user, key on stdin), which writes the room's `~/.codex/auth.json` the way `codex login --with-api-key` does and keeps the room's own Codex login aside in `~/.codex/auth.own.json` until the switch is turned on. `GET /accounts`: in a room, codex `inherit` is now `root` or `waiting` (was `unavailable`); on the main service with rooms, codex carries `apiKey` (bool).
+- feat(accounts): Antigravity stays per room, and says why: `inherit: unavailable` comes with `inheritNote` (its sign-in file holds the Google refresh token).
+- feat(clis): "Update all CLIs" installs a missing Antigravity CLI on Linux: `aiagent install-agy` (new), run through tmux, reads Google's release manifest (the one `https://antigravity.google/cli/install.sh` uses), checks the archive's SHA-512 and writes only `~/.local/bin/agy`.
+
 ## v1.25.0 (2026-12-08)
 
 - feat(accounts): rooms inherit the root admin's AI accounts by default. A room runs on root's own Claude sign-in at once, with no sign-in of its own; each room has a "ใช้บัญชี AI ของตัวเอง" (use my own AI accounts) switch on its Accounts card: on, it uses the logins it signed in itself; off, root's again. Either way the room's main session restarts on the account now in use (`agent-loop.sh` watches the room's home). A room user (web or phone) flips only their own room's switch; an admin, including an admin-duty account, any room's. API: `GET /accounts` in a room adds `ownAccounts` (bool) and `room`, and each account `inherit` (`root`, `waiting`, `unavailable`); `POST /accounts/own {"on": bool, "room": "name"}` answers `{"room", "ownAccounts", "roomRestart": true}`, audited as `aiagent.ownAccounts`.

@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/user"
@@ -77,6 +78,17 @@ func roomEnvSync(args []string) {
 		return runAsRoom(exe, room, "room-claude-write", b)
 	}) {
 		fmt.Fprintln(os.Stderr, "aiagent room-env-sync: claude:", err)
+		failed = true
+	}
+	// the key goes on the writer's stdin, never in its argv or environment
+	for _, err := range svc.SyncRoomCodex(func(room string, inherit bool, key string) error {
+		b, err := json.Marshal(roomCodexInput{Inherit: inherit, Key: key})
+		if err != nil {
+			return err
+		}
+		return runAsRoom(exe, room, "room-codex-write", b)
+	}) {
+		fmt.Fprintln(os.Stderr, "aiagent room-env-sync: codex:", err)
 		failed = true
 	}
 	if failed {
@@ -232,4 +244,66 @@ func roomClaudeWrite(args []string) {
 		fmt.Fprintln(os.Stderr, "aiagent room-claude-write:", err)
 		os.Exit(1)
 	}
+}
+
+// roomCodexInput is what room-env-sync hands room-codex-write.
+type roomCodexInput struct {
+	Inherit bool   `json:"inherit"`
+	Key     string `json:"key,omitempty"`
+}
+
+// roomCodexWrite is the writer: as the room's user, it makes the room's
+// ~/.codex use the admin's API key or its own login (world.ApplyRoomCodex).
+// It refuses to run as root, which would follow whatever the room left in
+// its home. Its errors never carry the key.
+func roomCodexWrite(args []string) {
+	fs := flag.NewFlagSet("aiagent room-codex-write", flag.ExitOnError)
+	_ = fs.Parse(args)
+	if os.Geteuid() == 0 {
+		fmt.Fprintln(os.Stderr, "aiagent room-codex-write: never as root")
+		os.Exit(2)
+	}
+	home := os.Getenv("HOME")
+	if !filepath.IsAbs(home) {
+		fmt.Fprintln(os.Stderr, "aiagent room-codex-write: HOME is not set")
+		os.Exit(2)
+	}
+	b, err := io.ReadAll(io.LimitReader(os.Stdin, 64<<10+1))
+	var in roomCodexInput
+	if err != nil || len(b) > 64<<10 || json.Unmarshal(b, &in) != nil {
+		fmt.Fprintln(os.Stderr, "aiagent room-codex-write: input is not the expected JSON")
+		os.Exit(1)
+	}
+	if err := world.ApplyRoomCodex(home, in.Inherit, in.Key); err != nil {
+		fmt.Fprintln(os.Stderr, "aiagent room-codex-write:", err)
+		os.Exit(1)
+	}
+}
+
+// installAgyCmd puts the Antigravity CLI in ~/.local/bin/agy
+// (world.InstallAgy). The web's "Update all CLIs" runs it through tmux.
+//
+//	aiagent install-agy
+func installAgyCmd(args []string) {
+	fs := flag.NewFlagSet("aiagent install-agy", flag.ExitOnError)
+	_ = fs.Parse(args)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "aiagent install-agy: no home folder")
+		os.Exit(2)
+	}
+	plat, err := world.AgyPlatform()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "aiagent install-agy:", err)
+		os.Exit(1)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	dest := filepath.Join(home, ".local", "bin", "agy")
+	v, err := world.InstallAgy(ctx, &http.Client{}, world.AgyManifestBase, plat, dest)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "aiagent install-agy:", err)
+		os.Exit(1)
+	}
+	fmt.Printf("agy %s installed at %s\n", v, dest)
 }

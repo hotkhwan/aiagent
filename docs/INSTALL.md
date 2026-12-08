@@ -100,8 +100,8 @@ What is handed down, per provider:
 | | Inherited from root |
 | --- | --- |
 | Claude | yes: root's access token, renewed by root every few hours; never root's refresh token |
-| Codex | no: its ChatGPT login renews with a single-use refresh token, so a copy would sign root out; sign in per room |
-| Antigravity | no; sign in per room |
+| Codex | yes, through an OpenAI API key the admin enters on the web (Accounts → Codex → "API key for rooms"); root's own ChatGPT login is never handed down (single-use refresh token) and stays root's |
+| Antigravity | no: its sign-in file holds the Google refresh token; sign in per room |
 
 The hand-down is `aiagent room-env-sync`, run by `aiagent-room-env.timer`
 every minute and right after a switch, so that timer must be enabled. It
@@ -110,6 +110,30 @@ reads root's `~/.claude/.credentials.json` and writes each inheriting room's
 kept aside in `~/.claude/.credentials.own.json` and comes back when the switch
 is turned on. A room's agents can read the token they run with. Details:
 [SECURITY.md](SECURITY.md) and [ADR 0001](adr/0001-admin-duty-accounts.md).
+
+The Codex key is posted once (a password field), kept 0600 in root's state
+folder (`/root/.local/state/aiagent/codex-api-key`) and never shown again;
+each inheriting room gets it in `~/.codex/auth.json` (0600, written as the
+room's user) within a minute. Rooms are billed per API use on that key's
+OpenAI organisation, and their agents can read it: to take it back, remove it
+on the web and revoke it in the OpenAI dashboard.
+
+**Antigravity (`agy`) on Linux.** `install.sh` installs it when missing
+(`packaging/install-clis.sh`), and on a running server the web's **Update all
+CLIs** installs a missing `agy` too (`aiagent install-agy`, as root's tmux).
+By hand, Google's own installer:
+
+```sh
+curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/agy-install.sh
+less /tmp/agy-install.sh   # read it first
+bash /tmp/agy-install.sh   # ~/.local/bin/agy, SHA-512 checked against Google's manifest
+~/.local/bin/agy --version
+```
+
+Run it as the user the main service runs as (root on a `--os-users` host).
+Before signing in to Antigravity as root, make sure
+`/usr/local/lib/aiagent/agent-box.sh` is installed (`install.sh
+--with-service` puts it there): without it the sign-in runs `agy` unboxed.
 
 "Claude for every room" (`claude setup-token`, `aiagent-claude-token`,
 `/etc/aiagent/claude.env`) is gone since v1.25.0. A `claude.env` left on a

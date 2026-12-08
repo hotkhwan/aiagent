@@ -194,6 +194,29 @@ func (c *Collector) runCLIUpdates(ctx context.Context) {
 		c.cli.results = append(c.cli.results, r)
 		c.cli.mu.Unlock()
 	}
+	if c.InstallAgy && !c.IsUserRoom && !agyInstalled() {
+		c.installAgy(ctx)
+	}
+}
+
+// installAgy runs `aiagent install-agy` (agyinstall.go) through tmux: the
+// service sees its home read-only, tmux runs outside that. The only argument
+// put in the shell line is this binary's own path, quoted.
+func (c *Collector) installAgy(ctx context.Context) {
+	r := CLIUpdate{Name: "agy", Method: "install"}
+	uctx, cancel := context.WithTimeout(ctx, cliUpdateTimeout)
+	out, err := c.Runner.Run(uctx, c.TmuxPath, "run-shell", shellQuote(reviewBin())+" install-agy")
+	cancel()
+	r.Output = truncateRunes(string(out), 1200)
+	if err != nil {
+		r.Error = err.Error()
+	}
+	if p, err := lookBin("agy"); err == nil {
+		r.Path, r.After = p, c.cliVersion(ctx, p)
+	}
+	c.cli.mu.Lock()
+	c.cli.results = append(c.cli.results, r)
+	c.cli.mu.Unlock()
 }
 
 // ClaudeModelMenu is the model choice the web offers for Claude Code. The

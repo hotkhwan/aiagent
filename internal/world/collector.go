@@ -51,6 +51,9 @@ type Collector struct {
 	// AgyKeychain also looks for Antigravity's sign-in in the macOS login
 	// keychain (accounts.go agySignedIn); NewCollector sets it on darwin.
 	AgyKeychain bool
+	// InstallAgy: "Update all CLIs" installs Antigravity when it is missing
+	// (clis.go); NewCollector sets it on Linux.
+	InstallAgy bool
 	// ClaudeEnv is the environment Claude Code runs with here (nil: this
 	// process's); ClaudeKeychain reads Claude Code's macOS keychain item (nil
 	// where there is none). See claude_account.go.
@@ -127,6 +130,7 @@ func NewCollector() *Collector {
 		ClaudePath:  os.Getenv("AIAGENT_CLAUDE"),
 		CodexPath:   os.Getenv("AIAGENT_CODEX"),
 		AgyKeychain: runtime.GOOS == "darwin",
+		InstallAgy:  runtime.GOOS == "linux",
 		Runner:      ExecRunner{},
 		CacheTTL:    3 * time.Second,
 		HistoryMax:  60,
