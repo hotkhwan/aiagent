@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -62,6 +63,10 @@ type Typer struct {
 	// Agy marks a pane running Antigravity (agy / gemini), whose idle input box
 	// can print "esc to cancel" without an active dialog (paneOnDialog).
 	Agy bool
+	// OnCleared, when set, is told what other text was cleared from the box
+	// before the message was typed (clearedDraftNote: short and redacted), so
+	// it never vanishes silently (owner, 2026-12-08).
+	OnCleared func(draft string)
 }
 
 const (
@@ -75,6 +80,9 @@ const (
 	// submitLeave: how long after an Enter the text may stay before another.
 	submitLeave   = 1500 * time.Millisecond
 	submitRetries = 2
+	// submitDraftClears: C-u presses that may go to emptying other text
+	// left in the box before the message is typed (a press takes one line).
+	submitDraftClears = 20
 )
 
 // Submit types text and presses Enter, and reports an error unless the input
@@ -105,6 +113,24 @@ func (t Typer) Submit(text string) error {
 			t.Sleep(submitPoll)
 			if before, _, dialog = t.look(); dialog {
 				return &ErrOnDialog{}
+			}
+		}
+		// Other text that stays (a picture pasted in the terminal and not
+		// sent) is emptied first: typed after it, the box is that text and
+		// the message, which is never sent and was cleared and refused
+		// (owner, 2026-12-08: "[Image #14]" then a Thai message).
+		if before != "" {
+			log.Printf("submit: the input box of pane %s holds other text, clearing it before typing: %s", t.Pane, boxDiff(before, text))
+			draft := t.boxText()
+			emptied, dialog := t.emptyBox(submitDraftClears)
+			if dialog {
+				return &ErrOnDialog{}
+			}
+			if !emptied {
+				return &ErrNotSubmitted{Msg: "the agent's input box holds other text that could not be cleared; the message was not typed"}
+			}
+			if t.OnCleared != nil {
+				t.OnCleared(clearedDraftNote(draft))
 			}
 		}
 		if err := t.Type(text); err != nil {
@@ -232,30 +258,112 @@ func rowIs(row, text string) bool {
 	return sameText(row, Redact(text)) || sameText(row, text)
 }
 
-// clearBox empties an input box that holds something other than the message,
-// one C-u at a time: Claude Code deletes a paste chip, or one line, per press
-// (measured on 2.1.325 through `claude attach`). It stops at a dialog, where
-// keys would answer it.
+// clearBox empties an input box that holds something other than the message
+// it was typed into, and reports the message as not submitted.
 func (t Typer) clearBox(text string) error {
-	for i := 0; i < strings.Count(text, "\n")*2+6; i++ {
+	if emptied, _ := t.emptyBox(strings.Count(text, "\n")*2 + 6); emptied {
+		return &ErrNotSubmitted{Msg: "the agent's input box held other text than the message, so it was cleared and nothing was submitted", Cleared: true}
+	}
+	return &ErrNotSubmitted{Msg: "the agent's input box holds other text than the message; it was not submitted"}
+}
+
+// emptyBox presses C-u at most presses times, one at a time: Claude Code
+// deletes a paste chip, or one line, per press (measured on 2.1.325 through
+// `claude attach`). It stops at a dialog, where keys would answer it.
+func (t Typer) emptyBox(presses int) (emptied, dialog bool) {
+	for i := 0; i < presses; i++ {
 		if _, err := t.Tmux("send-keys", "-t", t.Pane, "C-u"); err != nil {
-			break
+			return false, false
 		}
 		t.Sleep(submitPoll)
 		box, known, dialog := t.look()
 		if dialog || !known {
-			break
+			return false, dialog
 		}
 		if box == "" {
-			return &ErrNotSubmitted{Msg: "the agent's input box held other text than the message, so it was cleared and nothing was submitted", Cleared: true}
+			return true, false
 		}
 	}
-	return &ErrNotSubmitted{Msg: "the agent's input box holds other text than the message; it was not submitted"}
+	return false, false
 }
 
 func (t Typer) enter() error {
 	_, err := t.Tmux("send-keys", "-t", t.Pane, "Enter")
 	return err
+}
+
+// boxText is the input box as drawn, rows joined by one space ("" when the
+// screen shows no box): what clearedDraftNote describes.
+func (t Typer) boxText() string {
+	screen, err := t.Tmux("capture-pane", "-e", "-p", "-t", t.Pane)
+	if err != nil {
+		return ""
+	}
+	_, spaced, _ := readBox(screen)
+	return spaced
+}
+
+// clearedDraftMax is how many runes of a cleared text the sender is shown.
+const clearedDraftMax = 40
+
+// clearedDraftNote is what the sender is told was cleared from the box: one
+// line, redacted, at most clearedDraftMax runes and "…". Nothing after a
+// secret is shown: the box may have wrapped it over two rows, and its tail
+// on the next row is not recognised as one.
+func clearedDraftNote(box string) string {
+	s := Redact(strings.Join(strings.Fields(box), " "))
+	if i := strings.Index(s, "redacted»"); i >= 0 {
+		end := i + len("redacted»")
+		if end < len(s) {
+			return truncateRunes(s[:end], clearedDraftMax) + "…"
+		}
+	}
+	return truncateRunes(s, clearedDraftMax)
+}
+
+// ClearedDraftPrefix starts the line agcmd prints when it cleared other text
+// from the box; the service reads it back (clearedDraftFrom).
+const ClearedDraftPrefix = "cleared-draft: "
+
+// clearedDraftFrom is the cleared-text note on agcmd's output, or "".
+func clearedDraftFrom(out string) string {
+	for _, l := range strings.Split(out, "\n") {
+		if d, ok := strings.CutPrefix(strings.TrimSpace(l), strings.TrimSpace(ClearedDraftPrefix)); ok {
+			return truncateRunes(strings.TrimSpace(d), clearedDraftMax)
+		}
+	}
+	return ""
+}
+
+// sendNote carries what one send did besides typing, to the reply that
+// answers it: set by withSendNote, filled down the send path.
+type sendNote struct {
+	mu           sync.Mutex
+	clearedDraft string
+}
+
+type sendNoteKey struct{}
+
+// withSendNote gives ctx a note that the send path can fill.
+func withSendNote(ctx context.Context) (context.Context, *sendNote) {
+	n := &sendNote{}
+	return context.WithValue(ctx, sendNoteKey{}, n), n
+}
+
+// noteClearedDraft records on ctx's note, if it has one, what was cleared.
+func noteClearedDraft(ctx context.Context, draft string) {
+	if n, ok := ctx.Value(sendNoteKey{}).(*sendNote); ok && draft != "" {
+		n.mu.Lock()
+		n.clearedDraft = draft
+		n.mu.Unlock()
+	}
+}
+
+// ClearedDraft is what was cleared from the box, "" when nothing was.
+func (n *sendNote) ClearedDraft() string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.clearedDraft
 }
 
 // look reads the input box and whether a dialog is open.
@@ -281,6 +389,12 @@ var (
 // suggestion drawn dim in an empty box is not text. ok is false when the
 // screen shows no such box.
 func inputBox(screen string) (text string, ok bool) {
+	text, _, ok = readBox(screen)
+	return text, ok
+}
+
+// readBox is inputBox, and the box as drawn with its rows joined by a space.
+func readBox(screen string) (text, spaced string, ok bool) {
 	var all, bright []string
 	dim := false
 	for _, l := range strings.Split(screen, "\n") {
@@ -310,7 +424,7 @@ func inputBox(screen string) (text string, ok bool) {
 			continue
 		}
 		if i+1 >= bottom || !strings.HasPrefix(strings.TrimSpace(all[i+1]), "❯") {
-			return "", false
+			return "", "", false
 		}
 		squash := func(ls []string) string {
 			s := strings.Join(strings.Fields(strings.Join(ls, " ")), "")
@@ -319,11 +433,12 @@ func inputBox(screen string) (text string, ok bool) {
 		box, full := squash(bright[i+1:bottom]), squash(all[i+1:bottom])
 		// a drawn cursor takes the dim off the suggestion's first letter
 		if len([]rune(box)) == 1 && len([]rune(full)) > 1 {
-			box = ""
+			return "", "", true
 		}
-		return box, true
+		spaced := strings.TrimSpace(strings.TrimPrefix(strings.Join(strings.Fields(strings.Join(bright[i+1:bottom], " ")), " "), "❯"))
+		return box, spaced, true
 	}
-	return "", false
+	return "", "", false
 }
 
 // sgrDim follows the dim attribute through one SGR sequence.
@@ -412,5 +527,5 @@ func (c *Collector) submit(ctx context.Context, pane, text string) error {
 	tmux := func(args ...string) (string, error) { return c.tmux(ctx, args...) }
 	return Typer{Tmux: tmux, Sleep: c.sleep, Pane: pane, Type: func(s string) error {
 		return c.pasteToPane(ctx, pane, s)
-	}}.Submit(text)
+	}, OnCleared: func(d string) { noteClearedDraft(ctx, d) }}.Submit(text)
 }

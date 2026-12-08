@@ -490,7 +490,8 @@ func (c *Collector) Message(ctx context.Context, workspace, message string) erro
 	if err := c.requireAgentReady(ctx, w.session); err != nil {
 		return err
 	}
-	_, err = c.agcmd(ctx, "dispatch", w.name, message)
+	out, err := c.agcmd(ctx, "dispatch", w.name, message)
+	noteClearedDraft(ctx, clearedDraftFrom(out))
 	return err
 }
 
