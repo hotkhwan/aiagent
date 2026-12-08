@@ -38,6 +38,7 @@ type fakeBox struct {
 	full        string // what Enter sends when the box shows a chip
 	pendingFull string
 	clears      int
+	clearsLost  bool // C-u does nothing, as in a box that cannot be cleared
 }
 
 func (f *fakeBox) draw() string {
@@ -73,7 +74,9 @@ func (f *fakeBox) typer() Typer {
 			f.draw()
 			if args[len(args)-1] == "C-u" {
 				f.clears++
-				f.box, f.full = "", ""
+				if !f.clearsLost {
+					f.box, f.full = "", ""
+				}
 				return "", nil
 			}
 			f.enters++
@@ -135,6 +138,38 @@ func TestSubmitSendsOnce(t *testing.T) {
 				t.Fatalf("Enter pressed %d times, want %d", f.enters, f.dropEnters+1)
 			}
 		})
+	}
+}
+
+// ownerDraftMsg is the message the owner sent from the web on 2026-12-08
+// (13:51 ICT) while the terminal of that Claude Code session held a picture
+// pasted at 13:49 and never sent: the journal read the box back as
+// "[Image#14]" followed by the whole message, 261 runes against 251.
+const ownerDraftMsg = "ข้อความที่อาจทำให้งง: ในส่วน admin ยังมีข้อความ \"บัญชี AI ตั้งได้บนหน้าเว็บเท่านั้น\" ซึ่งหมายถึงบัญชีของเครื่องหลัก แต่ admin-duty จะเห็นข้อความนี้คู่กับเมนูใหม่ ผมแนะนำให้เปลี่ยนเป็น \"บัญชีของเครื่องหลักตั้งได้บนหน้าเว็บ\" เป็นงานเล็ก\nงั้นทำได้เลยครับ เอาตามคุณแนะนำ"
+
+// A box that holds text nobody is sending (a picture pasted in the terminal
+// and left there) is emptied before the message is typed, so the message is
+// sent alone instead of being typed after it and then refused.
+func TestSubmitClearsALeftDraftBeforeTyping(t *testing.T) {
+	f := &fakeBox{box: "[Image #14] "}
+	if err := f.typer().Submit(ownerDraftMsg); err != nil {
+		t.Fatalf("err = %v; the box read %q", err, f.box)
+	}
+	if len(f.sent) != 1 || f.sent[0] != ownerDraftMsg || len(f.typed) != 1 {
+		t.Fatalf("the agent received %q, typed %d times; want the message alone, typed once", f.sent, len(f.typed))
+	}
+}
+
+// A draft that does not go away is never typed after: nothing is typed and
+// the error says the box holds other text, not that the message was cut.
+func TestSubmitDoesNotTypeAfterADraftThatStays(t *testing.T) {
+	f := &fakeBox{box: "[Image #14] ", clearsLost: true}
+	var ns *ErrNotSubmitted
+	if err := f.typer().Submit(ownerDraftMsg); !errors.As(err, &ns) || ns.Cleared {
+		t.Fatalf("err = %v, want ErrNotSubmitted not Cleared", err)
+	}
+	if len(f.typed) != 0 || len(f.sent) != 0 || f.enters != 0 {
+		t.Fatalf("typed %d times, sent %q, %d Enters; want nothing", len(f.typed), f.sent, f.enters)
 	}
 }
 
