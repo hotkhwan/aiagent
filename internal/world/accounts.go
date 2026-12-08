@@ -35,7 +35,11 @@ type Account struct {
 	Org             string     `json:"org,omitempty"`
 	Expires         *time.Time `json:"expiresAt,omitempty"`
 	Detail          string     `json:"detail,omitempty"`
-	Login           *LoginFlow `json:"login,omitempty"`
+	// Logins (Claude, macOS) lists the keychain and the file sign-in when they
+	// are different accounts: Claude Code uses the keychain one, while the
+	// email above is from the last sign-in and may be the other one.
+	Logins []ClaudeLogin `json:"logins,omitempty"`
+	Login  *LoginFlow    `json:"login,omitempty"`
 }
 
 // LoginFlow is an in-progress sign-in started from the web.
@@ -130,7 +134,7 @@ func roomBusinessClaude() bool {
 }
 
 func (c *Collector) claudeAccount(ctx context.Context) Account {
-	a := Account{Provider: "claude"}
+	a := Account{Provider: "claude", Logins: c.claudeLogins()}
 	bin, args := c.ClaudeBin(), []string{"auth", "status"}
 	if roomBusinessClaude() {
 		bin, args = "env", []string{"-u", "CLAUDE_CODE_OAUTH_TOKEN", bin, "auth", "status"}
