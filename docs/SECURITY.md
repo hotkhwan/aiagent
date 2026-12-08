@@ -392,28 +392,53 @@ room); the main service's own accounts answer 403 to every device and stay
 on the web with the admin token. A sign-in or sign-out of a room's own
 Claude restarts that room's main session (`agent-loop.sh` `watch_login`,
 which reads only that room's home). Business Mode now decides
-only the model choice. A room's own Claude sign-in wins over the shared token:
-with a saved login in the room's home (or Business Mode on for Claude),
-`CLAUDE_CODE_OAUTH_TOKEN` is dropped (`env -u`, argv only) from what the room
-starts, and `packaging/agent-loop.sh` decides it again at every start; sign-in
-and sign-out in a room never use the shared token. The service only checks
-that the room's `.credentials.json` holds a login; it never returns it.
+only the model choice.
+
+**Rooms inherit the root admin's AI accounts** (v1.25.0, `--os-users`). Until
+a room's "use my own AI accounts" switch is on, it runs on **root's own Claude
+sign-in**. State plainly: every agent in such a room works on, and is billed
+to, the root admin's Claude account, and can read the access token in its own
+home. How it is handed down (`internal/world/roomclaude.go`):
+
+- `aiagent room-env-sync` (root, `aiagent-room-env.service`, every minute and
+  after a switch) reads `/root/.claude/.credentials.json` and hands each
+  inheriting room **only the access token** (8 hours), its expiry, scopes and
+  plan; never the refresh token and never root's MCP sign-ins. A room can use
+  root's account for the life of the token it holds; it cannot renew it, so
+  it can never refresh, rotate or sign out root's login. Only root refreshes:
+  the main service runs root's own `claude -p --no-session-persistence`
+  (argv, in root's tmux) in the token's last minutes while some room inherits.
+- The writer is `aiagent room-claude-write`, run as the room's own user (no
+  supplementary groups, empty environment, input on stdin; it refuses to run
+  as root) for accounts `osuser.sh` made only (`roomAccount`). It writes the
+  room's `~/.claude/.credentials.json` 0600 and keeps the room's own sign-in
+  aside in `~/.claude/.credentials.own.json`, put back when the switch is
+  turned on. Root never writes into a room's home.
+- No route returns a token: `GET /accounts` says only `inherit`
+  (`root`/`waiting`/`unavailable`) and `shared`.
+- Codex and Antigravity are not handed down (`inherit: unavailable`): Codex's
+  ChatGPT login renews with a refresh token that is replaced at each use, so
+  a copy in a room would sign root out; Antigravity is not installed on the
+  rooms' host.
+- `POST /accounts/own {"on":bool,"room":"name"}` is the main service's own
+  route (never forwarded): a user token, or its phone, flips only its own
+  room (another room: 403); an admin names the room (body or
+  `X-Aiagent-As`), an admin-duty account's default is its home room; an
+  unknown room is 404. It is audited (`aiagent.ownAccounts`) and limited to
+  one write a second. The record is `<state>/own-accounts.json` (0600); the
+  rooms read `/run/aiagent-room/own-accounts` (names only, 0644, root-owned).
+- A `CLAUDE_CODE_OAUTH_TOKEN` still in a room's environment (an
+  `/etc/aiagent/claude.env` from before v1.25.0) is never used: it is dropped
+  (`env -u`, argv only) from everything the room starts, and `agent-loop.sh`
+  unsets it.
 
 > **`codex login` logs you out the moment it starts.** If the flow is
 > interrupted you are left signed out, and you must finish it on the machine to
 > get back in. This is the CLI's behaviour, not something this service can fix.
 
-**Claude for every room** (`--os-users`, `/claude-token` routes, admin token on
-the web only: user tokens and phones get 403, and the routes are not on the
-device allowlist). Set runs `claude setup-token` in root's tmux server like a
-sign-in. The token is read off that pane by `aiagent claude-token save`, which
-runs in another tmux pane (argv, no shell) because the service cannot write
-`/etc`; it closes the setup-token pane, checks `^sk-ant-oat[A-Za-z0-9_-]{20,}$`
-and writes `/etc/aiagent/claude.env` (0600, folder 0700, written beside and
-renamed over) exactly as `packaging/claude-token.sh` does. The token is never
-in a request, an answer, a command line, the audit log or a file other than
-that one; the service only stats the file for "set" and "when". Each step is
-audited (`aiagent.claudeToken*`) and limited to one write a second.
+**Claude for every room** (the shared `claude setup-token` token,
+`/claude-token` routes, `aiagent claude-token`, `aiagent-claude-token`) was
+removed in v1.25.0: rooms inherit root's own sign-in instead (above).
 
 ## Environments
 

@@ -23,29 +23,32 @@ if [ -f "$room/CLAUDE.md" ] && { [ ! -e "$HOME/.claude/CLAUDE.md" ] || [ -L "$HO
 fi
 
 # owntoken:begin
-# The room's own Claude sign-in wins over the host's shared token (claude.env,
-# CLAUDE_CODE_OAUTH_TOKEN, which Claude Code would put first): once the room
-# signed in itself (from the web, into ~/.claude), or Business Mode gives rooms
-# their own Claude account, the token is left out. Decided at every start, so a
-# sign-in made from the web reaches the next start, and a sign-out brings the
-# shared token back.
-shared_token=${CLAUDE_CODE_OAUTH_TOKEN:-}
-biz_file=${AIAGENT_BUSINESS_FILE:-/run/aiagent-room/business.json}
-own_claude() {
-	grep -q '"accessToken"[[:space:]]*:[[:space:]]*"[^"]' "$HOME/.claude/.credentials.json" 2>/dev/null && return 0
-	[ -r "$biz_file" ] && grep -Eq '"enabled"[[:space:]]*:[[:space:]]*true' "$biz_file" && grep -Eq '"claude"[[:space:]]*:[[:space:]]*true' "$biz_file"
+# The room's Claude runs on what ~/.claude/.credentials.json holds: the
+# room's own sign-in, or the root admin's handed down to it while the room's
+# "use my own AI accounts" switch is off (aiagent room-env-sync, marked by
+# ~/.claude/.aiagent-inherited). A token in the environment (an
+# /etc/aiagent/claude.env left from before v1.25.0) would go before both, so
+# it is never used.
+claude_state() {
+	if [ -e "$HOME/.claude/.aiagent-inherited" ]; then
+		echo root
+	elif grep -q '"accessToken"[[:space:]]*:[[:space:]]*"[^"]' "$HOME/.claude/.credentials.json" 2>/dev/null; then
+		echo own
+	else
+		echo none
+	fi
 }
-claude_state() { if own_claude; then echo own; else echo shared; fi; }
-# watch_login STATE PID: once the room's own sign-in comes or goes (made from
-# the web), end PID's claude so the loop starts it again on the account now
-# in use. Only this room's: it reads only this home.
+# watch_login STATE PID: once the room moves between root's login and its
+# own (the switch), or its own sign-in comes or goes (made from the web), end
+# PID's claude so the loop starts it again on the account now in use. Root's
+# next token (every few hours) is no switch: Claude Code rereads the file.
+# Only this room's: it reads only this home.
 watch_login() {
 	while [ "$(claude_state)" = "$1" ]; do sleep "${AIAGENT_LOGIN_POLL:-3}"; done
 	pkill -TERM -x -P "$2" claude
 }
 claude_env() {
 	unset CLAUDE_CODE_OAUTH_TOKEN
-	if [ -n "$shared_token" ] && ! own_claude; then export CLAUDE_CODE_OAUTH_TOKEN=$shared_token; fi
 	return 0
 }
 # owntoken:end

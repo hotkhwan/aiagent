@@ -36,10 +36,10 @@ What you have afterwards:
 Then:
 
 1. Open the web, paste the admin token.
-2. **Accounts → Claude for every room → Set**: one Claude sign-in for every
-   room (see below).
-3. **Accounts**: sign in to Claude, Codex and Google Antigravity; create a room
-   for each line of work.
+2. Sign root in to Claude (as root: `claude auth login`). Every room inherits
+   this sign-in until its "use my own AI accounts" switch is on (see below).
+3. **Accounts**: sign in to Codex and Google Antigravity; create a room for
+   each line of work.
 
 Codex and Antigravity run as unprivileged ids that see the system, the `--code`
 folder read-only, their own work folder and their own sign-in, and nothing else
@@ -87,35 +87,33 @@ nobody has to answer permission prompts at a terminal. Revoking the token stops
 the room, archives its home to `/var/backups/aiagent-users` and removes the OS
 user.
 
-One Claude sign-in serves every room. Set it once from the web, with the
-admin token: **Accounts → Claude for every room → Set** (or **Replace**). The
-server runs `claude setup-token`; open the link it shows, sign in with your own
-Claude account, and paste the code back. The server reads the token off the
-setup-token screen itself, writes it, and restarts the running rooms; the
-token never comes to the browser and is not shown again. The card says whether
-a token is set and when. **Remove** sends the rooms back to their own sign-in.
-A user token or a phone cannot see or change it.
+A room inherits the root admin's AI accounts by default: it runs on root's
+own Claude sign-in at once, with no sign-in of its own. Each room has a switch
+on its Accounts card, **Use my own AI accounts**: on, the room uses the
+accounts it signed in itself (the Login buttons below it); off, root's again.
+Either way the room's main session restarts on the account now in use. A room
+user flips their own room's switch (web or phone); an admin may flip any
+room's.
 
-Without the web (or on an older version), do the same as root **in your own
-terminal** (not through an agent or a chat, where the token would stay in the
-transcript):
+What is handed down, per provider:
 
-```sh
-claude setup-token            # sign in with your own Claude account
-aiagent-claude-token set      # paste that token (hidden)
-```
-
-| Command | What it does |
+| | Inherited from root |
 | --- | --- |
-| `aiagent-claude-token status` | whether a token is set |
-| `aiagent-claude-token set` | set or replace it; running rooms restart |
-| `aiagent-claude-token remove` | rooms go back to their own sign-in |
+| Claude | yes: root's access token, renewed by root every few hours; never root's refresh token |
+| Codex | no: its ChatGPT login renews with a single-use refresh token, so a copy would sign root out; sign in per room |
+| Antigravity | no; sign in per room |
 
-Both write the same file: `/etc/aiagent/claude.env` (root only, one line
-`CLAUDE_CODE_OAUTH_TOKEN=...`). The web's write runs `aiagent claude-token
-save|remove` in a pane of root's tmux server, because the web service itself
-cannot write `/etc`. A room's agent can read the token it runs with. When it
-expires, press **Replace** (or run the two commands again).
+The hand-down is `aiagent room-env-sync`, run by `aiagent-room-env.timer`
+every minute and right after a switch, so that timer must be enabled. It
+reads root's `~/.claude/.credentials.json` and writes each inheriting room's
+`~/.claude/.credentials.json` as that room's user; the room's own sign-in is
+kept aside in `~/.claude/.credentials.own.json` and comes back when the switch
+is turned on. A room's agents can read the token they run with. Details:
+[SECURITY.md](SECURITY.md) and [ADR 0001](adr/0001-admin-duty-accounts.md).
+
+"Claude for every room" (`claude setup-token`, `aiagent-claude-token`,
+`/etc/aiagent/claude.env`) is gone since v1.25.0. A `claude.env` left on a
+machine is ignored by the rooms; remove it, and `/usr/local/sbin/aiagent-claude-token`.
 
 | | Admin token | User token (a room) |
 | --- | --- | --- |
@@ -229,7 +227,7 @@ would apply, `--remove` takes the routes away.
 
 ## One person, several rooms
 
-Rooms that share one Claude sign-in are for **one person**: the subscriber,
+Rooms that inherit root's Claude sign-in are for **one person**: the subscriber,
 keeping their own work apart on their own machine. Anthropic's
 [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) do not allow
 sharing a Free, Pro or Max account, or making it available to anyone else, and
@@ -237,8 +235,8 @@ sharing a Free, Pro or Max account, or making it available to anyone else, and
 expect each end user to authenticate with their own credentials.
 
 - Do not give a room's token to another person while it uses your sign-in.
-- If someone else needs a room, do not set "Claude for every room" (or
-  `aiagent-claude-token`) on that machine (it applies to every room); each person signs in to their own room
+- If someone else needs a room, turn that room's **Use my own AI accounts**
+  switch on (rooms inherit root's account by default) and have them sign in
   with their own account.
 - Usage limits are the account's, shared by every room.
 

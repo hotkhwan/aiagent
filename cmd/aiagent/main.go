@@ -85,11 +85,9 @@ const usage = `aiagent — a village view of the AI coding agents running on thi
                             read one GitLab merge request's state with a vault
                             token; prints the state, never the token
   aiagent room-env-sync     (root, aiagent-room-env.service) give each room its
-                            dev/uat environment files; never a prod value
-  aiagent claude-token save --pane NAME | remove
-                            (root, run by the web in tmux) set or remove every
-                            room's Claude token (/etc/aiagent/claude.env); for a
-                            terminal use aiagent-claude-token
+                            dev/uat environment files (never a prod value) and
+                            root's Claude sign-in, without its refresh token,
+                            for the rooms that inherit it
 
 Run "aiagent serve --help" for the serve flags.
 `
@@ -149,8 +147,8 @@ func main() {
 		roomEnvSync(os.Args[2:])
 	case "room-env-write":
 		roomEnvWrite(os.Args[2:])
-	case "claude-token":
-		claudeTokenCmd(os.Args[2:])
+	case "room-claude-write":
+		roomClaudeWrite(os.Args[2:])
 	case "-h", "--help", "help":
 		fmt.Print(usage)
 	default:
@@ -228,6 +226,11 @@ func serve(args []string) {
 
 	col := world.NewCollector()
 	col.IsUserRoom = *listen == "systemd"
+	if col.IsUserRoom {
+		if u, err := user.Current(); err == nil {
+			col.RoomName, col.OwnAccountsPath = u.Username, world.OwnAccountsPath
+		}
+	}
 	if *homes != "" {
 		col.Homes = splitList(*homes)
 	} else if home, err := os.UserHomeDir(); err == nil && home != "" {
@@ -312,11 +315,6 @@ func serve(args []string) {
 		svc.OSUsers = &world.OSUsers{SocketDir: "/run/aiagent-users", TokenDir: filepath.Join(dir, "instances"), ModelDir: "/run/aiagent-room", Runner: world.ExecRunner{}}
 		svc.Duties = &world.RoomDuties{Path: *dutiesConf}
 		startPreview(svc, *previewConf)
-		// every room's Claude token, set from the web: the write runs this
-		// binary in tmux, outside the service's sandbox (claudetoken.go)
-		if exe, err := os.Executable(); err == nil {
-			svc.ClaudeToken = &world.ClaudeTokenSetup{Env: world.ClaudeEnv{Path: world.ClaudeEnvPath}, Exe: exe}
-		}
 	} else {
 		// No rooms, but the admin's own token still has a role, sessions can
 		// be put on the admin list, and the web shows both (a single-user

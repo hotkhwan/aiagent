@@ -95,7 +95,7 @@ Done. The web answers on ${listen:-127.0.0.1:8890}, path /aiagent. Keep it behin
 a private network or a reverse proxy that terminates TLS.
 
 Next, in this terminal:
-  claude setup-token && aiagent-claude-token set     one Claude sign-in for every room
+  claude auth login                   root's Claude sign-in, which every room inherits
 On the web, with the admin token:
   Accounts: sign in to Claude, Codex and Google Antigravity; create rooms
 To see the agents:   tmux attach -t $(sed -n 's/^SESSION=//p' /etc/aiagent/agents.conf)
