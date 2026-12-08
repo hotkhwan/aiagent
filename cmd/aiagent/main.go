@@ -87,7 +87,10 @@ const usage = `aiagent — a village view of the AI coding agents running on thi
   aiagent room-env-sync     (root, aiagent-room-env.service) give each room its
                             dev/uat environment files (never a prod value) and
                             root's Claude sign-in, without its refresh token,
-                            for the rooms that inherit it
+                            and the admin's Codex API key, for the rooms that
+                            inherit them
+  aiagent install-agy       put the Antigravity CLI in ~/.local/bin/agy from
+                            Google's release manifest, checked by its SHA-512
 
 Run "aiagent serve --help" for the serve flags.
 `
@@ -149,6 +152,10 @@ func main() {
 		roomEnvWrite(os.Args[2:])
 	case "room-claude-write":
 		roomClaudeWrite(os.Args[2:])
+	case "room-codex-write":
+		roomCodexWrite(os.Args[2:])
+	case "install-agy":
+		installAgyCmd(os.Args[2:])
 	case "-h", "--help", "help":
 		fmt.Print(usage)
 	default:
