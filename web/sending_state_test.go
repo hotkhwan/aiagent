@@ -63,9 +63,14 @@ func TestDraftKeepsWhatAPasteTokenStandsFor(t *testing.T) {
 	if !strings.Contains(jsFunc(t, app, "saveDraft"), "pastes") || !strings.Contains(jsFunc(t, app, "restoreDraft"), "st.pastes = d.pastes") {
 		t.Errorf("the draft must keep the pasted text behind each token")
 	}
-	i := strings.Index(app, "ta.setRangeText(tok")
-	if i < 0 || !strings.Contains(app[i:i+120], "saveDraft()") {
-		t.Errorf("setRangeText fires no input event: the paste handler must save the draft")
+	// the token goes in through editBox, which fires the box's input event
+	// (execCommand does; setRangeText does not, so editBox fires it), and the
+	// composer's input handler saves the draft
+	if eb := jsFunc(t, app, "editBox"); !strings.Contains(eb, "dispatchEvent(new Event('input'") {
+		t.Errorf("setRangeText fires no input event: editBox must fire one so the draft is saved")
+	}
+	if !strings.Contains(app, "$('askText').addEventListener('input', () => { growText(); saveDraft() })") {
+		t.Errorf("the composer's input handler must save the draft")
 	}
 }
 
