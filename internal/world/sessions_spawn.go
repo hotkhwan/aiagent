@@ -394,7 +394,11 @@ func (c *Collector) createSession(ctx context.Context, req CreateSessionRequest)
 	if parentIDRE.MatchString(req.Parent) {
 		tmuxArgs = append(tmuxArgs, "-e", ParentSessionEnv+"="+req.Parent)
 	}
-	tmuxArgs = append(append(tmuxArgs, "--", bin), args...)
+	if prov == "claude" {
+		tmuxArgs = append(append(tmuxArgs, "--"), c.claudeArgv(bin, args...)...)
+	} else {
+		tmuxArgs = append(append(tmuxArgs, "--", bin), args...)
+	}
 	tctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	if out, err := c.Runner.Run(tctx, c.TmuxPath, tmuxArgs...); err != nil {

@@ -141,9 +141,6 @@ func (s *Service) forward(c fiber.Ctx, name string) error {
 	if status == 200 && path == "/snapshot" && identity(c).Role == RoleUser {
 		b = s.withOthers(c, name, b)
 	}
-	if status == 200 && path == "/accounts" && identity(c).Role == RoleUser {
-		b = filterBusinessAccounts(b, s.loadRoomPolicy().Business)
-	}
 	// The room hands out a one-load link to a review page; the frame asks
 	// this service for it, so it must know which room the link belongs to.
 	if t := roomReviewTicket(c.Method(), path, status, b); t != "" {
@@ -446,32 +443,4 @@ func (s *Service) forwardAudited(c fiber.Ctx, name string) error {
 		}
 	}
 	return s.forward(c, name)
-}
-
-// filterBusinessAccounts keeps full account status only for providers enabled
-// under Business Mode; disabled providers are marked sharedWithAdmin so the
-// room's UI tells the user they use the admin's account.
-func filterBusinessAccounts(raw []byte, biz BusinessPolicy) []byte {
-	var env struct {
-		Code    string `json:"code"`
-		Details struct {
-			Accounts []Account `json:"accounts"`
-		} `json:"details"`
-	}
-	if json.Unmarshal(raw, &env) != nil || env.Details.Accounts == nil {
-		return raw
-	}
-	out := make([]Account, 0, len(env.Details.Accounts))
-	for _, a := range env.Details.Accounts {
-		if biz.Allows(a.Provider) {
-			out = append(out, a)
-		} else {
-			out = append(out, Account{Provider: a.Provider, SharedWithAdmin: true})
-		}
-	}
-	b, err := json.Marshal(okEnv(fiber.Map{"accounts": out, "business": biz}))
-	if err != nil {
-		return raw
-	}
-	return b
 }

@@ -168,20 +168,21 @@ func MacKeychain(service, account string) ([]byte, bool) {
 }
 
 // claudeCreds is the lookup for the instance's own Claude Code: the service's
-// environment (without the admin token when a room has its own sign-in, as
+// environment (without the shared token when a room has its own sign-in, as
 // claudeAccount runs it) and home.
 func (c *Collector) claudeCreds() ClaudeCreds {
-	env := c.ClaudeEnv
-	if env == nil {
-		env = os.Getenv
-	}
-	if roomBusinessClaude() {
-		inner := env
+	return c.claudeCredsWith(!c.roomOwnClaude())
+}
+
+// claudeCredsWith is the lookup with or without CLAUDE_CODE_OAUTH_TOKEN.
+func (c *Collector) claudeCredsWith(token bool) ClaudeCreds {
+	env := c.getenv
+	if !token {
 		env = func(k string) string {
 			if k == "CLAUDE_CODE_OAUTH_TOKEN" {
 				return ""
 			}
-			return inner(k)
+			return c.getenv(k)
 		}
 	}
 	return ClaudeCreds{Getenv: env, Home: c.serviceHome(), Keychain: c.ClaudeKeychain}

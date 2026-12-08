@@ -319,17 +319,17 @@ func (s *Service) userMay(c fiber.Ctx) bool {
 	}
 	who := identity(c)
 	biz := s.businessForUser(who)
-	// Business Mode: when the admin enables separate AI accounts on an
-	// --os-users host, room users may manage only their own room's allowed
-	// provider logins and Codex default (requests forward to their own OS user
-	// instance).
+	// On an --os-users host every room is its own OS user with its own home:
+	// a room user signs in their own AI accounts (Claude, Codex, Antigravity)
+	// whether or not Business Mode is on; the request goes to their own
+	// instance. Business Mode decides only who may pick their own model.
 	if s.OSUsers != nil && who.OSUser != "" {
 		if c.Method() == "GET" && path == "/accounts" {
-			return biz.Enabled
+			return true
 		}
 		if c.Method() == "POST" {
-			if m := userAccountActionPath.FindStringSubmatch(path); m != nil {
-				return biz.Allows(m[1])
+			if userAccountActionPath.MatchString(path) {
+				return true
 			}
 			if path == "/codex/model" {
 				return biz.Allows("codex")

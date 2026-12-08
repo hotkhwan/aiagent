@@ -102,8 +102,8 @@ func TestUserRequestsGoOnlyToTheirInstance(t *testing.T) {
 	// admin-only routes are refused here, before anything is forwarded; and a
 	// user cannot name another instance
 	seen = nil
-	if code, _, _ := e.do(t, "GET", apiPrefix+"/accounts", user, ""); code != 403 || len(seen) != 0 {
-		t.Fatalf("accounts = %d, forwarded %v", code, seen)
+	if code, _, _ := e.do(t, "GET", apiPrefix+"/tokens", user, ""); code != 403 || len(seen) != 0 {
+		t.Fatalf("tokens = %d, forwarded %v", code, seen)
 	}
 	if code, _, body := e.do(t, "GET", apiPrefix+"/snapshot", admin, ""); code != 200 || strings.Contains(body, "vibe-a") {
 		t.Fatalf("admin was sent to a user instance: %s", body)
