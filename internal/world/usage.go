@@ -4,7 +4,11 @@
 // (5-hour and 7-day, used_percentage + resets_at) only to the status line
 // command. `aiagent statusline` is that command: it prints a short
 // status line and saves just those numbers (plus the model name) to
-// ~/.claude/aiagent-usage.json, which the collector reads. Nothing else from the
+// ~/.claude/aiagent-usage/<account>.json, which the collector reads. The
+// account is ClaudeAccountKey of the sign-in the calling Claude Code uses
+// (claude_account.go): processes signed in as different accounts share one
+// home, and each keeps its own reading. A reading with no account (older
+// versions, ~/.claude/aiagent-usage.json) is still read. Nothing else from the
 // status line input (cwd, transcript path, cost) is kept.
 package world
 
@@ -15,6 +19,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -28,6 +33,7 @@ type UsageWindow struct {
 // ClaudeUsage is the last reading saved by the status line command.
 type ClaudeUsage struct {
 	ObservedAt time.Time    `json:"observedAt"`
+	Account    string       `json:"account,omitempty"` // ClaudeAccountKey; "" = unknown
 	Model      string       `json:"model,omitempty"`
 	FiveHour   *UsageWindow `json:"fiveHour,omitempty"`
 	SevenDay   *UsageWindow `json:"sevenDay,omitempty"`
@@ -35,8 +41,42 @@ type ClaudeUsage struct {
 
 const usageFile = "aiagent-usage.json"
 
-// UsagePath is where a home's reading is kept.
+// UsagePath is where a home's reading with no account is kept (the format of
+// older versions, and of a status line that could not tell the account).
 func UsagePath(home string) string { return filepath.Join(home, ".claude", usageFile) }
+
+// usageDir keeps one reading per account.
+func usageDir(home string) string { return filepath.Join(home, ".claude", "aiagent-usage") }
+
+var accountKeyRE = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
+// accountUsagePath is where an account's reading is kept; "" for no account.
+func accountUsagePath(home, account string) string {
+	if !accountKeyRE.MatchString(account) {
+		return UsagePath(home)
+	}
+	return filepath.Join(usageDir(home), account+".json")
+}
+
+// usageKeep is how long a reading of an account no longer seen is kept.
+const usageKeep = 8 * 24 * time.Hour
+
+// claudeUsages returns every reading saved under a home.
+func claudeUsages(home string) []ClaudeUsage {
+	paths, _ := filepath.Glob(filepath.Join(usageDir(home), "*.json"))
+	var out []ClaudeUsage
+	for _, p := range append(paths, UsagePath(home)) {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var u ClaudeUsage
+		if json.Unmarshal(b, &u) == nil {
+			out = append(out, u)
+		}
+	}
+	return out
+}
 
 type statusInput struct {
 	Model *struct {
@@ -84,14 +124,18 @@ func parseWindow(raw json.RawMessage) *UsageWindow {
 }
 
 // RunStatusline reads Claude Code's status line JSON from in, saves the
-// usage reading under home and writes the status line to out.
-func RunStatusline(in io.Reader, out io.Writer, home string, now time.Time) error {
+// usage reading under home as account's (ClaudeAccountKey, "" when unknown)
+// and writes the status line to out.
+func RunStatusline(in io.Reader, out io.Writer, home, account string, now time.Time) error {
 	var si statusInput
 	if err := json.NewDecoder(io.LimitReader(in, 1<<20)).Decode(&si); err != nil {
 		fmt.Fprintln(out, "aiagent")
 		return err
 	}
 	u := ClaudeUsage{ObservedAt: now.UTC()}
+	if accountKeyRE.MatchString(account) {
+		u.Account = account
+	}
 	if si.Model != nil {
 		u.Model = truncateRunes(firstNonEmpty(si.Model.DisplayName, si.Model.ID), 60)
 	}
@@ -115,7 +159,10 @@ func RunStatusline(in io.Reader, out io.Writer, home string, now time.Time) erro
 		return nil // nothing worth saving (e.g. API-key sessions have no plan windows)
 	}
 	b, _ := json.Marshal(u)
-	path := UsagePath(home)
+	path := accountUsagePath(home, u.Account)
+	if u.Account != "" {
+		pruneUsages(home, now)
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -136,6 +183,17 @@ func RunStatusline(in io.Reader, out io.Writer, home string, now time.Time) erro
 		return err
 	}
 	return os.Rename(tmp.Name(), path)
+}
+
+// pruneUsages drops readings of accounts not seen for usageKeep (each token
+// refresh starts a new key).
+func pruneUsages(home string, now time.Time) {
+	paths, _ := filepath.Glob(filepath.Join(usageDir(home), "*.json"))
+	for _, p := range paths {
+		if fi, err := os.Stat(p); err == nil && now.Sub(fi.ModTime()) > usageKeep {
+			_ = os.Remove(p)
+		}
+	}
 }
 
 func firstNonEmpty(v ...string) string {
@@ -184,24 +242,35 @@ func (c *Collector) googleQuotas(now time.Time) []Quota {
 	return out
 }
 
+// claudeQuotas shows the reading of the account the instance is signed in as
+// (the sign-in its Claude Code uses, as the Accounts page). Readings of other
+// accounts on the box are never shown as current. When the sign-in cannot be
+// read, the newest reading is shown unless the credentials file changed after
+// it (the guard of older versions).
 func (c *Collector) claudeQuotas(now time.Time) []Quota {
+	cur, known := c.currentClaude(now)
 	var best *ClaudeUsage
-	var switched bool
+	var switched, others bool
 	for _, h := range c.homes() {
-		b, err := os.ReadFile(UsagePath(h))
-		if err != nil {
-			continue
-		}
-		var u ClaudeUsage
-		if json.Unmarshal(b, &u) == nil && (best == nil || u.ObservedAt.After(best.ObservedAt)) {
+		for _, u := range claudeUsages(h) {
+			if known && u.Account != cur.Key {
+				others = true
+				continue
+			}
+			if best != nil && !u.ObservedAt.After(best.ObservedAt) {
+				continue
+			}
+			u := u
 			best = &u
-			// a reading taken before the credentials changed belongs to the
-			// previous account (account switch): do not show it as current
-			fi, err := os.Stat(filepath.Join(h, ".claude", ".credentials.json"))
-			switched = err == nil && fi.ModTime().After(u.ObservedAt)
+			if !known {
+				// a reading taken before the credentials changed belongs to the
+				// previous account (account switch): do not show it as current
+				fi, err := os.Stat(filepath.Join(h, ".claude", ".credentials.json"))
+				switched = err == nil && fi.ModTime().After(u.ObservedAt)
+			}
 		}
 	}
-	if best != nil && switched {
+	if best == nil && others || best != nil && switched {
 		return []Quota{{ProviderID: "anthropic", Mode: "guarded", Confidence: "unknown",
 			Source: "account changed; waiting for the first reading from the new account"}}
 	}

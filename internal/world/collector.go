@@ -51,8 +51,17 @@ type Collector struct {
 	// AgyKeychain also looks for Antigravity's sign-in in the macOS login
 	// keychain (accounts.go agySignedIn); NewCollector sets it on darwin.
 	AgyKeychain bool
-	agyModels   agyModelCache
-	Sleep       func(time.Duration)
+	// ClaudeEnv is the environment Claude Code runs with here (nil: this
+	// process's); ClaudeKeychain reads Claude Code's macOS keychain item (nil
+	// where there is none). See claude_account.go.
+	ClaudeEnv      func(string) string
+	ClaudeKeychain func(service, account string) ([]byte, bool)
+	claudeMu       sync.Mutex
+	claudeCur      ClaudeLogin
+	claudeKnown    bool
+	claudeAt       time.Time
+	agyModels      agyModelCache
+	Sleep          func(time.Duration)
 	// TrustedRoots returns the folders whose subfolders may be marked trusted
 	// for Claude Code before a session is started there (trust.go); nil or
 	// empty trusts nothing. OnTrust records each attempt (the audit log).
@@ -117,6 +126,9 @@ func NewCollector() *Collector {
 		Runner:      ExecRunner{},
 		CacheTTL:    3 * time.Second,
 		HistoryMax:  60,
+	}
+	if runtime.GOOS == "darwin" {
+		c.ClaudeKeychain = MacKeychain
 	}
 	if v := os.Getenv("AIAGENT_HOMES"); v != "" {
 		for _, h := range strings.Split(v, ":") {

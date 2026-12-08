@@ -108,8 +108,15 @@ func main() {
 		// Runs as the user on every status-line refresh. Print a short line and
 		// keep only the plan usage numbers. Errors stay silent: a status line
 		// that writes an error on every keystroke is worse than a quiet one.
+		// The reading is kept as the account of the sign-in this Claude Code
+		// uses (a key of its token, never the token).
 		home, _ := os.UserHomeDir()
-		_ = world.RunStatusline(os.Stdin, os.Stdout, home, time.Now())
+		creds := world.ClaudeCreds{Home: home}
+		if runtime.GOOS == "darwin" {
+			creds.Keychain = world.MacKeychain
+		}
+		cur, _ := creds.Current()
+		_ = world.RunStatusline(os.Stdin, os.Stdout, home, cur.Key, time.Now())
 	case "git-credential":
 		gitCredential(os.Args[2:])
 	case "gitlab-mr":
