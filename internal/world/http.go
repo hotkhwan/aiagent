@@ -1114,7 +1114,8 @@ func (s *Service) handleSessionMessage(c fiber.Ctx) error {
 			return fiber.Map{"sessionId": id}, err
 		}
 		sentAt := s.Collector.now()
-		how, err := s.Collector.SendToSession(c.Context(), id, body.Message)
+		ctx, note := withSendNote(c.Context())
+		how, err := s.Collector.SendToSession(ctx, id, body.Message)
 		// An agent that is mid-task cannot be typed into. Rather than lose
 		// the message — the picture it refers to is already uploaded — hold
 		// it and let the outbox deliver it when the session is free.
@@ -1134,6 +1135,10 @@ func (s *Service) handleSessionMessage(c fiber.Ctx) error {
 		// tmux exiting 0 is not delivery; the transcript is the evidence.
 		delivery := s.Collector.AwaitDelivery(c.Context(), id, body.Message, sentAt)
 		out := fiber.Map{"sessionId": id, "via": how, "delivery": delivery, "woken": woken}
+		// optional: other text cleared from the agent's input box first
+		if d := note.ClearedDraft(); d != "" {
+			out["clearedDraft"] = d
+		}
 		s.commandSent(c, out, id)
 		return out, nil
 	})

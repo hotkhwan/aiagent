@@ -228,6 +228,8 @@ func send(target, running, text string) error {
 		Type: func(s string) error {
 			return paste(target, s)
 		},
+		// the service reads this line back and tells the sender
+		OnCleared: func(d string) { fmt.Println(world.ClearedDraftPrefix + d) },
 	}.Submit(text)
 }
 

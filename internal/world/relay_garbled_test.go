@@ -2,6 +2,7 @@ package world
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -80,5 +81,32 @@ func TestSubmitSendsABareImagePathShownAsAnImageChip(t *testing.T) {
 	}
 	if len(f.sent) != 1 || f.sent[0] != msg {
 		t.Fatalf("sent %q, want the message once", f.sent)
+	}
+}
+
+// Owner, 2026-12-08: a picture left in the terminal's input box was cleared
+// before a web message was typed. The reply says what was cleared, so it
+// never vanishes silently; a reply with nothing cleared has no such field.
+func TestTheSendReplySaysWhatWasClearedFromTheBox(t *testing.T) {
+	e := outboxEnv(t)
+	tok, _ := e.store.Enable("test")
+	e.runner.claudeInput = true
+	e.runner.box, e.runner.boxFull = "[Image #14]", "[Image #14]"
+	body, _ := json.Marshal(map[string]string{"message": ownerDraftMsg})
+	code, m, raw := e.do(t, "POST", apiPrefix+"/sessions/"+outboxSession+"/message", tok, string(body))
+	if code != 200 {
+		t.Fatalf("send = %d %s", code, raw)
+	}
+	if got := e.runner.submitted; len(got) != 1 || got[0] != ownerDraftMsg {
+		t.Fatalf("the agent received %q, want the message alone", got)
+	}
+	data, _ := m["details"].(map[string]any)
+	if data["clearedDraft"] != "[Image #14]" {
+		t.Fatalf("reply %s does not say the picture was cleared", raw)
+	}
+	nextWrite(e)
+	_, m, raw = e.do(t, "POST", apiPrefix+"/sessions/"+outboxSession+"/message", tok, `{"message":"ต่อเลย"}`)
+	if data, _ := m["details"].(map[string]any); data == nil || data["clearedDraft"] != nil {
+		t.Fatalf("reply %s has clearedDraft with nothing cleared", raw)
 	}
 }

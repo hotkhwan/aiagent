@@ -1861,11 +1861,12 @@ function drawPopComposer (want) {
   const targetOf = () => (pick ? targets.find(s => s.sessionId === pick.value) : targets[0]) || targets[0]
   const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp,.zip,application/zip,application/x-zip-compressed,.md,.markdown,.txt,text/markdown,text/plain', multiple: true, hidden: true })
   file.addEventListener('change', () => { addFiles(file.files, thumbs); file.value = '' })
-  ta.addEventListener('paste', e => pasteImages(e, thumbs))
+  ta.addEventListener('paste', e => { pasteImages(e, thumbs); foldPaste(e, ta) })
   const go = h('button', { type: 'button', class: 'pri' }, tr('ส่ง'))
   const send = () => { sendOnce(ta, go, () => sendChat(targetOf(), ta, thumbs)).then(() => { ta.style.height = '' }); return false }
   go.addEventListener('click', send)
   ta.addEventListener('keydown', e => {
+    pasteBlockKey(e, ta)
     if (e.key === 'Enter' && !e.shiftKey && !isPhone()) { e.preventDefault(); if (!e.repeat) send() }
   })
   const last = [...(st.monMsgs[targets[0].sessionId] || [])].reverse().find(m => m.role === 'assistant')
@@ -1907,7 +1908,8 @@ function drawSheetComposer () {
   const thumbs = h('div', { class: 'thumbs' })
   const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp,.zip,application/zip,application/x-zip-compressed,.md,.markdown,.txt,text/markdown,text/plain', multiple: true, hidden: true })
   file.addEventListener('change', () => { addFiles(file.files, thumbs); file.value = '' })
-  ta.addEventListener('paste', e => pasteImages(e, thumbs))
+  ta.addEventListener('paste', e => { pasteImages(e, thumbs); foldPaste(e, ta) })
+  ta.addEventListener('keydown', e => pasteBlockKey(e, ta))
   const go = h('button', { type: 'button', class: 'pri' }, tr('ส่ง'))
   const send = () => {
     const now = composerSession()
@@ -3148,6 +3150,12 @@ async function cancelPending (sess) {
   await act('/sessions/' + encodeURIComponent(sess.sessionId) + '/pending/cancel', {}, r => tr('ยกเลิกแล้ว ') + (r.cancelled || 0) + tr(' ข้อความ'))
 }
 
+// clearedNote is what a /message reply says was cleared from the agent's input
+// box before the message was typed (clearedDraft: short, redacted), or ''.
+function clearedNote (r) {
+  return r && r.clearedDraft ? ' · ' + tr('ลบข้อความ/รูปที่ค้างในช่องพิมพ์ของ agent ออกก่อนส่ง: ') + r.clearedDraft : ''
+}
+
 async function sendChat (sess, ta, thumbs) {
   let text = expandPastes(ta.value).trim()
   const files = st.attach || []
@@ -3165,21 +3173,22 @@ async function sendChat (sess, ta, thumbs) {
   const withPics = files.length ? tr(' พร้อมรูป ') + files.length + tr(' รูป') : ''
   const mine = st.sending = { sid: sess.sessionId, text, sent: false, at: Date.now() }
   drawSending()
-  const ok = await act('/sessions/' + encodeURIComponent(sess.sessionId) + '/message', { message: text, sendId: draftSendId(ta, sess.sessionId + '\n' + text) }, r => r.queued
+  const ok = await act('/sessions/' + encodeURIComponent(sess.sessionId) + '/message', { message: text, sendId: draftSendId(ta, sess.sessionId + '\n' + text) }, r => (r.queued
     ? sess.displayName + tr(' กำลังทำงานอยู่ — เก็บข้อความไว้ให้แล้ว จะส่งเองเมื่อว่าง') + withPics
     : (mine.delivery = r.delivery) === 'unknown'
       ? tr('พิมพ์ส่งให้ ') + sess.displayName + tr(' แล้ว') + withPics
       : r.delivery === 'held'
         ? sess.displayName + tr(' กำลังทำงานอยู่ — ข้อความอยู่ในคิวของ agent แล้ว จะอ่านเมื่อถึงคิว') + withPics
-        : tr('ส่ง agent แล้ว') + ': ' + sess.displayName + withPics)
+        : tr('ส่ง agent แล้ว') + ': ' + sess.displayName + withPics) + clearedNote(r))
   if (!ok && st.sending === mine) { st.sending = null; drawSending(); drawSuggest() }
   if (ok) {
     mine.sent = true
     drawSending()
     drawSuggest()
     forgetSendId(ta)
+    // only this box's pastes: another composer may hold its own
+    clearPastes(ta.value)
     ta.value = ''
-    clearPastes()
     clearDraft()
     for (const f of files) { if (f.url) URL.revokeObjectURL(f.url) }
     st.attach = []
@@ -3740,13 +3749,13 @@ async function resendStuck (sess, stuck) {
     const mine = st.sending = { sid: sess.sessionId, text, sent: false, at: Date.now() }
     drawSending()
     drawSuggest()
-    const ok = await act('/sessions/' + encodeURIComponent(sess.sessionId) + '/message', { message: text, sendId: newSendId(), resend: true }, r => r.queued
+    const ok = await act('/sessions/' + encodeURIComponent(sess.sessionId) + '/message', { message: text, sendId: newSendId(), resend: true }, r => (r.queued
       ? sess.displayName + tr(' กำลังทำงานอยู่ — เก็บข้อความไว้ให้แล้ว จะส่งเองเมื่อว่าง')
       : (mine.delivery = r.delivery) === 'unknown'
         ? tr('พิมพ์ส่งให้ ') + sess.displayName + tr(' แล้ว')
         : r.delivery === 'held'
           ? sess.displayName + tr(' กำลังทำงานอยู่ — ข้อความอยู่ในคิวของ agent แล้ว จะอ่านเมื่อถึงคิว')
-          : tr('ส่ง agent แล้ว') + ': ' + sess.displayName)
+          : tr('ส่ง agent แล้ว') + ': ' + sess.displayName) + clearedNote(r))
     if (!ok && st.sending === mine) {
       // Keep the message marked as stuck so the user can still retry or cancel.
       mine.sent = true
@@ -4204,7 +4213,7 @@ async function openReview (id) {
         const text = tr('คำขอจากห้อง ') + r.owner + tr(' ผ่านการตรวจบนเว็บแล้ว: ') + r.title + (r.summary ? '\n' + r.summary : '') +
           tr('\nงานอยู่ในห้องนั้น (commit ในเครื่อง) ให้ตรวจ diff ทุกไฟล์ secret และ version ที่ bump แล้ว push และเปิด merge request ตามกติกาของ repo นี้ ถ้าพบปัญหาให้หยุดและรายงาน')
         if (!await confirmBox(tr('ส่งต่อให้ ') + target.displayName, tr('session นี้จะได้รับคำสั่งให้ตรวจ แล้ว push และเปิด merge request'), text, tr('ส่งคำสั่ง'))) return
-        if (await act('/sessions/' + encodeURIComponent(target.sessionId) + '/message', { message: text, sendId: newSendId() }, () => tr('ส่งคำสั่งให้ ') + target.displayName + tr(' แล้ว'))) $('reviewDlg').close()
+        if (await act('/sessions/' + encodeURIComponent(target.sessionId) + '/message', { message: text, sendId: newSendId() }, r => tr('ส่งคำสั่งให้ ') + target.displayName + tr(' แล้ว') + clearedNote(r))) $('reviewDlg').close()
       }) }, tr('ให้ admin push และเปิด MR')))
   }
   $('reviewSide').replaceChildren(...[
@@ -4652,7 +4661,7 @@ async function sendReach (text, targets, id) {
   const target = targets.find(x => x.sessionId === id) || targets[0]
   await onceFor('reach:' + target.sessionId, async () => {
     if (!await confirmBox(tr('ส่งให้ ') + target.displayName, tr('agent จะได้รับคำสั่งนี้ และต้องถามคุณก่อนเปิดอะไรออกอินเทอร์เน็ต'), text, tr('ส่งคำสั่ง'))) return
-    await act('/sessions/' + encodeURIComponent(target.sessionId) + '/message', { message: text, sendId: newSendId() }, () => tr('ส่งคำสั่งให้ ') + target.displayName + tr(' แล้ว'))
+    await act('/sessions/' + encodeURIComponent(target.sessionId) + '/message', { message: text, sendId: newSendId() }, r => tr('ส่งคำสั่งให้ ') + target.displayName + tr(' แล้ว') + clearedNote(r))
   })
 }
 // Ends the code this dialog showed, by the id its issue answered with: never
@@ -5454,8 +5463,9 @@ async function sendFromComposer () {
     : await act('/messages', { workspace: ws, message: text, sendId }, () => tr('ส่งข้อความถึง ') + ws + tr(' แล้ว'))
   if (sent) {
     forgetSendId(ta)
+    // only this box's pastes: another composer may hold its own
+    clearPastes(ta.value)
     ta.value = ''
-    clearPastes()
     clearDraft()
     for (const f of files) { if (f.url) URL.revokeObjectURL(f.url) }
     st.attach = []
@@ -5590,6 +5600,8 @@ $('typingClose').addEventListener('click', () => {
 })
 $('askText').addEventListener('input', () => { growText(); saveDraft() })
 $('askText').addEventListener('keydown', e => {
+  pasteBlockKey(e, $('askText'))
+  if (e.defaultPrevented) return
   if (e.key === 'Tab' && !e.shiftKey && (st.suggest || []).length && composerSession()) {
     const v = st.suggest[0]
     const cur = $('askText').value
@@ -5601,28 +5613,72 @@ $('askText').addEventListener('keydown', e => {
 $('askText').addEventListener('paste', e => {
   const files = [...(e.clipboardData ? e.clipboardData.items : [])].filter(i => i.kind === 'file').map(i => i.getAsFile())
   if (files.length) { e.preventDefault(); addFiles(files); return }
-  // long pasted text collapses into a chip-like token, as in the CLI; the
-  // full text is put back when the message is sent
+  foldPaste(e, $('askText'))
+})
+
+// foldPaste: long pasted text (3 lines or more, or over 200 characters)
+// collapses into a chip-like token, as in the CLI; the full text is put back
+// when the message is sent (expandPastes). A short paste stays plain text.
+function foldPaste (e, ta) {
+  if (e.defaultPrevented) return
   const text = e.clipboardData ? e.clipboardData.getData('text/plain') : ''
   const lines = text.split('\n').length
-  if (lines < 4 && text.length < 600) return
+  if (lines < 3 && text.length <= 200) return
   e.preventDefault()
   st.pastes = st.pastes || {}
   st.pasteSeq = (st.pasteSeq || 0) + 1
   const tok = '[Pasted text #' + st.pasteSeq + ' +' + lines + ' lines]'
   st.pastes[tok] = text
-  const ta = $('askText')
-  ta.setRangeText(tok, ta.selectionStart, ta.selectionEnd, 'end')
-  growText()
-  saveDraft()
-})
+  editBox(ta, ta.selectionStart, ta.selectionEnd, tok)
+}
+
+// editBox puts text in place of start..end through the browser's own editing,
+// so Ctrl+Z undoes it and the box's input handlers run; setRangeText only
+// where execCommand is not there.
+function editBox (ta, start, end, text) {
+  ta.focus()
+  ta.setSelectionRange(start, end)
+  const done = document.execCommand && document.execCommand(text ? 'insertText' : 'delete', false, text)
+  if (!done) {
+    ta.setRangeText(text, start, end, 'end')
+    ta.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+}
+
+// pasteBlockKey: a folded paste is one block. Backspace or Delete that would
+// take one character of its token, or a selection that cuts into it, takes
+// the whole token (owner, 2026-12-08); a cut token was no longer expanded and
+// reached the agent as broken text. Text that only looks like a token, never
+// pasted here, is left to the browser.
+function pasteBlockKey (e, ta) {
+  if ((e.key !== 'Backspace' && e.key !== 'Delete') || e.isComposing) return
+  let start = ta.selectionStart
+  let end = ta.selectionEnd
+  const caret = start === end
+  let hit = false
+  for (const m of ta.value.matchAll(/\[Pasted text #\d+ \+\d+ lines\]/g)) {
+    if (!(m[0] in (st.pastes || {}))) continue
+    const a = m.index
+    const b = a + m[0].length
+    const touches = caret
+      ? (e.key === 'Backspace' ? ta.selectionStart > a && ta.selectionStart <= b : ta.selectionStart >= a && ta.selectionStart < b)
+      : ta.selectionStart < b && ta.selectionEnd > a
+    if (touches) { start = Math.min(start, a); end = Math.max(end, b); hit = true }
+  }
+  if (!hit) return
+  e.preventDefault()
+  editBox(ta, start, end, '')
+}
 
 // expandPastes swaps collapsed paste tokens back to their text
 function expandPastes (text) {
   for (const tok in st.pastes || {}) text = text.split(tok).join(st.pastes[tok])
   return text
 }
-function clearPastes () { st.pastes = {} }
+// clearPastes forgets the pasted texts whose token is in text
+function clearPastes (text) {
+  for (const tok in st.pastes || {}) if (text.includes(tok)) delete st.pastes[tok]
+}
 $('askClip').addEventListener('click', () => $('askFile').click())
 $('askFile').addEventListener('change', () => { addFiles($('askFile').files); $('askFile').value = '' })
 $('ask').addEventListener('dragover', e => { e.preventDefault(); $('ask').classList.add('drop') })
@@ -7233,8 +7289,9 @@ async function sendToPM (ta) {
   const ok = await spaced(() => act('/pm/messages', { text, sendId }, () => tr('ส่งถึง PM แล้ว — กำลังคิด')))
   if (!ok) return
   forgetSendId(ta)
+  // only this box's pastes: another composer may hold its own
+  clearPastes(ta.value)
   ta.value = ''
-  clearPastes()
   clearDraft()
   growText()
   st.pmStick = true
