@@ -27,21 +27,34 @@ fi
 # aiagent; room-share.py writes the file, owned by root, 0640, group the
 # room's: this room reads it and cannot change it). Claude gets it in its
 # system prompt on every start; Antigravity reads ~/.gemini/GEMINI.md, which
-# is linked to it, replacing a file of the user's (kept as GEMINI.md.user).
+# is a link to root's text, replacing a file of the user's (kept as GEMINI.md.user).
 # Read again at every start; a change restarts the session (watch_rules).
 rules_file=${AIAGENT_ROOM_RULES:-/usr/local/share/aiagent/room/rules/$(id -un).md}
+# What every room's Antigravity is given besides (v1.29.2): the shared skills
+# index and base rules (ROOM/AGENTS.md), or in a room with rules its own file,
+# the rules above that text (ROOM/gemini/<room>.md). Both are root's and
+# read-only here. Not part of rules_state: a new skill restarts nothing.
+agents_file=${AIAGENT_ROOM_AGENTS:-/usr/local/share/aiagent/room/AGENTS.md}
+gemini_file=${AIAGENT_ROOM_GEMINI:-/usr/local/share/aiagent/room/gemini/$(id -un).md}
 room_rules() {
-	local g="$HOME/.gemini/GEMINI.md"
+	local g="$HOME/.gemini/GEMINI.md" want="" now
 	rules=()
 	if [ -f "$rules_file" ] && [ -r "$rules_file" ]; then
 		# snapshot off: a continued conversation would otherwise keep the
 		# system prompt it recorded first, without these rules or with old ones
 		rules=(--append-system-prompt-file "$rules_file" --system-prompt-snapshot off)
-		[ "$(readlink "$g" 2>/dev/null)" = "$rules_file" ] && return 0
+		want=$rules_file
+		[ -f "$gemini_file" ] && [ -r "$gemini_file" ] && want=$gemini_file
+	elif [ -f "$agents_file" ] && [ -r "$agents_file" ]; then
+		want=$agents_file
+	fi
+	now=$(readlink "$g" 2>/dev/null)
+	if [ -n "$want" ]; then
+		[ "$now" = "$want" ] && return 0
 		mkdir -p "$HOME/.gemini"
 		[ -e "$g" ] && [ ! -L "$g" ] && mv -f "$g" "$g.user"
-		ln -sfn "$rules_file" "$g"
-	elif [ "$(readlink "$g" 2>/dev/null)" = "$rules_file" ]; then
+		ln -sfn "$want" "$g"
+	elif [ -n "$now" ] && { [ "$now" = "$rules_file" ] || [ "$now" = "$gemini_file" ] || [ "$now" = "$agents_file" ]; }; then
 		rm -f "$g"
 	fi
 	return 0
