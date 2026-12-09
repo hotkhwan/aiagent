@@ -5073,12 +5073,13 @@ function rulesEditor (t, r, request) {
   const save = async () => {
     try {
       if (request) {
-        await api('/rules/requests/' + request.id + '/approve', { method: 'POST', body: { rules: body(), note: note.value } })
-        toast(tr('อนุมัติและบันทึกกฎของ ') + t.name + tr(' แล้ว'))
+        // the room's main session restarts on new rules (agent-loop.sh)
+        const d = await api('/rules/requests/' + request.id + '/approve', { method: 'POST', body: { rules: body(), note: note.value } })
+        toast(tr('อนุมัติและบันทึกกฎของ ') + t.name + tr(' แล้ว') + (d && d.roomRestart ? tr(' — ห้องกำลังเริ่มใหม่') : ''))
         drawRuleRequests()
       } else {
-        await api('/tokens/' + t.id + '/rules', { method: 'POST', body: body() })
-        toast(tr('บันทึกกฎของ ') + t.name + tr(' แล้ว'))
+        const d = await api('/tokens/' + t.id + '/rules', { method: 'POST', body: body() })
+        toast(tr('บันทึกกฎของ ') + t.name + tr(' แล้ว') + (d && d.roomRestart ? tr(' — ห้องกำลังเริ่มใหม่') : ''))
       }
       $('rulesEdit').replaceChildren()
     } catch (e) { toast(tr('ไม่สำเร็จ: ') + e.message, true) }

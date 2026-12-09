@@ -128,3 +128,18 @@ func TestRulesEditorAndRequests(t *testing.T) {
 		}
 	}
 }
+
+// Saving a room's rules (or approving with rules) restarts the room's main
+// session; the web says so when the server answers roomRestart.
+func TestSavingRulesSaysTheRoomRestarts(t *testing.T) {
+	app := readWebFile(t, "app.js")
+	save := jsFunc(t, app, "rulesEditor")
+	if !strings.Contains(save, ".roomRestart ? tr(' — ห้องกำลังเริ่มใหม่')") {
+		t.Error("rulesEditor does not say the room restarts")
+	}
+	for _, f := range []string{"i18n.js", "i18n_ja.js", "i18n_ru.js"} {
+		if !strings.Contains(readWebFile(t, f), "' — ห้องกำลังเริ่มใหม่':") {
+			t.Errorf("%s has no translation for the restart note", f)
+		}
+	}
+}
