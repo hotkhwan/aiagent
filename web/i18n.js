@@ -442,6 +442,7 @@ var EN = {
   'อัปเดตทุก CLI': 'Update all CLIs',
   'ไม่พบ CLI ที่รู้จักบนเครื่องนี้': 'No known CLI found on this machine',
   'เสร็จ': 'Done',
+  'ห้องใช้ตัวนี้': 'Rooms run this one',
   'เมื่ออัปเดตเสร็จ รายการ model จะตามเวอร์ชันใหม่ของ CLI โดยไม่ต้องแก้โค้ด': 'After an update the model list follows the new CLI version, no code change needed.',
 
   // rooms' model

@@ -3,6 +3,12 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.30.1 (2026-12-09)
+
+- fix(clis): "CLIs on this machine" and "Update all CLIs" now cover every Codex install, not only the first on PATH. On a host with the system npm copy (`/usr/bin/codex`, the one rooms run) and root's standalone one (`~/.local/bin/codex`), the old list showed only the standalone one as "manual" and the system copy stayed at a version whose model catalog no longer matched (0.142.5 made every Codex session fail with `model_not_in_accessible_catalog`). Each install is listed with its path and method; the one rooms run (outside the service user's home) is marked, in `GET /clis` as `rooms: true`, and per result in `POST /clis/update` status. The npm copy is updated with `npm install -g --prefix <its prefix> @openai/codex@latest` (argv only, no shell); the standalone copy with Codex's own `codex update`. Each install reports its own before/after version. th/en/ja/ru.
+- fix(packaging): `install-clis.sh update` updates the standalone Codex with `codex update` instead of failing "was not installed with npm".
+- packaging (hand-install on existing hosts): the binary; `packaging/install-clis.sh` if the host runs it by hand.
+
 ## v1.30.0 (2026-12-09)
 
 - feat(reviews): a new review page replaces the earlier rounds of the same work, so the owner rechecks once (owner, 2026-12-09: several rounds of changes each left an open page). A page filed from the same session for the same repo and branch (`aiagent review --repo`) takes the place of every earlier one that is still open or was answered "needs fix": an open one gets status `superseded` (out of the pending list, the counts and push; still readable; a decision on it is refused with 409 naming the newer page), and the newest page lists the rounds and what they asked to fix. `aiagent review --replaces <id>[,<id>]` names pages the rule would not match (same home only); `--new` replaces nothing. An approved page ends its work. The link is kept in the service's own record (`review-decisions`), never taken from the page's file.

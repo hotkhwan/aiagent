@@ -96,13 +96,34 @@ npm_cli() {
 	npm install -g --prefix "$HOME/.local" "$1@latest"
 }
 
-# update_npm_cli NAME PACKAGE: stay in the prefix the copy on PATH came from
+# update_npm_cli NAME PACKAGE [PATH]: stay in the prefix the copy came from
+# (the first on PATH unless PATH is given)
 update_npm_cli() {
-	real=$(readlink -f "$(command -v "$1")")
+	real=$(readlink -f "${3:-$(command -v "$1")}")
 	case "$real" in
 	*/lib/node_modules/*) npm install -g --prefix "${real%%/lib/node_modules/*}" "$2@latest" ;;
+	*/.codex/packages/standalone/*) "${3:-$1}" update ;;
 	*) echo "$1 was not installed with npm; update it the way it was installed" >&2; return 1 ;;
 	esac
+}
+
+# update_every_codex: each distinct codex on PATH (the system npm copy the
+# rooms run and root's standalone one can both exist), one result each
+update_every_codex() {
+	seen=""
+	oldifs=$IFS
+	IFS=:
+	for d in $PATH; do
+		IFS=$oldifs
+		[ -x "$d/codex" ] || { IFS=:; continue; }
+		real=$(readlink -f "$d/codex")
+		case " $seen " in *" $real "*) IFS=:; continue ;; esac
+		seen="$seen $real"
+		echo "codex: updating $d/codex"
+		update_npm_cli codex @openai/codex "$d/codex" || failed=1
+		IFS=:
+	done
+	IFS=$oldifs
 }
 
 for cli in claude codex agy; do
@@ -116,7 +137,7 @@ for cli in claude codex agy; do
 			continue
 		fi
 		echo "$cli: updating"
-		if [ "$cli" = claude ] || [ "$cli" = agy ]; then "$cli" update; else update_npm_cli "$cli" "$pkg"; fi
+		if [ "$cli" = claude ] || [ "$cli" = agy ]; then "$cli" update; else update_every_codex; fi
 	else
 		echo "$cli: installing"
 		if [ "$cli" = claude ]; then install_claude; elif [ "$cli" = agy ]; then install_agy; else npm_cli "$pkg"; fi

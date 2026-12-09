@@ -213,3 +213,97 @@ func TestCLIFoundAfterStart(t *testing.T) {
 		t.Fatalf("after install = %q, want %q", got, p)
 	}
 }
+
+// twoCodexes lays out the point-core case: root's standalone codex first on
+// PATH, the system npm one (the copy rooms run) later.
+func twoCodexes(t *testing.T) (standalone, system string) {
+	t.Helper()
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	local := filepath.Join(home, ".local", "bin")
+	sys := filepath.Join(root, "usr", "bin")
+	real := filepath.Join(home, ".codex", "packages", "standalone", "releases", "0.166.0", "bin", "codex")
+	npmCodex := filepath.Join(root, "usr", "lib", "node_modules", "@openai", "codex", "bin", "codex.js")
+	for _, p := range []string{real, npmCodex, filepath.Join(sys, "npm"), local + "/x"} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	standalone, system = filepath.Join(local, "codex"), filepath.Join(sys, "codex")
+	if err := os.Symlink(real, standalone); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(npmCodex, system); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", local+string(os.PathListSeparator)+sys)
+	t.Setenv("HOME", home)
+	return standalone, system
+}
+
+type pathRunner struct{ calls []string }
+
+func (r *pathRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
+	r.calls = append(r.calls, strings.Join(append([]string{name}, args...), " "))
+	return []byte("codex-cli 0.175.0\n"), nil
+}
+
+func TestEveryCodexInstallIsPlannedWithItsOwnUpdater(t *testing.T) {
+	standalone, system := twoCodexes(t)
+	c := &Collector{}
+
+	got := map[string]cliPlan{}
+	for _, p := range c.planCLIUpdates() {
+		if p.Name == "codex" {
+			got[p.Path] = p
+		}
+	}
+
+	if len(got) != 2 {
+		t.Fatalf("codex plans = %+v; want both installs", got)
+	}
+	if p := got[standalone]; p.Method != "native" || strings.Join(p.argv, " ") != standalone+" update" || p.Rooms {
+		t.Errorf("standalone plan = %+v; want native `codex update`, not the rooms' copy", p)
+	}
+	if p := got[system]; p.Method != "npm" || p.argv[len(p.argv)-1] != "@openai/codex@latest" || !p.Rooms {
+		t.Errorf("system plan = %+v; want npm and marked as the copy rooms run", p)
+	}
+}
+
+func TestUpdateAllCLIsUpdatesBothCodexesAndReportsEach(t *testing.T) {
+	standalone, system := twoCodexes(t)
+	r := &pathRunner{}
+	c := &Collector{Runner: r}
+
+	c.runCLIUpdates(context.Background())
+
+	var paths []string
+	for _, u := range c.CLIUpdateStatus().Results {
+		paths = append(paths, u.Path)
+	}
+	if strings.Join(paths, ",") != standalone+","+system && strings.Join(paths, ",") != system+","+standalone {
+		t.Errorf("result paths = %v; want one result per install", paths)
+	}
+	all := strings.Join(r.calls, "\n")
+	if !strings.Contains(all, standalone+" update") || !strings.Contains(all, "npm install -g") {
+		t.Errorf("calls:\n%s\nwant both updaters run", all)
+	}
+}
+
+func TestSamePathTwiceOnPATHIsOneInstall(t *testing.T) {
+	_, system := twoCodexes(t)
+	t.Setenv("PATH", filepath.Dir(system)+string(os.PathListSeparator)+filepath.Dir(system))
+	t.Setenv("HOME", t.TempDir())
+	n := 0
+	for _, p := range (&Collector{}).planCLIUpdates() {
+		if p.Name == "codex" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("codex plans = %d; want 1", n)
+	}
+}
