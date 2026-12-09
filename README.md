@@ -38,7 +38,7 @@ agents, on which model. AI Agent World ships a standard for that
 for Claude Code, Codex and Antigravity:
 
 - **Small always-loaded rules.** A rules file with a budget. Everything else is
-  a skill loaded on demand (`lean-work`, `right-model`, `send-review`, and for software work `tdd-loop`, `diagnose-bug`, `self-review`, `security-check`, `safe-git`, `check-frontend`, `receiving-review`, `finish-branch`, `frontend-design`; for ways of working `choose-flow`, `create-art-assets`), plus memory.
+  a skill loaded on demand (`lean-work`, `right-model`, `send-review`, and for software work `tdd-loop`, `diagnose-bug`, `self-review`, `security-check`, `safe-git`, `check-frontend`, `receiving-review`, `finish-branch`, `frontend-design`, `ux-ui`; for ways of working `choose-flow`, `create-art-assets`), plus memory.
 - **Finish, then clear.** Write `HANDOFF.md`, then `/clear`. A fresh session
   picks up from the file instead of dragging the old context along.
 - **Three model tiers per CLI.** Mid is the default for ordinary work, top is
