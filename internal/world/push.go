@@ -20,6 +20,13 @@
 // Never a token, never a full message or a page's contents, never a question's
 // options.
 //
+// Every push carries its tier, level (urgent for answer and waiting, normal
+// for review, passive for done), and page (session or review:
+// what Ref names). No kind can be turned off (owner, 2026-12-09): the app
+// sounds or quiets each by its level. One session's items within two minutes
+// are one push (coalesce), with count and a text "N อัปเดต"; a review page is
+// never merged with another page or a session.
+//
 // A device is bound to the SHA-256 of the token that registered it. Revoking,
 // reissuing or rotating that token stops its pushes at the next tick, and the
 // device is forgotten.
@@ -37,6 +44,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -76,6 +84,167 @@ type PushItem struct {
 	Ref  string
 	// Look is the agent's character, shown as the notification's picture.
 	Look string
+	// Count is how many items one push stands for (coalesce); 0 or 1 is one.
+	Count int
+	// keys are the items a coalesced push stands for, marked seen together.
+	keys []string
+}
+
+// Push tiers (owner, 2026-12-09): no kind can be turned off; the app sounds
+// and shows each by its level instead.
+const (
+	PushUrgent  = "urgent"  // answer, waiting: time-sensitive, with sound
+	PushNormal  = "normal"  // review
+	PushPassive = "passive" // done: silent, notification centre only
+)
+
+func pushRank(kind string) int {
+	switch kind {
+	case "answer", "waiting":
+		return 3
+	case "review":
+		return 2
+	}
+	return 1
+}
+
+func pushLevel(kind string) string {
+	return [...]string{1: PushPassive, 2: PushNormal, 3: PushUrgent}[pushRank(kind)]
+}
+
+// pushPage is the page the app opens for an item: its Ref names a review
+// page for a review, a session for every other kind.
+func pushPage(kind string) string {
+	if kind == "review" {
+		return "review"
+	}
+	return "session"
+}
+
+// pushCoalesce: a session's items within this long of its last push become
+// one push.
+const pushCoalesce = 2 * time.Minute
+
+// pushWindow is one session's (or review page's) coalescing window on one
+// device: it opens with a push; what comes for the same page before it ends
+// is held and sent as one push when it does.
+type pushWindow struct {
+	opened  time.Time
+	top     int // the highest rank pushed in this window
+	pending []PushItem
+}
+
+// pushGroup: items are merged only within one session or one review page.
+func pushGroup(it PushItem) string { return pushPage(it.Kind) + "|" + it.Ref }
+
+// summary makes one push of items of one group: the highest tier (the latest
+// of equals) speaks for them, with their count.
+func summary(items []PushItem) PushItem {
+	top := items[0]
+	keys := make([]string, 0, len(items))
+	for _, it := range items {
+		if pushRank(it.Kind) >= pushRank(top.Kind) {
+			top = it
+		}
+		keys = append(keys, it.Key)
+	}
+	top.keys, top.Count = keys, len(items)
+	if top.Count > 1 {
+		top.Text = fmt.Sprintf("%d อัปเดต", top.Count)
+	}
+	return top
+}
+
+// stillDue drops a held question or wait that is no longer there: answered
+// meanwhile, nobody needs waking for it. What happened (done, a
+// review page) is kept.
+func stillDue(items []PushItem, current map[string]bool) []PushItem {
+	var out []PushItem
+	for _, it := range items {
+		if pushRank(it.Kind) == 3 && !current[it.Key] {
+			continue
+		}
+		out = append(out, it)
+	}
+	return out
+}
+
+// coalesce decides what one device is sent now, given its windows, the new
+// items and the keys of everything still waiting:
+//   - a page with no open window: its items go at once, as one push, and
+//     open a window;
+//   - an open window: items are held, except an urgent one when nothing
+//     urgent went in this window, which goes at once with what was held;
+//   - a window past pushCoalesce: what it held (still due) goes as one push
+//     and opens the next window; with nothing held it closes.
+func coalesce(wins map[string]*pushWindow, fresh []PushItem, current map[string]bool, now time.Time) []PushItem {
+	var out []PushItem
+	send := func(g string, items []PushItem, w *pushWindow) {
+		sum := summary(items)
+		out = append(out, sum)
+		if w == nil || now.Sub(w.opened) >= pushCoalesce {
+			wins[g] = &pushWindow{opened: now, top: pushRank(sum.Kind)}
+			return
+		}
+		w.pending = nil
+		w.top = max(w.top, pushRank(sum.Kind))
+	}
+	var order []string
+	byGroup := map[string][]PushItem{}
+	for _, it := range fresh {
+		g := pushGroup(it)
+		if byGroup[g] == nil {
+			order = append(order, g)
+		}
+		byGroup[g] = append(byGroup[g], it)
+	}
+	for _, g := range order {
+		items, w := byGroup[g], wins[g]
+		switch {
+		case w == nil || now.Sub(w.opened) >= pushCoalesce:
+			var held []PushItem
+			if w != nil {
+				held = stillDue(w.pending, current)
+			}
+			send(g, append(held, items...), nil)
+		default:
+			w.pending = append(w.pending, items...)
+			urgent := false
+			for _, it := range items {
+				urgent = urgent || pushRank(it.Kind) == 3
+			}
+			if urgent && w.top < 3 {
+				send(g, w.pending, w)
+			}
+		}
+	}
+	for g, w := range wins {
+		if byGroup[g] != nil || now.Sub(w.opened) < pushCoalesce {
+			continue
+		}
+		if held := stillDue(w.pending, current); len(held) > 0 {
+			send(g, held, nil)
+		} else {
+			delete(wins, g)
+		}
+	}
+	return out
+}
+
+// retry puts a push the relay did not take back in its window, due at once.
+func retry(wins map[string]*pushWindow, p PushItem, items map[string]PushItem, now time.Time) {
+	g := pushGroup(p)
+	w := wins[g]
+	if w == nil {
+		w = &pushWindow{}
+		wins[g] = w
+	}
+	for _, k := range p.keys {
+		if it, ok := items[k]; ok {
+			w.pending = append(w.pending, it)
+		}
+	}
+	w.opened = now.Add(-pushCoalesce)
 }
 
 // pushTextMax is the most runes of a PushItem's Text, the ellipsis included.
@@ -142,9 +311,12 @@ type pushDevice struct {
 
 type pushState struct {
 	mu sync.Mutex
-	// seen: per handle, the item keys already pushed (or waiting when the
-	// device was first seen). A missing handle has not been seen yet.
+	// seen: per handle, the item keys already pushed or held for a push (or
+	// waiting when the device was first seen). A missing handle has not been
+	// seen yet.
 	seen map[string]map[string]bool
+	// wins: per handle, each page's coalescing window (coalesce).
+	wins map[string]map[string]*pushWindow
 }
 
 // ParsePushRelay checks a --push-relay value: an https origin, or "off"/""
@@ -401,7 +573,9 @@ func (s *Service) StartPush(ctx context.Context) {
 }
 
 // PushTick sends what is new since the last tick to every device.
-func (s *Service) PushTick(ctx context.Context) {
+func (s *Service) PushTick(ctx context.Context) { s.pushTickAt(ctx, time.Now()) }
+
+func (s *Service) pushTickAt(ctx context.Context, now time.Time) {
 	if s.PushRelay == "" || !s.Store.Enabled() {
 		return
 	}
@@ -440,7 +614,7 @@ func (s *Service) PushTick(ctx context.Context) {
 		if w.err != nil {
 			continue // read again next tick; nothing is marked seen
 		}
-		if s.pushDevice(ctx, d.Handle, d.Quiet, w.items) {
+		if s.pushDevice(ctx, d.Handle, d.Quiet, w.items, now) {
 			gone[d.Handle] = true
 		}
 	}
@@ -449,42 +623,69 @@ func (s *Service) PushTick(ctx context.Context) {
 		s.push.mu.Lock()
 		for h := range gone {
 			delete(s.push.seen, h)
+			delete(s.push.wins, h)
 		}
 		s.push.mu.Unlock()
 	}
 }
 
-// pushDevice sends the new items to one device; true means the relay says
-// the device is gone.
-func (s *Service) pushDevice(ctx context.Context, handle string, quiet bool, items []PushItem) bool {
+// pushDevice sends the new items to one device, coalesced per page; true
+// means the relay says the device is gone.
+func (s *Service) pushDevice(ctx context.Context, handle string, quiet bool, items []PushItem, at time.Time) bool {
 	s.push.mu.Lock()
 	if s.push.seen == nil {
 		s.push.seen = map[string]map[string]bool{}
 	}
+	if s.push.wins == nil {
+		s.push.wins = map[string]map[string]*pushWindow{}
+	}
 	seen, known := s.push.seen[handle]
 	now := map[string]bool{}
+	byKey := map[string]PushItem{}
 	var fresh []PushItem
 	for _, it := range items {
 		now[it.Key] = true
+		byKey[it.Key] = it
 		if known && !seen[it.Key] {
 			fresh = append(fresh, it)
 		}
 	}
 	// What waited when the device was first seen is not pushed: the app
-	// shows it on opening. Afterwards only a new item is.
+	// shows it on opening. Afterwards only a new item is, sent or held at
+	// once, so it is never held twice.
 	keep := map[string]bool{}
 	for k := range now {
 		if !known || seen[k] {
 			keep[k] = true
 		}
 	}
+	for _, it := range fresh {
+		keep[it.Key] = true
+	}
 	s.push.seen[handle] = keep
+	wins := s.push.wins[handle]
+	if wins == nil {
+		wins = map[string]*pushWindow{}
+		s.push.wins[handle] = wins
+	}
+	// held items stay known by key, for a retry after they left the list
+	for _, w := range wins {
+		for _, it := range w.pending {
+			if _, ok := byKey[it.Key]; !ok {
+				byKey[it.Key] = it
+			}
+		}
+	}
+	out := coalesce(wins, fresh, now, at)
 	s.push.mu.Unlock()
 
-	if len(fresh) > pushMaxPerTick {
-		fresh = fresh[:pushMaxPerTick]
-	}
-	for _, it := range fresh {
+	for i, it := range out {
+		if i >= pushMaxPerTick {
+			s.push.mu.Lock()
+			retry(wins, it, byKey, at)
+			s.push.mu.Unlock()
+			continue
+		}
 		if quiet {
 			it.Name = "" // the key stays: the payload's shape does not change
 			it.Text = ""
@@ -494,15 +695,12 @@ func (s *Service) pushDevice(ctx context.Context, handle string, quiet bool, ite
 			return true
 		}
 		// 400 is the relay refusing this item for good (e.g. a kind it does
-		// not know answers bad_kind): marked seen, not retried
+		// not know answers bad_kind): dropped, not retried
 		if err != nil || (status >= 300 && status != http.StatusBadRequest) {
-			continue // not marked seen: tried again next tick
+			s.push.mu.Lock()
+			retry(wins, it, byKey, at) // tried again next tick
+			s.push.mu.Unlock()
 		}
-		s.push.mu.Lock()
-		if m := s.push.seen[handle]; m != nil {
-			m[it.Key] = true
-		}
-		s.push.mu.Unlock()
 	}
 	return false
 }
@@ -513,9 +711,15 @@ var pushClient = &http.Client{
 }
 
 func (s *Service) sendPush(ctx context.Context, handle string, it PushItem) (int, error) {
-	body := map[string]string{"handle": handle, "kind": it.Kind, "name": it.Name, "text": it.Text, "ref": it.Ref}
+	// level, page and count are v1.28.0's; a relay that does not know them
+	// ignores them (it reads only the fields it knows)
+	body := map[string]string{"handle": handle, "kind": it.Kind, "name": it.Name, "text": it.Text, "ref": it.Ref,
+		"level": pushLevel(it.Kind), "page": pushPage(it.Kind)}
 	if it.Look != "" {
 		body["look"] = it.Look
+	}
+	if it.Count > 1 {
+		body["count"] = strconv.Itoa(it.Count)
 	}
 	b, err := json.Marshal(body)
 	if err != nil {
@@ -544,6 +748,11 @@ func (s *Service) defaultPushSource(ctx context.Context, id Identity) ([]PushIte
 	snap.nonNil()
 	snap.Sent = s.sentStatuses(id, time.Now())
 	snap = s.forRole(id, snap)
+	if s.OSUsers != nil && id.Role == RoleAdmin {
+		// every room's sessions too, as the admin's /snapshot has them
+		rooms, _ := s.teammates(ctx, "")
+		snap.Sessions = append(snap.Sessions, rooms...)
+	}
 	rs := s.Collector.Reviews()
 	if id.Role == RoleAdmin {
 		if more, err := s.roomReviews(ctx); err == nil {

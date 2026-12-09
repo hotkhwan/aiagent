@@ -323,6 +323,11 @@ type ReviewSent struct {
 	Queued   bool   // the agent was busy: the outbox types it in later
 	// SessionID is the session the answer went to (the command ledger's key)
 	SessionID string
+	// MessageID, Status and Position: its sent record (sent.go); Position
+	// only while queued.
+	MessageID string
+	Status    string
+	Position  int
 }
 
 // ReviewDeliver types an answer into the review's session. The session is

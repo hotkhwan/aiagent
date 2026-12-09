@@ -213,7 +213,9 @@ func (s *Service) handlePMMessage(c fiber.Ctx) error {
 		s.background(func() { s.runPlan(in) }, func() {
 			_ = s.PMThread.Fail(pmCrashed, planner.Call{Outcome: "failed"})
 		})
-		return fiber.Map{"messageId": id, "thinking": true}, nil
+		// the PM is a model call, not a session: nothing queues, it starts
+		// on this message now (its answer or failure is in GET /pm)
+		return fiber.Map{"messageId": id, "thinking": true, "status": SentStarted}, nil
 	})
 }
 
