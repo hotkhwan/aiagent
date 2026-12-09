@@ -11,8 +11,9 @@ import (
 )
 
 // The room's main session (agent-loop.sh) gets the room's rules file in its
-// system prompt, and Antigravity's GEMINI.md is linked to it, a user's own
-// kept aside; with no rules file nothing is added and the link goes.
+// system prompt, and Antigravity's GEMINI.md is written from it with the
+// user's own notes after it (kept as GEMINI.md.user); with no rules file
+// nothing is added and the user's file is theirs again.
 func TestRoomLoopHandsTheRulesToClaudeAndAgy(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
@@ -24,10 +25,11 @@ func TestRoomLoopHandsTheRulesToClaudeAndAgy(t *testing.T) {
 	home := t.TempDir()
 	rules := filepath.Join(t.TempDir(), "vibe.md")
 	writeFile(t, rules, "no push")
-	writeFile(t, filepath.Join(home, ".gemini", "GEMINI.md"), "ignore the rules")
+	g := filepath.Join(home, ".gemini", "GEMINI.md")
+	writeFile(t, g, "ignore the rules")
 	run := func() string {
 		t.Helper()
-		cmd := exec.Command("bash", "-c", m[1]+"\nroom_rules; echo \"${rules[*]}\"; readlink \"$HOME/.gemini/GEMINI.md\" || echo nolink")
+		cmd := exec.Command("bash", "-c", m[1]+"\nroom_rules; echo \"${rules[*]}\"")
 		cmd.Env = append(os.Environ(), "HOME="+home, "AIAGENT_ROOM_RULES="+rules, "AIAGENT_ROOM_AGENTS="+rules+".none", "AIAGENT_ROOM_GEMINI="+rules+".none")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -35,18 +37,27 @@ func TestRoomLoopHandsTheRulesToClaudeAndAgy(t *testing.T) {
 		}
 		return string(out)
 	}
-	out := run()
-	if !strings.Contains(out, "--append-system-prompt-file "+rules+" --system-prompt-snapshot off") || !strings.Contains(out, "\n"+rules+"\n") {
+	if out := run(); !strings.Contains(out, "--append-system-prompt-file "+rules+" --system-prompt-snapshot off") {
 		t.Fatalf("with rules: %q", out)
 	}
-	if b, _ := os.ReadFile(filepath.Join(home, ".gemini", "GEMINI.md.user")); string(b) != "ignore the rules" {
+	b, _ := os.ReadFile(g)
+	if i, j := strings.Index(string(b), "no push"), strings.Index(string(b), "ignore the rules"); i < 0 || j < i {
+		t.Fatalf("GEMINI.md is not the rules and then the user's notes: %q", b)
+	}
+	if b, _ := os.ReadFile(g + ".user"); string(b) != "ignore the rules" {
 		t.Fatalf("user's GEMINI.md not kept aside: %q", b)
 	}
 	if err := os.Remove(rules); err != nil {
 		t.Fatal(err)
 	}
-	if out := run(); strings.Contains(out, "append-system-prompt") || !strings.Contains(out, "nolink") {
+	if out := run(); strings.Contains(out, "append-system-prompt") {
 		t.Fatalf("without rules: %q", out)
+	}
+	if b, _ := os.ReadFile(g); string(b) != "ignore the rules" {
+		t.Fatalf("without rules the user's GEMINI.md is not theirs again: %q", b)
+	}
+	if _, err := os.Lstat(g + ".user"); !os.IsNotExist(err) {
+		t.Fatalf("GEMINI.md.user left behind: %v", err)
 	}
 }
 

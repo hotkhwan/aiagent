@@ -75,9 +75,9 @@ codes and other secrets out of the report; describe how to obtain them instead. 
   `/usr/local/share/aiagent/room/rules/<room>.md` (root, 0640, the room's
   group): the room reads it and cannot change it. It reaches Claude as
   `--append-system-prompt-file`, Codex as `developer_instructions`, and
-  Antigravity through a `~/.gemini/GEMINI.md` link. **It is an instruction to a
+  Antigravity through `~/.gemini/GEMINI.md`, a file the room's loop writes (that text, then the user's own notes from `GEMINI.md.user`). **It is an instruction to a
   model, not a fence**: the room's agents also read project files the user can
-  write and can be told otherwise there; the GEMINI.md link lives in the
+  write and can be told otherwise there; the generated GEMINI.md lives in the
   user's home. What binds is the scope above (server side), the room's OS
   user, settings and firewall. Codex's argv (with the text) is visible to local
   users in `/proc` while it runs. Change requests (`POST /rules/requests`, at
