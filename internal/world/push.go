@@ -13,7 +13,8 @@
 // review page's id, the character's look, the session's name or the review
 // page's title, and a short text (at most 80 characters): the agent's question
 // for an answer, the chat's title for a waiting or finished turn, nothing for a
-// review. A name, title or text can be one an agent wrote (a session renamed by
+// review, the user's message for a rule-change request (admins only, v1.29.0;
+// named by the user who sent it). A name, title or text can be one an agent wrote (a session renamed by
 // its agent, a review page's <title>, a question). The relay sees it, and
 // Apple's or Google's push service shows it on the lock screen. A phone that
 // registered as quiet ({"quiet": true}) is sent an empty name and an empty text.
@@ -21,8 +22,8 @@
 // options.
 //
 // Every push carries its tier, level (urgent for answer and waiting, normal
-// for review, passive for done), and page (session or review:
-// what Ref names). No kind can be turned off (owner, 2026-12-09): the app
+// for review and rules, passive for done), and page (session, review or
+// rules: what Ref names). No kind can be turned off (owner, 2026-12-09): the app
 // sounds or quiets each by its level. One session's items within two minutes
 // are one push (coalesce), with count and a text "N อัปเดต"; a review page is
 // never merged with another page or a session.
@@ -76,7 +77,7 @@ var pushHandleRE = regexp.MustCompile(`^aph_[A-Za-z0-9_-]{43}$`)
 
 // PushItem is one thing waiting for a person.
 type PushItem struct {
-	Kind string // answer | waiting | done | review
+	Kind string // answer | waiting | done | review | rules
 	Key  string // stable while the same thing waits
 	Name string
 	// Text is a short line for the notification body (see pushText).
@@ -94,7 +95,7 @@ type PushItem struct {
 // and shows each by its level instead.
 const (
 	PushUrgent  = "urgent"  // answer, waiting: time-sensitive, with sound
-	PushNormal  = "normal"  // review
+	PushNormal  = "normal"  // review, rules
 	PushPassive = "passive" // done: silent, notification centre only
 )
 
@@ -102,7 +103,7 @@ func pushRank(kind string) int {
 	switch kind {
 	case "answer", "waiting":
 		return 3
-	case "review":
+	case "review", "rules":
 		return 2
 	}
 	return 1
@@ -113,10 +114,12 @@ func pushLevel(kind string) string {
 }
 
 // pushPage is the page the app opens for an item: its Ref names a review
-// page for a review, a session for every other kind.
+// page for a review, a rule-change request for rules, a session for every
+// other kind.
 func pushPage(kind string) string {
-	if kind == "review" {
-		return "review"
+	switch kind {
+	case "review", "rules":
+		return kind
 	}
 	return "session"
 }
@@ -378,6 +381,19 @@ func pushItems(snap Snapshot, reviews []Review) []PushItem {
 				look = webLook(r.SessionID)
 			}
 			out = append(out, PushItem{Kind: "review", Key: "r|" + r.ID, Name: r.Title, Ref: r.ID, Look: look})
+		}
+	}
+	return out
+}
+
+// ruleRequestPushItems are the pending rule-change requests, for an admin
+// (the root admin or an admin-duty account): one item per request, named by
+// the user who sent it, its message as the text.
+func ruleRequestPushItems(rs []RuleRequest) []PushItem {
+	var out []PushItem
+	for _, r := range rs {
+		if r.Status == "pending" {
+			out = append(out, PushItem{Kind: "rules", Key: "q|" + r.ID, Name: r.Name, Text: pushText(r.Message), Ref: r.ID})
 		}
 	}
 	return out
@@ -768,7 +784,11 @@ func (s *Service) defaultPushSource(ctx context.Context, id Identity) ([]PushIte
 		}
 		rs = kept
 	}
-	return pushItems(snap, rs), nil
+	items := pushItems(snap, rs)
+	if id.Role == RoleAdmin {
+		items = append(items, ruleRequestPushItems(s.ruleRequestsNow())...)
+	}
+	return items, nil
 }
 
 // instancePushItems asks a user's own instance, as the web does for them.

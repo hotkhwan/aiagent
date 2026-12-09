@@ -349,9 +349,22 @@ can read it, not change, rename or remove it.
   the rules out of the room's long-running main conversation.
 - Codex: `-c developer_instructions=<the text>` on every Codex the room opens
   (a developer message, above AGENTS.md).
-- Antigravity (agy): no system-prompt flag is known (agy is not installed on
-  point-core to check); `agent-loop.sh` links `~/.gemini/GEMINI.md` to the
-  file on every start, replacing what is there.
+- Antigravity (agy): no system-prompt flag (checked in `agy --help` of agy
+  1.5.26 on point-core, 2026-12-09: only `--settings`, `--agent`, `--mode`
+  and the like); `agent-loop.sh` links `~/.gemini/GEMINI.md` to the file on
+  every start, replacing what is there.
+
+A change takes effect at once (owner, 2026-12-09): when an admin sets a
+room's rules or approves a request with rules and the room's text changes,
+the room's main session restarts on them, by the v1.25 switch's own
+mechanism. `agent-loop.sh` watches the room's rules file (`watch_rules`,
+its checksum, every 3 seconds, like `watch_login`) and ends its own `claude`
+when the file changes or goes; the loop starts it again with the new rules,
+continuing the same conversation. room-share.py rewrites a room's file only
+when its text changes, so only that room restarts, and the same rules saved
+again restart nothing. The answer says `roomRestart: true` when the text
+changed; the web and app say "ห้องกำลังเริ่มใหม่". Sessions the room opened
+from the web are not restarted; the next one they open gets the new file.
 
 Limits, said plainly: the room user and its agents own their home and work
 folders. They can write a project `CLAUDE.md`, `AGENTS.md` or `GEMINI.md`
@@ -370,7 +383,20 @@ characters, at most 5 pending per token, one write a second, audited
 is applied in the same step) or reject (`.../reject {"note"}`), audited.
 `/snapshot` carries `ruleRequests` (pending count) for admins: the web shows a
 badge. The user reads their rules and their requests' status from
-`GET /rules/mine`. A push for a new request is not sent (open question).
+`GET /rules/mine`. A new request is pushed to the admins (below).
+
+### A push for a new request (owner, 2026-12-09)
+
+Each pending request is a push item for the root admin's and admin-duty
+accounts' phones only, never a user's: kind `rules`, tier `normal` (as a
+review), `page: "rules"`, `ref` the request id, `name` the user who sent it,
+`text` their message (at most 80 characters; none to a quiet phone). It is
+its own coalescing group (`rules|<id>`), as a review page is, and sent once:
+a request decided meanwhile is not sent again. The app's title is
+"มีคำขอเปลี่ยนกฎ: <name>"; a tap opens the requests (web: Accounts → the
+requests; app: its rule-change requests list). The relay must know the kind
+(`rules`); an older relay answers `bad_kind` (400), which the server drops
+without retrying.
 
 ### External rooms (owner, 2026-12-09)
 
@@ -427,11 +453,12 @@ User (and its phone):
 Admin and admin-duty (web and admin phone):
 
 - `GET /tokens/:id/rules` → `id`, `name`, `room`, `rules`.
-- `POST /tokens/:id/rules` (a `Rules` body) → `id`, `rules`. 403
+- `POST /tokens/:id/rules` (a `Rules` body) → `id`, `rules`, `roomRestart`
+  (true when the room's text changed: its main session restarts). 403
   `AIAGENT_ROOT_ONLY` for `self`, 404 unknown token, 400 invalid.
 - `GET /rules/requests` → `requests` (pending first), `pending`.
 - `POST /rules/requests/:id/approve {note?, rules?}` → `request`, `rules`
-  (when applied); `POST /rules/requests/:id/reject {note?}` → `request`. 404,
+  (when applied), `roomRestart`; `POST /rules/requests/:id/reject {note?}` → `request`. 404,
   409 already decided.
 - `GET /snapshot` → `ruleRequests` (pending count; admins only, omitted at 0).
 
@@ -442,6 +469,5 @@ carry `createdBy` and `createdByRole` (`user`|`duty`|`admin`) when known.
 `POST /accounts/own {"on":false}` there is 409
 `AIAGENT_EXTERNAL_OWN_ACCOUNTS`.
 
-Open: no push is sent for a new change request (the web shows a dot on
-👤 Accounts); a `review`-tier push needs a new push kind the relay does not
-know yet.
+Push (admins' phones): `kind: "rules"`, `level: "normal"`, `page: "rules"`,
+`ref` the request id, `name` the requester, `text` their message.

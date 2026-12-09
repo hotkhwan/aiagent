@@ -28,7 +28,7 @@ fi
 # room's: this room reads it and cannot change it). Claude gets it in its
 # system prompt on every start; Antigravity reads ~/.gemini/GEMINI.md, which
 # is linked to it, replacing a file of the user's (kept as GEMINI.md.user).
-# Read again at every start, so a change reaches the next start.
+# Read again at every start; a change restarts the session (watch_rules).
 rules_file=${AIAGENT_ROOM_RULES:-/usr/local/share/aiagent/room/rules/$(id -un).md}
 room_rules() {
 	local g="$HOME/.gemini/GEMINI.md"
@@ -45,6 +45,16 @@ room_rules() {
 		rm -f "$g"
 	fi
 	return 0
+}
+# rules_state: what the rules file holds now ("none" without one).
+# watch_rules STATE PID: once an admin changes or removes this room's rules
+# (room-share.py rewrites the file only when its text changes), end PID's
+# claude so the loop starts it again with them, as watch_login does for the
+# account. Only this room's file.
+rules_state() { cksum <"$rules_file" 2>/dev/null || echo none; }
+watch_rules() {
+	while [ "$(rules_state)" = "$1" ]; do sleep "${AIAGENT_LOGIN_POLL:-3}"; done
+	pkill -TERM -x -P "$2" claude
 }
 # roomrules:end
 
@@ -156,6 +166,9 @@ boxtext() {
 while :; do
 	claude_env
 	room_rules
+	rs=$(rules_state)
+	watch_rules "$rs" $$ </dev/null >/dev/null 2>&1 &
+	rwatch=$!
 	mode=()
 	autoapprove_on && mode=(--permission-mode auto)
 	if signed_in; then
@@ -165,9 +178,10 @@ while :; do
 		watch_login "$st" $$ </dev/null >/dev/null 2>&1 &
 		lwatch=$!
 		if compgen -G "$HOME/.claude/projects/*/*.jsonl" >/dev/null; then
-			# a continue ended by that restart is not a failed continue: the
-			# loop starts it again on the new account, not a new conversation
-			claude "$@" "${rules[@]}" "${mode[@]}" --model "$(model)" --continue || { [ "$(claude_state)" = "$st" ] && claude "$@" "${rules[@]}" "${mode[@]}" --model "$(model)" -n "$name"; }
+			# a continue ended by that restart (or a rules change) is not a
+			# failed continue: the loop starts it again on the new account or
+			# rules, not a new conversation
+			claude "$@" "${rules[@]}" "${mode[@]}" --model "$(model)" --continue || { [ "$(claude_state)" = "$st" ] && [ "$(rules_state)" = "$rs" ] && claude "$@" "${rules[@]}" "${mode[@]}" --model "$(model)" -n "$name"; }
 		else
 			claude "$@" "${rules[@]}" "${mode[@]}" --model "$(model)" -n "$name"
 		fi
@@ -178,5 +192,6 @@ while :; do
 		claude "$@" "${rules[@]}" "${mode[@]}" --model "$(model)" -n "$name"
 		kill -- -"$watcher" 2>/dev/null || kill "$watcher" 2>/dev/null
 	fi
+	kill -- -"$rwatch" 2>/dev/null || kill "$rwatch" 2>/dev/null
 	sleep 2
 done
