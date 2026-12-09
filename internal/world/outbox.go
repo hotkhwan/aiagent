@@ -171,18 +171,48 @@ func (s *Service) CancelPending(sessionID, id string) int {
 	defer outboxMu.Unlock()
 	list := s.loadOutbox()
 	kept := list[:0]
-	gone := 0
+	var gone []string
 	for _, p := range list {
 		if p.SessionID == sessionID && (id == "" || p.ID == id) {
-			gone++
+			gone = append(gone, p.ID)
 			continue
 		}
 		kept = append(kept, p)
 	}
-	if gone > 0 {
+	if len(gone) > 0 {
 		_ = s.saveOutbox(kept)
+		s.sentCancelled(gone, time.Now())
 	}
-	return gone
+	return len(gone)
+}
+
+// editPending replaces the text of one message still waiting (never one
+// being typed or settled), and reports whether it did.
+func (s *Service) editPending(sessionID, id, text string) bool {
+	outboxMu.Lock()
+	defer outboxMu.Unlock()
+	list := s.loadOutbox()
+	for i := range list {
+		if list[i].ID == id && list[i].SessionID == sessionID && list[i].State == PendingWaiting {
+			list[i].Message = text
+			return s.saveOutbox(list) == nil
+		}
+	}
+	return false
+}
+
+// cancelWaiting drops one message still waiting, and reports whether it did.
+func (s *Service) cancelWaiting(sessionID, id string) bool {
+	outboxMu.Lock()
+	defer outboxMu.Unlock()
+	list := s.loadOutbox()
+	for i := range list {
+		if list[i].ID == id && list[i].SessionID == sessionID && list[i].State == PendingWaiting {
+			list = append(list[:i], list[i+1:]...)
+			return s.saveOutbox(list) == nil
+		}
+	}
+	return false
 }
 
 // FlushOutbox tries every waiting message once and returns how many were
@@ -231,7 +261,13 @@ func (s *Service) FlushOutbox(ctx context.Context, now time.Time) int {
 			continue
 		}
 		s.auditOutbox("intent", p, nil)
+		typedAt := s.Collector.now()
 		_, err := s.Collector.SendToSession(ctx, p.SessionID, p.Message)
+		if err == nil {
+			// before settlePending drops it, so the ledger never sees it gone
+			// from the outbox without having been typed
+			s.sentTyped(p.ID, typedAt)
+		}
 		if isRelayBusy(err) {
 			// One refusal is enough: the rest for that session are refused
 			// too, and each attempt costs the relay's full readiness wait.
@@ -344,6 +380,7 @@ func trimErr(s string) string {
 
 // StartOutbox retries the queue while the service is switched on.
 func (s *Service) StartOutbox(ctx context.Context) {
+	s.startSent(ctx)
 	go func() {
 		t := time.NewTicker(20 * time.Second)
 		defer t.Stop()
