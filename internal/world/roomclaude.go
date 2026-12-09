@@ -246,7 +246,7 @@ func (s *Service) keepRootClaude(ctx context.Context, now time.Time) bool {
 	s.rootClaudeAt = now
 	ownAccountsMu.Unlock()
 	c := s.Collector
-	argv := []string{"new-session", "-d", "-s", rootClaudeSession, "-c", c.serviceHome(), c.ClaudeBin(), "-p", "--no-session-persistence", "--model", DefaultClaudeNewModel, "Reply with OK."}
+	argv := []string{"new-session", "-d", "-s", rootClaudeSession, "-c", c.serviceHome(), c.ClaudeBin(), "-p", "--no-session-persistence", "--model", DefaultClaudeSmallModel, "Reply with OK."}
 	_, _ = c.tmux(ctx, "kill-session", "-t", "="+rootClaudeSession)
 	if out, err := c.tmux(ctx, argv...); err != nil {
 		log.Printf("root claude refresh: %v %s", err, truncateRunes(Redact(out), 200))
