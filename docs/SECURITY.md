@@ -313,12 +313,13 @@ codes and other secrets out of the report; describe how to obtain them instead. 
 - **What a phone's token may call** is an allowlist
   (`internal/world/devicegate.go`), like a user token's: sessions (read,
   message, answer, stop, name, look, model, resume), reviews, the snapshot,
-  faces, uploads, its own push registration and the device list. Vault,
-  updates, CLI updates, provider accounts, policy, room policy (`POST
+  faces, uploads, its own push registration and the device list. Root's
+  vault, updates, CLI updates, provider accounts, policy, room policy (`POST
   /rooms`), Codex model, environments and any route added later answer 403
   `AIAGENT_DEVICE_FORBIDDEN` to a phone, admin or not; those stay on the web
   with the admin's own token. A room's phone is held to the user allowlist as
-  well.
+  well. A room's own vault (v1.29.1) is reachable from that room's devices
+  (and an admin device naming a room), never root's (`deviceRoomVault`).
 - **User tokens made from an admin phone end with it.** An admin phone may
   list, make, reissue, revoke and set the duty of user tokens, because every
   token it makes or reissues records that phone (`createdByDevice` in the
@@ -577,6 +578,50 @@ the checksum does not match.
 **Claude for every room** (the shared `claude setup-token` token,
 `/claude-token` routes, `aiagent claude-token`, `aiagent-claude-token`) was
 removed in v1.25.0: rooms inherit root's own sign-in instead (above).
+
+## Vaults: root's and each room's (v1.29.1)
+
+Tokens for outside services (GitLab, GitHub, others) live in a vault:
+`vault.json` (names, provider, purpose, dates) and `vault-secrets.json` (the
+values), both `0600`, written through a temp file
+(`internal/world/vault.go`). A value is write-only: it is sent once, never
+returned by any route, never logged, never an audit parameter.
+
+- **Root's vault** is the main service's state folder (root). Only the admin
+  token (web) and admin-duty accounts without `X-Aiagent-As` reach it; no
+  device does, no room can read the file.
+- **A room's vault** is the room's own instance's state folder
+  (`/home/<room>/.local/state/aiagent`), owned by the room's OS user. A user
+  token's vault calls (`GET/POST /vault`, `POST /vault/<12 hex>/edit|remove`,
+  `userVaultPath`) are allowed only with a room and are forwarded to that
+  room's socket alone (`route`): a user's `X-Aiagent-As` is ignored, so it
+  cannot name root or another room. An admin with `X-Aiagent-As: <room>`
+  manages that room's. The main service audits `aiagent.forward` (actor,
+  path hash); the room audits `aiagent.vaultAdd|Edit|Remove` with the name
+  and provider only. Tests: `vault_room_test.go`.
+- **Use in a room:** `aiagent git-credential --name NAME get` run by the room
+  (its `$HOME`, no `--state-dir`) reads the room's own vault and answers only
+  `https` to the token's own provider host (`github.com`, `gitlab.com`).
+  Anything the room runs as its OS user can read its own vault file: the
+  vault keeps a room's tokens from other rooms and from the web, not from the
+  room's own agents.
+
+## External rooms: home isolation (v1.29.1)
+
+A room whose duty is `external` runs both of its units with
+`ProtectHome=tmpfs` and `BindPaths=/home/<room>`: under `/home` it sees only
+its own home. The main service (`ProtectSystem=strict`) cannot write
+`/etc/systemd/system`; setting a duty starts `aiagent-osuser-isolate@<room>`
+(root, oneshot), which runs `osuser.sh isolate <room>`: it reads the
+root-owned duties file, writes or removes
+`aiagent-user@<room>.service.d/10-external-isolation.conf` and the same for
+`aiagent-user-tmux@<room>`, and restarts the units only when that changed.
+The room name is checked against `^[a-z][a-z0-9-]{1,30}$` before the unit
+name is built and again in the script, which also refuses a user outside the
+`aiagent-users` group. A host without the unit refuses a change to
+`external`. The agent CLIs live in `/usr/local/bin` (agy since v1.29.1:
+root-owned `0755`, SHA-512 checked against Google's manifest), which both
+sandboxes can read.
 
 ## Environments
 

@@ -3,7 +3,7 @@
 // What a paired phone's token (Identity.DeviceID != "") may call. A phone is
 // the device most likely to be lost, so it gets the everyday routes only:
 // watching and talking to agents, reviews, faces, its own push and devices.
-// Managing the machine (vault, updates, CLIs, accounts, policy, rooms,
+// Managing the machine (root's vault, updates, CLIs, accounts, policy, rooms,
 // environments) stays on the web with the admin's own token, so a stolen phone
 // cannot leave anything behind that outlives its revoke. A new route is closed
 // to phones until it is added here, as userRoutes closes it to users.
@@ -117,6 +117,22 @@ func (s *Service) deviceRoomAccounts(c fiber.Ctx, who Identity) bool {
 		return who.OSUser != ""
 	case who.RoomAdmin():
 		return true
+	}
+	return c.Get(AsHeader) != ""
+}
+
+// deviceRoomVault lets a phone or a QR-signed browser manage a room's own
+// vault, as that room's web token may (v1.29.1): a user's device its own room,
+// an admin device a room it names (X-Aiagent-As). Root's own vault stays on
+// the web with the admin's token, so a device whose request would be answered
+// here is refused. Values are write-only either way (vault.go).
+func (s *Service) deviceRoomVault(c fiber.Ctx, who Identity) bool {
+	path, ok := strings.CutPrefix(c.Path(), apiPrefix)
+	if !ok || s.OSUsers == nil || !userVaultPath(c.Method(), path) {
+		return false
+	}
+	if who.Role == RoleUser {
+		return who.OSUser != ""
 	}
 	return c.Get(AsHeader) != ""
 }
