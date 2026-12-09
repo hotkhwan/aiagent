@@ -20,7 +20,11 @@ func realTmux(t *testing.T) *Collector {
 		t.Skip("tmux is not installed")
 	}
 	dir := t.TempDir()
-	sock := "aiagent-test-" + filepath.Base(dir)
+	// The socket name must be unique per run: t.TempDir's own base is always
+	// "001", so two test processes at once shared one tmux server and one's
+	// kill-server took the other's panes ("no server running"). The parent
+	// directory's name carries os.MkdirTemp's random suffix.
+	sock := "aiagent-test-" + filepath.Base(filepath.Dir(dir))
 	wrap := filepath.Join(dir, "tmux")
 	if err := os.WriteFile(wrap, []byte("#!/bin/sh\nexec "+bin+" -L "+sock+" \"$@\"\n"), 0o700); err != nil {
 		t.Fatal(err)
