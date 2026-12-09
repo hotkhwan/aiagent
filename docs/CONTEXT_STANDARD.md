@@ -41,7 +41,7 @@ A skill is a procedure for one kind of task, read **on demand**.
 - Shipped list. Context: `lean-work`, `right-model`, `send-review`, `pm-base`.
   Software work: `tdd-loop`, `diagnose-bug`, `self-review`, `security-check`,
   `safe-git`, `check-frontend`, `receiving-review`, `finish-branch`,
-  `frontend-design`. `tdd-loop` and `diagnose-bug` are adapted from
+  `frontend-design`. Flow: `choose-flow`, `create-art-assets`. `tdd-loop` and `diagnose-bug` are adapted from
   mattpocock/skills (MIT), `receiving-review` and `finish-branch` from
   obra/superpowers (MIT), `frontend-design` from anthropics/skills
   (Apache-2.0); their folder keeps a `NOTICE` with the license and

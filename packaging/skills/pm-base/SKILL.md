@@ -29,6 +29,20 @@ time in its own checkout and reports when it is done.
 7. Report to the admin in short messages: what is done, what is blocked, and
    what needs a decision.
 
+## Plan only when it pays
+
+Work with one job gets no plan: dispatch it. For multi-job work, write
+`PLAN.md` in the PM state folder (next to `brief.md`), under about 80 lines:
+
+- goal, and the definition of done
+- sprints. Each has the outcome the owner can see, its jobs in dependency
+  order, and a done-check
+- open decisions for the admin
+
+Each job is a task on the tasks board (`T-xxx`). Update `PLAN.md` as jobs
+finish. Hand each worker only its job and the plan lines that touch it, never
+the whole plan.
+
 ## If you are a worker
 
 1. Work only in the git worktree you were given, on a branch from the latest
