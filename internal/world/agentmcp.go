@@ -36,6 +36,8 @@ type AgentTools interface {
 	FileReview(ctx context.Context, req AgentReview) (AgentReviewResult, error)
 	Result(ctx context.Context, taskID string, wait time.Duration) (Delegation, error)
 	Report(ctx context.Context, taskID, text string, files []string) (Delegation, error)
+	HandbackAdd(ctx context.Context, taskID, path string) (HandbackFile, error)
+	HandbackList(ctx context.Context, taskID string) (HandbackList, error)
 }
 
 // DelegateRequest is what delegate asks for: an existing session, or a new
@@ -45,6 +47,9 @@ type DelegateRequest struct {
 	Task        string      `json:"task"`
 	Attachments []string    `json:"attachments,omitempty"`
 	NewSession  *NewSession `json:"newSession,omitempty"`
+	// Needs: capabilities the worker must have; with no session named,
+	// aiagent picks a live one that has them all.
+	Needs []string `json:"needs,omitempty"`
 }
 
 // PeerSession is one session a caller may hand work to.
@@ -55,6 +60,8 @@ type PeerSession struct {
 	State   string `json:"state"` // working | waiting | idle | finished
 	Folder  string `json:"folder,omitempty"`
 	CanTake bool   `json:"canTakeWork"`
+	// Capabilities: shell, files, vision, image, handback (capabilities.go).
+	Capabilities []string `json:"capabilities"`
 }
 
 // AgentReview is what file_review asks for. Paths are the agent's own files.
@@ -124,9 +131,23 @@ var agentTools = []agentTool{
 				"name":      strProp("a short name for it"),
 				"worktree":  map[string]any{"type": "boolean", "description": "work in its own git worktree (default false)"},
 			}, "agent"),
+			"needs":       listProp("capabilities the worker must have: shell, files, vision, image, handback. With no session, one that has them all is picked; if none does, the answer says why"),
 			"task":        strProp("what to do, in plain words; include everything the other session needs"),
 			"attachments": listProp("optional absolute paths of files the task refers to (reference pictures and so on)"),
 		}, "task"),
+	},
+	{
+		Name:        "handback_add",
+		Description: "Worker: give a file back to the session that ordered task_id. The file must be inside this session's own folder (no links, plain file, up to 100 MB; 50 files and 100 MB per task; one add a second). aiagent copies it and records sha256 in manifest.json; a path you only mention is NOT delivered.",
+		InputSchema: object(map[string]any{
+			"task_id": strProp("the task_id of the delegated task"),
+			"path":    strProp("absolute path of the file"),
+		}, "task_id", "path"),
+	},
+	{
+		Name:        "handback_list",
+		Description: "The files handed back for task_id, checked again against their sha256: delivered (with a path you can open) and notDelivered (with why). Only delivered files count.",
+		InputSchema: object(map[string]any{"task_id": strProp("the task_id delegate returned")}, "task_id"),
 	},
 	{
 		Name: "file_review",
@@ -281,6 +302,8 @@ func (s *agentMCPServer) call(ctx context.Context, name string, raw json.RawMess
 		Task        string      `json:"task"`
 		Attachments []string    `json:"attachments"`
 		NewSession  *NewSession `json:"new_session"`
+		Needs       []string    `json:"needs"`
+		Path        string      `json:"path"`
 		TaskID      string      `json:"task_id"`
 		WaitSeconds int         `json:"wait_seconds"`
 		Text        string      `json:"text"`
@@ -305,7 +328,17 @@ func (s *agentMCPServer) call(ctx context.Context, name string, raw json.RawMess
 		if (strings.TrimSpace(a.Session) == "") == (a.NewSession == nil) || strings.TrimSpace(a.Task) == "" {
 			return toolError("delegate needs a task and either session or new_session")
 		}
-		v, err = s.tools.Delegate(ctx, DelegateRequest{Session: a.Session, Task: a.Task, Attachments: a.Attachments, NewSession: a.NewSession})
+		v, err = s.tools.Delegate(ctx, DelegateRequest{Session: a.Session, Task: a.Task, Attachments: a.Attachments, NewSession: a.NewSession, Needs: a.Needs})
+	case "handback_add":
+		if a.TaskID == "" || a.Path == "" {
+			return toolError("handback_add needs task_id and path")
+		}
+		v, err = s.tools.HandbackAdd(ctx, a.TaskID, a.Path)
+	case "handback_list":
+		if a.TaskID == "" {
+			return toolError("handback_list needs task_id")
+		}
+		v, err = s.tools.HandbackList(ctx, a.TaskID)
 	case "file_review":
 		if strings.TrimSpace(a.Title) == "" {
 			return toolError("file_review needs a title")

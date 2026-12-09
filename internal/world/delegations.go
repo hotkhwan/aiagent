@@ -174,6 +174,8 @@ func (s *Service) mountAgentMCP(app *fiber.App) {
 	app.Post("/aiagent/mcp/review", s.mcpGate(s.handleMCPReview))
 	app.Post("/aiagent/mcp/result", s.mcpGate(s.handleMCPResult))
 	app.Post("/aiagent/mcp/report", s.mcpGate(s.handleMCPReport))
+	app.Post("/aiagent/mcp/handback/add", s.mcpGate(s.handleMCPHandbackAdd))
+	app.Post("/aiagent/mcp/handback/list", s.mcpGate(s.handleMCPHandbackList))
 }
 
 // mcpGate hides the routes unless the tools are on and the caller is a direct
@@ -279,13 +281,13 @@ func (s *Service) mcpPeers(ctx context.Context, caller *Session) []Session {
 	return out
 }
 
-func peerOf(ss Session) PeerSession {
+func (s *Service) peerOf(ss Session, ov map[string]capOverride) PeerSession {
 	state := ss.Status
 	if !ss.Live {
 		state = "finished"
 	}
 	return PeerSession{ID: ss.SessionID, Name: sessionLabel(&ss), Agent: agentOf(&ss), State: state,
-		Folder: filepath.Base(ss.Cwd), CanTake: ss.reachable() || ss.Resumable}
+		Folder: filepath.Base(ss.Cwd), CanTake: ss.reachable() || ss.Resumable, Capabilities: s.capsFor(&ss, ov)}
 }
 
 // findPeer picks the target by id, unique id prefix, name, or unique part of a name.
@@ -516,8 +518,9 @@ func (s *Service) handleMCPWhoami(c fiber.Ctx, caller *Session) error {
 
 func (s *Service) handleMCPSessions(c fiber.Ctx, caller *Session) error {
 	out := []PeerSession{}
+	ov := s.capOverrides()
 	for _, ss := range s.mcpPeers(c.Context(), caller) {
-		out = append(out, peerOf(ss))
+		out = append(out, s.peerOf(ss, ov))
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].CanTake && !out[j].CanTake })
 	return c.JSON(okEnv(fiber.Map{"sessions": out}))
@@ -529,6 +532,7 @@ func (s *Service) handleMCPDelegate(c fiber.Ctx, caller *Session) error {
 		Task        string      `json:"task"`
 		Attachments []string    `json:"attachments"`
 		NewSession  *NewSession `json:"newSession"`
+		Needs       []string    `json:"needs"`
 	}
 	if err := c.Bind().Body(&b); err != nil {
 		return s.fail(c, ErrBadRequest(`expected {"session", "task"}`))
@@ -548,10 +552,31 @@ func (s *Service) handleMCPDelegate(c fiber.Ctx, caller *Session) error {
 			return s.fail(c, ErrBadRequest("attachments are absolute file paths"))
 		}
 	}
+	needs, err := cleanNeeds(b.Needs)
+	if err != nil {
+		return s.fail(c, err)
+	}
 	if b.NewSession != nil {
+		if rt := spawnRuntime(b.NewSession.Agent); len(needs) > 0 && rt != "" {
+			// the new session's CLI is known now: check it before opening
+			if miss := missingCaps(applyCaps(baseCaps(rt), s.capOverrides()[s.roomOf(caller)]), needs); len(miss) > 0 {
+				return s.fail(c, ErrConflict("a "+b.NewSession.Agent+" session lacks "+strings.Join(miss, ", ")))
+			}
+		}
 		return s.delegateToNewSession(c, caller, task, b.Attachments, *b.NewSession)
 	}
-	target, err := findPeer(s.mcpPeers(c.Context(), caller), b.Session)
+	peers := s.mcpPeers(c.Context(), caller)
+	var target *Session
+	if strings.TrimSpace(b.Session) == "" && len(needs) > 0 {
+		target, err = s.pickByNeeds(peers, needs)
+	} else {
+		target, err = findPeer(peers, b.Session)
+		if err == nil && len(needs) > 0 {
+			if miss := missingCaps(s.capsFor(target, s.capOverrides()), needs); len(miss) > 0 {
+				err = ErrConflict(sessionLabel(target) + " lacks " + strings.Join(miss, ", ") + "; list_sessions shows each session's capabilities")
+			}
+		}
+	}
 	if err != nil {
 		return s.fail(c, err)
 	}
@@ -794,7 +819,10 @@ func (s *Service) handleMCPReport(c fiber.Ctx, caller *Session) error {
 	}
 	msg := fmt.Sprintf("%s %s answered:\n%s", taskHead(d), d.ToName, text)
 	if len(d.Files) > 0 {
-		msg += "\nFiles:" + fileList(d.Files)
+		msg += "\nFiles named (NOT delivered unless listed as delivered below; a path in another user's folder cannot be opened here):" + fileList(d.Files)
+	}
+	if l, err := s.handback().List(d.ID); err == nil && (len(l.Delivered) > 0 || len(l.NotDelivered) > 0) {
+		msg += "\nHanded back, verified by aiagent:" + l.summary()
 	}
 	s.notifyRequester(d, msg+"\nPass this on to the person in plain words.")
 	return c.JSON(okEnv(d))
