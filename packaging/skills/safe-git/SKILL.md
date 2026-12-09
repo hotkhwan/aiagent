@@ -19,7 +19,10 @@ Original skill for AI Agent World.
 4. Run the tests, then review your own diff (`self-review` skill).
 5. Push the branch and open the merge request only when the person asked or the
    room's rules say so. Hand in with the review tool the room uses; the person
-   merges.
+   merges. Ask the forge to drop the branch itself: GitHub "Automatically
+   delete head branches" (repo Settings), GitLab "Delete source branch when
+   merge request is accepted" (merge request setting or project default); never
+   delete a remote branch by hand.
 
 ## Never, without being asked in so many words
 

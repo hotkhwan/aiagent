@@ -67,6 +67,9 @@ func claudeHooks(dir string) map[string]any {
 		{Matcher: "Read|Write|Edit|MultiEdit|NotebookEdit|Grep|Glob", Hooks: hookHandlers(dir, "guard-secrets")},
 	}, "PostToolUse": []hookGroup{
 		{Matcher: "Edit|Write|MultiEdit", Hooks: hookHandlers(dir, "format-after-edit")},
+	}, "SessionStart": []hookGroup{
+		// after /clear, --continue lands on the new empty session: this carries the job over
+		{Matcher: "startup|clear", Hooks: hookHandlers(dir, "handoff-note")},
 	}}
 }
 

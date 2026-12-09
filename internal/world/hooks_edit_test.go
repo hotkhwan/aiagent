@@ -311,3 +311,49 @@ func TestRoomHooksWireTheFormatterAfterEditAndNotOnStop(t *testing.T) {
 		t.Fatalf("agy hooks.json: %s", b)
 	}
 }
+
+// After /clear, `claude --continue` lands on the new empty session (measured
+// on Claude Code 2.1.334); the SessionStart note is what carries the job over.
+func TestHandoffNoteOnStartAndClearOnly(t *testing.T) {
+	script := hookScript(t, "handoff-note")
+	dir, home := t.TempDir(), t.TempDir()
+	env := []string{"HOME=" + home}
+	ev := func(src string) string {
+		b, _ := json.Marshal(map[string]any{"hook_event_name": "SessionStart", "source": src, "cwd": dir})
+		return string(b)
+	}
+	if o, se, code := runHook(t, script, env, ev("clear")); code != 0 || o+se != "" {
+		t.Fatalf("no HANDOFF.md: exit %d %q %q", code, o, se)
+	}
+	writeFile(t, filepath.Join(dir, "HANDOFF.md"), "# Handoff\n")
+	for _, src := range []string{"clear", "startup"} {
+		o, se, code := runHook(t, script, env, ev(src))
+		if code != 0 || se != "" || !strings.Contains(o, filepath.Join(dir, "HANDOFF.md")) || strings.Count(o, "\n") != 1 {
+			t.Fatalf("%s: exit %d %q %q", src, code, o, se)
+		}
+	}
+	if o, _, _ := runHook(t, script, env, ev("resume")); o != "" {
+		t.Fatalf("a resumed session was told: %q", o)
+	}
+	old := time.Now().Add(-8 * 24 * time.Hour)
+	_ = os.Chtimes(filepath.Join(dir, "HANDOFF.md"), old, old)
+	if o, _, _ := runHook(t, script, env, ev("clear")); o != "" {
+		t.Fatalf("a stale handoff was announced: %q", o)
+	}
+	// the room's ~/work is the fallback
+	writeFile(t, filepath.Join(home, "work", "HANDOFF.md"), "x")
+	if o, _, _ := runHook(t, script, env, ev("startup")); !strings.Contains(o, filepath.Join(home, "work", "HANDOFF.md")) {
+		t.Fatalf("fallback: %q", o)
+	}
+}
+
+func TestRoomClaudeHooksCarryTheHandoffNote(t *testing.T) {
+	e, hooks := hooksRoomEnv(t)
+	_, args := e.col.spawnArgv("claude", "", "hi")
+	h, _ := json.Marshal(settingsOf(t, args)["hooks"])
+	for _, want := range []string{`"SessionStart"`, `"matcher":"startup|clear"`, filepath.Join(hooks, "handoff-note")} {
+		if !strings.Contains(string(h), want) {
+			t.Fatalf("hooks lack %q: %s", want, h)
+		}
+	}
+}
