@@ -20,6 +20,11 @@
 //	failed     the session refused it, the service stopped mid-send, or it
 //	           waited past the outbox's TTL. Sent again by a new send.
 //	cancelled  the sender (or the admin) took it back while it was queued.
+//	unknown    typed into a CLI that logs no queue line (Codex) and no turn
+//	           showed it for sentUnknownAfter: it may well have arrived
+//	           (owner, 2026-12-09). Shown and cleared like failed, but a
+//	           later turn still moves it to started; rechecked once every
+//	           sentUnknownRecheck until sentKeep.
 //
 // started, failed and cancelled are final. The transcript is the only
 // evidence for delivered and started (delivery.go); the outbox is the only
@@ -51,6 +56,7 @@ const (
 	SentStarted   = "started"
 	SentFailed    = "failed"
 	SentCancelled = "cancelled"
+	SentUnknown   = "unknown"
 
 	sentFile = "sent.json"
 	// sentKeep is how long a record is kept; the chat shows a status only
@@ -64,6 +70,11 @@ const (
 	sentTick       = 3 * time.Second
 	// sentTranscriptTurns is how many recent turns are read for evidence.
 	sentTranscriptTurns = 40
+	// sentUnknownAfter is how long a message typed into a CLI with no queue
+	// evidence stays sending before it is unknown.
+	sentUnknownAfter = 30 * time.Minute
+	// sentUnknownRecheck is how often unknown messages are read for a turn.
+	sentUnknownRecheck = time.Minute
 )
 
 var sentMu sync.Mutex
@@ -102,6 +113,13 @@ type sentRecord struct {
 func (r sentRecord) final() bool {
 	return r.Status == SentStarted || r.Status == SentFailed || r.Status == SentCancelled
 }
+
+// settled: final, or unknown (shown like failed, though it may still start).
+func (r sentRecord) settled() bool { return r.final() || r.Status == SentUnknown }
+
+// logsQueue reports whether a runtime's files show a message it queued
+// (queuedInCLI); for the others a typed message shows nothing until it starts.
+func logsQueue(runtime string) bool { return runtime == "claudeCode" || runtime == "agyCli" }
 
 // SentMessage is one sent message as GET /sessions/:id/sent serves it.
 type SentMessage struct {
@@ -303,6 +321,10 @@ func advanceTyped(r *sentRecord, v transcriptView, taken map[time.Time]bool, now
 		r.Status, r.StatusAt = SentDelivered, now
 		return true
 	}
+	if r.Status == SentSending && v.resolved && !logsQueue(v.runtime) && now.Sub(*r.TypedAt) >= sentUnknownAfter {
+		r.Status, r.StatusAt = SentUnknown, now
+		return true
+	}
 	return false
 }
 
@@ -311,9 +333,17 @@ func advanceTyped(r *sentRecord, v transcriptView, taken map[time.Time]bool, now
 func (s *Service) RefreshSent(ctx context.Context, now time.Time) bool {
 	sentMu.Lock()
 	list := s.loadSent()
+	recheck := now.Sub(s.sentUnknownAt) >= sentUnknownRecheck
+	// due: an unknown one is read only every sentUnknownRecheck, until sentKeep
+	due := func(r sentRecord) bool {
+		if r.Status == SentUnknown {
+			return recheck && now.Sub(r.SentAt) <= sentKeep
+		}
+		return !r.final()
+	}
 	active := false
 	for _, r := range list {
-		if !r.final() {
+		if due(r) {
 			active = true
 			break
 		}
@@ -367,8 +397,11 @@ func (s *Service) RefreshSent(ctx context.Context, now time.Time) bool {
 	changed := false
 	for _, i := range order {
 		r := &list[i]
-		if r.final() {
+		if !due(*r) {
 			continue
+		}
+		if r.Status == SentUnknown {
+			s.sentUnknownAt = now
 		}
 		if r.TypedAt == nil {
 			st, why := queuedState(*r, pend[r.ID], now)
@@ -427,14 +460,14 @@ func (s *Service) SentFor(sessionID string, who Identity) []SentMessage {
 		out = append(out, SentMessage{
 			ID: r.ID, SessionID: r.SessionID, Text: r.Text, Status: r.Status, Position: pos[r.ID],
 			SentAt: r.SentAt, StatusAt: r.StatusAt, Error: r.Error, Mine: sentMine(who, r),
-			CanEdit: may && r.Status == SentQueued, CanCancel: may && (r.Status == SentQueued || r.Status == SentFailed),
+			CanEdit: may && r.Status == SentQueued, CanCancel: may && (r.Status == SentQueued || r.Status == SentFailed || r.Status == SentUnknown),
 		})
 	}
 	return out
 }
 
 // sentStatuses is what /snapshot carries: every unfinished message, and a
-// finished one for sentShownFinal after it finished.
+// finished or unknown one for sentShownFinal after it got there.
 func (s *Service) sentStatuses(who Identity, now time.Time) []SentStatus {
 	pos := queuePositions(s.PendingFor(""))
 	sentMu.Lock()
@@ -442,7 +475,7 @@ func (s *Service) sentStatuses(who Identity, now time.Time) []SentStatus {
 	sentMu.Unlock()
 	out := []SentStatus{}
 	for _, r := range list {
-		if r.final() && now.Sub(r.StatusAt) > sentShownFinal {
+		if r.settled() && now.Sub(r.StatusAt) > sentShownFinal {
 			continue
 		}
 		out = append(out, SentStatus{ID: r.ID, SessionID: r.SessionID, Status: r.Status, Position: pos[r.ID], StatusAt: r.StatusAt, Mine: sentMine(who, r), Away: r.Away})
@@ -492,14 +525,14 @@ func (s *Service) EditSent(sessionID, id, text string, who Identity, now time.Ti
 	return s.sentMessage(sessionID, id, who), nil
 }
 
-// CancelSent takes back a queued message, or clears a failed one.
+// CancelSent takes back a queued message, or clears a failed or unknown one.
 func (s *Service) CancelSent(sessionID, id string, who Identity, now time.Time) (SentMessage, error) {
 	r, err := s.sentOf(sessionID, id, who)
 	if err != nil {
 		return SentMessage{}, err
 	}
 	switch r.Status {
-	case SentFailed:
+	case SentFailed, SentUnknown:
 		// a failed queued one is still in the outbox file; clear it there too
 		s.CancelPending(sessionID, id)
 	case SentQueued:
