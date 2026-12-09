@@ -4081,7 +4081,9 @@ function reviewList (inPop) {
   const row = r => {
     const sess = sessOfReview(r)
     return h('button', { type: 'button', class: 'revItem ' + r.status, onclick: () => { if ($('screenPop').open) $('screenPop').close(); openReview(r.id) } },
-      h('b', null, (r.status === 'open' ? '🧪 ' : r.status === 'approved' ? '✅ ' : '✏️ ') + r.title),
+      h('b', null, (r.status === 'open' ? '🧪 ' : r.status === 'approved' ? '✅ ' : r.status === 'superseded' ? '↪ ' : '✏️ ') + r.title),
+      r.supersededBy ? h('span', { class: 'revBadge' }, tr('แทนที่ด้วย ') + reviewTitleOf(r.supersededBy)) : null,
+      r.supersedes && r.supersedes.length ? h('span', { class: 'revBadge merged' }, tr('รวมรอบก่อนหน้า {n} รอบ').replace('{n}', r.supersedes.length)) : null,
       h('small', null, (r.owner ? tr('จากห้อง ') + r.owner + ' · ' : '') + (sess ? sess.displayName : r.runtime === 'codexCli' ? 'Codex' : tr('ไม่ระบุ session')) + ' · ' + ago(r.createdAt)),
       r.summary ? h('p', null, r.summary) : null)
   }
@@ -4089,6 +4091,32 @@ function reviewList (inPop) {
     h('h3', null, tr('งานรอตรวจ (') + open.length + ')' + (inPop ? '' : tr(' · ห้องทดสอบ'))),
     open.length ? open.map(row) : h('p', { class: 'note' }, tr('ยังไม่มีหน้าตรวจงาน — ให้ agent สร้างหน้า HTML สรุปงานแล้วรัน: aiagent review --title "…" page.html')),
     recent.length ? h('h3', null, tr('ตรวจแล้วล่าสุด')) : null, recent.map(row))
+}
+
+function reviewTitleOf (id) {
+  const r = (st.reviews || []).find(x => x.id === id)
+  return r ? r.title : id
+}
+// On the page that replaced earlier rounds of the same work (r.supersedes):
+// those rounds, each opening its own page, and what they asked to fix
+// (r.carried, from the answers the service recorded) as a list to tick off,
+// plus needs-fix notes still drafted in this browser on a replaced page.
+function reviewRounds (r) {
+  const ids = r.supersedes || []
+  if (!ids.length) return null
+  const asked = (r.carried || []).map(c => ({ from: c.reviewTitle, item: c.item, note: c.note }))
+  for (const id of ids) {
+    let draft = null
+    try { draft = JSON.parse(localStorage.getItem('aiagentReviewDraft:' + id) || 'null') } catch (e) { /* private mode */ }
+    for (const it of Array.isArray(draft) ? draft : []) {
+      if (it && it.verdict === 'revise' && (it.note || '').trim()) asked.push({ from: reviewTitleOf(id) + tr(' (ร่างที่ยังไม่ได้ส่ง)'), item: it.title, note: it.note.trim() })
+    }
+  }
+  return h('div', { class: 'revRounds' },
+    h('b', null, tr('รวมรอบก่อนหน้า {n} รอบ').replace('{n}', ids.length)),
+    h('ul', null, ...ids.map(id => h('li', null, h('button', { type: 'button', class: 'ghost revLink', onclick: () => openReview(id) }, reviewTitleOf(id))))),
+    asked.length ? h('b', null, tr('สิ่งที่ขอแก้ในรอบก่อน (ตรวจว่าแก้ครบ)')) : null,
+    asked.length ? h('ul', { class: 'revCarried' }, ...asked.map(a => h('li', null, h('label', null, h('input', { type: 'checkbox' }), ' ', h('span', null, h('b', null, a.item || tr('ทั้งหน้า')), ' — ' + a.note, h('small', null, ' · ' + a.from)))))) : null)
 }
 
 // After a review's message went to its agent: close the review popup and open
@@ -4133,6 +4161,8 @@ async function openReview (id) {
   const unconfirmed = !open && !!r.sentAt && r.delivery === 'unknown' && r.sentVia !== 'queued' && !!r.sessionId
   const cantSendWhy = unconfirmed
     ? tr('ผลตรวจนี้พิมพ์ให้ agent ไปแล้วแต่ยังไม่ยืนยันว่าถึง — เปิด session ดูก่อน ถ้าไม่ถึงกดส่งซ้ำ')
+    : r.status === 'superseded'
+    ? tr('หน้านี้ถูกแทนที่ด้วยหน้าใหม่แล้ว — ตรวจหน้าล่าสุดแทน')
     : !open
     ? tr('งานนี้ตรวจไปแล้ว — ส่งซ้ำไม่ได้ (คัดลอกข้อความได้)')
     : !r.sessionId
@@ -4175,7 +4205,8 @@ async function openReview (id) {
       else localStorage.removeItem(draftKey)
     } catch (e) { /* private mode: the verdicts live as long as the dialog */ }
   }
-  if (!open) dropDraft()
+  // a replaced page keeps its draft: the page that replaced it lists it
+  if (!open && r.status !== 'superseded') dropDraft()
   $('reviewTitle').textContent = tr('🧪 ตรวจงาน · ') + r.title
   $('reviewFrame').removeAttribute('src')
   $('reviewFrame').classList.remove('rvFull')
@@ -4437,12 +4468,15 @@ async function openReview (id) {
     h('dl', { class: 'kv' },
       h('dt', null, tr('จาก')), h('dd', null, (r.owner ? tr('จากห้อง ') + r.owner + ' · ' : '') + (sess ? sess.displayName : (r.runtime === 'codexCli' ? 'Codex' : tr('ไม่ระบุ session')))),
       h('dt', null, tr('ส่งเมื่อ')), h('dd', null, fmtTime(r.createdAt) + ' · ' + ago(r.createdAt)),
-      h('dt', null, tr('สถานะ')), h('dd', null, r.status === 'open' ? tr('รอตรวจ') : r.status === 'approved' ? tr('ตกลงแล้ว') : tr('ขอแก้แล้ว')),
+      h('dt', null, tr('สถานะ')), h('dd', null, r.status === 'open' ? tr('รอตรวจ') : r.status === 'approved' ? tr('ตกลงแล้ว') : r.status === 'superseded' ? tr('ถูกแทนที่แล้ว') : tr('ขอแก้แล้ว')),
+      r.supersededBy ? h('dt', null, tr('แทนที่ด้วย ')) : null,
+      r.supersededBy ? h('dd', null, h('button', { type: 'button', class: 'ghost revLink', onclick: () => openReview(r.supersededBy) }, reviewTitleOf(r.supersededBy))) : null,
       r.cwd ? h('dt', null, tr('โฟลเดอร์')) : null, r.cwd ? h('dd', { class: 'mono' }, r.cwd) : null,
       r.sessionId ? h('dt', null, tr('session')) : null, r.sessionId ? h('dd', { class: 'mono' }, r.sessionId.slice(0, 8)) : null,
       r.sentAt ? h('dt', null, tr('ส่งให้ agent')) : null,
       r.sentAt ? h('dd', null, fmtTime(r.sentAt) + ' · ' + (r.sentVia === 'queued' ? tr('รอส่งเมื่อ agent ว่าง') : tr('ส่ง agent แล้ว') + (r.delivery === 'acked' ? tr(' · ได้รับแล้ว') : r.delivery === 'held' ? tr(' · อยู่ในคิวของ agent แล้ว') : r.delivery === 'unknown' ? tr(' · ยังไม่ยืนยันว่าถึง agent') : ''))) : null),
     r.summary ? h('p', null, r.summary) : null,
+    reviewRounds(r),
     status,
     note,
     picRow,

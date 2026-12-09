@@ -27,8 +27,8 @@ fi
 # aiagent; room-share.py writes the file, owned by root, 0640, group the
 # room's: this room reads it and cannot change it). Claude gets it in its
 # system prompt on every start; Antigravity reads ~/.gemini/GEMINI.md, which
-# is a link to root's text, replacing a file of the user's (kept as GEMINI.md.user).
-# Read again at every start; a change restarts the session (watch_rules).
+# this loop writes (room_gemini). Read again at every start; a change restarts
+# the session (watch_rules).
 rules_file=${AIAGENT_ROOM_RULES:-/usr/local/share/aiagent/room/rules/$(id -un).md}
 # What every room's Antigravity is given besides (v1.29.2): the shared skills
 # index and base rules (ROOM/AGENTS.md), or in a room with rules its own file,
@@ -36,28 +36,75 @@ rules_file=${AIAGENT_ROOM_RULES:-/usr/local/share/aiagent/room/rules/$(id -un).m
 # read-only here. Not part of rules_state: a new skill restarts nothing.
 agents_file=${AIAGENT_ROOM_AGENTS:-/usr/local/share/aiagent/room/AGENTS.md}
 gemini_file=${AIAGENT_ROOM_GEMINI:-/usr/local/share/aiagent/room/gemini/$(id -un).md}
+gemini_want=""
 room_rules() {
-	local g="$HOME/.gemini/GEMINI.md" want="" now
 	rules=()
+	gemini_want=""
 	if [ -f "$rules_file" ] && [ -r "$rules_file" ]; then
 		# snapshot off: a continued conversation would otherwise keep the
 		# system prompt it recorded first, without these rules or with old ones
 		rules=(--append-system-prompt-file "$rules_file" --system-prompt-snapshot off)
-		want=$rules_file
-		[ -f "$gemini_file" ] && [ -r "$gemini_file" ] && want=$gemini_file
+		gemini_want=$rules_file
+		[ -f "$gemini_file" ] && [ -r "$gemini_file" ] && gemini_want=$gemini_file
 	elif [ -f "$agents_file" ] && [ -r "$agents_file" ]; then
-		want=$agents_file
+		gemini_want=$agents_file
 	fi
-	now=$(readlink "$g" 2>/dev/null)
-	if [ -n "$want" ]; then
-		[ "$now" = "$want" ] && return 0
-		mkdir -p "$HOME/.gemini"
-		[ -e "$g" ] && [ ! -L "$g" ] && mv -f "$g" "$g.user"
-		ln -sfn "$want" "$g"
-	elif [ -n "$now" ] && { [ "$now" = "$rules_file" ] || [ "$now" = "$gemini_file" ] || [ "$now" = "$agents_file" ]; }; then
-		rm -f "$g"
+	room_gemini "$gemini_want"
+	return 0
+}
+# room_gemini SOURCE: ~/.gemini/GEMINI.md is a file this loop writes (v1.30.0):
+# root's text (SOURCE) first, then the user's own notes, which stay in effect.
+# The user's notes live in GEMINI.md.user: a GEMINI.md of the user's is moved
+# there (added to what is there), and the generated file says so in its first
+# line, which is also how this loop knows its own file. v1.29.2 linked
+# GEMINI.md to root's text and left the notes aside, out of effect; that link
+# is replaced here. With no SOURCE the user's notes are GEMINI.md again.
+gemini_mark='<!-- aiagent: generated for this room at each start. Edits here are lost; keep your own notes in ~/.gemini/GEMINI.md.user -->'
+room_gemini() {
+	local want="$1" g="$HOME/.gemini/GEMINI.md" u="$HOME/.gemini/GEMINI.md.user" mine=0 now
+	if [ -L "$g" ]; then
+		now=$(readlink "$g")
+		if [ "$now" = "$rules_file" ] || [ "$now" = "$gemini_file" ] || [ "$now" = "$agents_file" ]; then
+			rm -f "$g"
+		fi
+	elif [ -f "$g" ] && [ "$(head -n 1 "$g" 2>/dev/null)" = "$gemini_mark" ]; then
+		mine=1
+	fi
+	if [ -z "$want" ]; then
+		# nothing shared: a file of ours goes, the user's notes are theirs again
+		[ "$mine" = 1 ] && rm -f "$g"
+		[ ! -e "$g" ] && [ ! -L "$g" ] && [ -f "$u" ] && mv -f "$u" "$g"
+		return 0
+	fi
+	mkdir -p "$HOME/.gemini" || return 0
+	if [ "$mine" = 0 ] && { [ -e "$g" ] || [ -L "$g" ]; }; then
+		# the user's own file (or their link): its text joins their notes
+		if [ -s "$u" ]; then
+			{ printf '\n'; cat "$g"; } >>"$u" 2>/dev/null && rm -f "$g"
+		else
+			mv -f "$g" "$u"
+		fi
+	fi
+	{
+		printf '%s\n\n' "$gemini_mark"
+		cat "$want"
+		if [ -s "$u" ]; then
+			printf '\n\n# Your own notes (from ~/.gemini/GEMINI.md.user)\n\nThey apply wherever they do not go against the text above, which is binding.\n\n'
+			cat "$u"
+		fi
+	} >"$g.tmp.$$" 2>/dev/null || { rm -f "$g.tmp.$$"; return 0; }
+	if cmp -s "$g.tmp.$$" "$g" && [ ! -L "$g" ]; then
+		rm -f "$g.tmp.$$"
+	else
+		mv -f "$g.tmp.$$" "$g"
 	fi
 	return 0
+}
+# watch_gemini: while the session runs, keep GEMINI.md current: a new skill
+# (root's text) or an edit of the user's notes reaches Antigravity's next
+# session without a restart of this one.
+watch_gemini() {
+	while sleep "${AIAGENT_GEMINI_POLL:-30}"; do room_gemini "$gemini_want"; done
 }
 # rules_state: what the rules file holds now ("none" without one).
 # watch_rules STATE PID: once an admin changes or removes this room's rules
@@ -182,6 +229,8 @@ while :; do
 	rs=$(rules_state)
 	watch_rules "$rs" $$ </dev/null >/dev/null 2>&1 &
 	rwatch=$!
+	watch_gemini </dev/null >/dev/null 2>&1 &
+	gwatch=$!
 	mode=()
 	autoapprove_on && mode=(--permission-mode auto)
 	if signed_in; then
@@ -206,5 +255,6 @@ while :; do
 		kill -- -"$watcher" 2>/dev/null || kill "$watcher" 2>/dev/null
 	fi
 	kill -- -"$rwatch" 2>/dev/null || kill "$rwatch" 2>/dev/null
+	kill -- -"$gwatch" 2>/dev/null || kill "$gwatch" 2>/dev/null
 	sleep 2
 done

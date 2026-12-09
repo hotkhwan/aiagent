@@ -78,6 +78,8 @@ type SpoolRequest struct {
 	Runtime   string      `json:"runtime,omitempty"`
 	Cwd       string      `json:"cwd,omitempty"`
 	Code      *ReviewCode `json:"code,omitempty"`
+	Replaces  []string    `json:"replaces,omitempty"`
+	New       bool        `json:"new,omitempty"`
 	Page      []byte      `json:"page"` // base64 in the file
 }
 
@@ -505,7 +507,7 @@ func fileSpooledReview(home string, b []byte, now time.Time) (*Review, error) {
 	if rel, err := filepath.Rel(home, cwd); !filepath.IsAbs(req.Cwd) || err != nil || !filepath.IsLocal(rel) && rel != "." {
 		cwd = filepath.Join(home, "work")
 	}
-	return FileReview(home, req.Title, req.Summary, req.SessionID, req.Runtime, cwd, req.Code, req.Page, now)
+	return FileReviewLinked(home, req.Title, req.Summary, req.SessionID, req.Runtime, cwd, req.Code, ReviewLink{Replaces: req.Replaces, New: req.New}, req.Page, now)
 }
 
 // handleCaptureWanted tells the admin service the oldest capture this room's
