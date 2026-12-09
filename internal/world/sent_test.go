@@ -253,27 +253,20 @@ func TestSnapshotCarriesSentStatusesWithoutText(t *testing.T) {
 	}
 }
 
-// A message sent while the agent was busy is pushed when it starts; one the
-// agent took at once is not.
-func TestPushWhenAnAwayMessageStarts(t *testing.T) {
+// No push is sent when a message starts: the sender is watching the reply
+// (owner, 2026-12-09). Only answer, waiting, review and done are pushed.
+func TestNoPushWhenAMessageStarts(t *testing.T) {
 	now := time.Now()
 	snap := Snapshot{
 		Sessions: []Session{{SessionID: outboxSession, DisplayName: "dev"}},
 		Sent: []SentStatus{
 			{ID: "q1", SessionID: outboxSession, Status: SentStarted, StatusAt: now, Mine: true, Away: true},
-			{ID: "m2", SessionID: outboxSession, Status: SentStarted, StatusAt: now, Mine: true},
-			{ID: "q3", SessionID: outboxSession, Status: SentStarted, StatusAt: now, Away: true},
-			{ID: "q4", SessionID: outboxSession, Status: SentDelivered, StatusAt: now, Mine: true, Away: true},
 		},
 	}
-	var got []PushItem
 	for _, it := range pushItems(snap, nil) {
 		if it.Kind == "started" {
-			got = append(got, it)
+			t.Fatalf("started push sent: %+v", it)
 		}
-	}
-	if len(got) != 1 || got[0].Key != "s|q1" || got[0].Ref != outboxSession || got[0].Text != "" {
-		t.Fatalf("started pushes: %+v", got)
 	}
 }
 
