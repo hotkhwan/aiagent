@@ -10,7 +10,8 @@
 // refetches only that instead of polling everything every few seconds. An event
 // never carries content:
 //
-//	event: hello    data: {"rev":N}              right after connect
+//	event: hello    data: {"rev":N,"version":V}  right after connect; V is the
+//	                                             release serving it
 //	event: snapshot data: {"rev":N}              the caller's /snapshot changed
 //	event: session  data: {"id":"<id>","rev":N}  that session's messages changed
 //	event: sent     data: {"id":"<id>","rev":N}  the status of a message sent to
@@ -763,7 +764,7 @@ func (s *Service) runStream(w *bufio.Writer, conn net.Conn, done <-chan struct{}
 		now, ok := s.Store.IdentifyHash(tokenSum)
 		return ok && now.Role == es.scope.who.Role && now.UserID == es.scope.who.UserID && now.DeviceID == es.scope.who.DeviceID && now.OSUser == es.scope.who.OSUser
 	}
-	if !write(sseFrame(sseEvent{name: "hello", rev: rev})) {
+	if !write(helloFrame(rev, s.version())) {
 		return
 	}
 	pinger := time.NewTicker(ping)
@@ -795,6 +796,16 @@ func (s *Service) runStream(w *bufio.Writer, conn net.Conn, done <-chan struct{}
 			}
 		}
 	}
+}
+
+// helloFrame also names the release serving the stream: a page loaded from
+// another one (the service was upgraded under it) loads itself again.
+func helloFrame(rev uint64, version string) []byte {
+	data, _ := json.Marshal(struct {
+		Rev     uint64 `json:"rev"`
+		Version string `json:"version"`
+	}{rev, version})
+	return []byte("event: hello\ndata: " + string(data) + "\n\n")
 }
 
 func sseFrame(ev sseEvent) []byte {
