@@ -747,8 +747,17 @@ func TestRelayDownDoesNotAffectLocalServing(t *testing.T) {
 	defer local.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	// Start's client runs in a goroutine the caller cannot wait for (the
+	// service runs it for the life of the process). With no key yet, that
+	// goroutine created one in StateDir after the test had returned, racing
+	// t.TempDir's RemoveAll ("directory not empty"). The key is made here,
+	// before Start, so the client only reads it and writes nothing.
+	dir := t.TempDir()
+	if _, err := LoadOrCreateKey(filepath.Join(dir, KeyFileName)); err != nil {
+		t.Fatal(err)
+	}
 	began := time.Now()
-	err := Start(ctx, Options{URL: "ws://127.0.0.1:1", ServerID: testID, StateDir: t.TempDir(), Echo: true})
+	err := Start(ctx, Options{URL: "ws://127.0.0.1:1", ServerID: testID, StateDir: dir, Echo: true})
 	if err != nil {
 		t.Fatal(err)
 	}
