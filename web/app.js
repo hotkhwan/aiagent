@@ -4457,6 +4457,8 @@ async function openReview (id) {
     // the page opened its enlarge view: give it the whole window, not the frame
     if (typeof e.data.aiagentReviewFull === 'boolean') { $('reviewFrame').classList.toggle('rvFull', e.data.aiagentReviewFull); return }
     if (e.data.aiagentReview !== true) return
+    // the sandboxed page cannot read our language: give its verdict bar our labels
+    e.source.postMessage({ aiagentReviewLabels: { pass: tr('ผ่าน'), fix: tr('ต้องแก้ไข'), note: tr('ต้องแก้อะไร (บังคับเมื่อเลือกต้องแก้ไข)') } }, '*')
     items = e.data.items || []
     // A freshly loaded page reports every item unjudged (its buttons cannot
     // unjudge one): hand it the draft instead of saving over the draft.
