@@ -4,15 +4,14 @@
 
 # AI Agent World
 
-**Your AI team. In your pocket. On your own infrastructure.**
+**One or two people. One company. AI Agent World. Ship faster, no cap.**
+**Join now with [joinanny](https://joinanny.com).**
 
-A self-hosted personal command center for Claude Code, Codex and Antigravity.
-See the real AI agent sessions on your machine come to life, follow their
-progress, and answer them from your phone.
+Run a whole crew of AI coding agents (Claude Code, Codex, Gemini/Antigravity)
+on your own machine, and drive them from the web or your phone. Real sessions,
+real work, your accounts, your hardware.
 
-One person. Many agents. One world.
-
-[Quick Start](#quick-start) · [Releases](https://github.com/hotkhwan/aiagent/releases) · [Phone app (beta)](#phone-app) · [Security](docs/SECURITY.md) · [Advanced install](docs/INSTALL.md)
+[Quick start](#quick-start) · [Releases](https://github.com/hotkhwan/aiagent/releases) · [Security](docs/SECURITY.md) · [Install guide](docs/INSTALL.md)
 
 [![License: Apache-2.0](https://img.shields.io/github/license/hotkhwan/aiagent)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/hotkhwan/aiagent)](https://github.com/hotkhwan/aiagent/releases)
@@ -21,316 +20,164 @@ One person. Many agents. One world.
 [![Stars](https://img.shields.io/github/stars/hotkhwan/aiagent)](https://github.com/hotkhwan/aiagent)
 
 <p align="center">
-  <img src="docs/assets/marketing/demo.gif" alt="15-second capture of the real web app with demo data: the village, the agent house, a room, and an agent waiting for an answer" width="800">
+  <img src="docs/assets/marketing/demo.gif" alt="Capture of the real web app with demo data: the village, the agent house, a room, and an agent waiting for an answer" width="800">
   <br><sub>Captured from a real aiagent instance running demo sessions.</sub>
 </p>
 
-> **Status: 1.0.** The features described here work, are covered by tests
-> (`go test ./...`) and are in daily use by their author on macOS and Linux
-> machines. The security model below is real and tested and has had a review of
-> its own releases, but it has **not** had an outside audit, it is maintained
-> by one person, and its Thai-language heritage still shows in places. See
-> [Known gaps](#known-gaps).
+> **Honest status.** Everything here works, is covered by `go test ./...` and is
+> used daily by its author on macOS and Linux. The security model is real and
+> tested, but it has **not** had an outside audit and it has one maintainer.
+> See [Known gaps](#known-gaps).
 
-## Why AI Agent World
+## Why it is cheap to run: spend tokens like you mean it
 
-A pastel village in your browser that shows the AI coding agents actually
-running on your machine — Claude Code, Codex and Antigravity — and lets you send
-them work through a narrow, audited channel.
+Every token in a session is sent again on every turn, and a subagent starts
+with none of yours. So the bill is what gets read, how often, by how many
+agents, on which model. AI Agent World ships a standard for that
+([docs/CONTEXT_STANDARD.md](docs/CONTEXT_STANDARD.md)), and it works the same
+for Claude Code, Codex and Antigravity:
 
-- **Real sessions, not a simulation.** Every character moves because a
-  session's state changed on disk: no decorative animation stands in for work
-  that is not happening.
-- **Claude Code, Codex and Antigravity in one place.** Sessions you started in a
-  terminal, in VS Code, in tmux or as background jobs, grouped into houses and
-  rooms. Antigravity (`agy`) runs in tmux and is read from its terminal screen:
-  its own conversations are private, so there is no history or sub-agent view
-  for it.
-- **Your agents walk to their work.** Plan, research, build, test, deploy,
-  waiting for you, resting: an agent goes to the room that matches what it last
-  actually did.
-- **Answer from anywhere.** Reply to an agent that is waiting for you, from the
-  browser or the phone app, through a narrow, audited channel.
-- **Your machine, your accounts.** The server is open source and runs where
-  your agents run. Bring your own AI accounts; nothing is resold.
+- **Small always-loaded rules.** A rules file with a budget. Everything else is
+  a skill loaded on demand (`lean-work`, `right-model`, `send-review`), plus memory.
+- **Finish, then clear.** Write `HANDOFF.md`, then `/clear`. A fresh session
+  picks up from the file instead of dragging the old context along.
+- **Three model tiers per CLI.** Mid is the default for ordinary work, top is
+  for hard work (architecture, nasty bugs, security review), small is for
+  subagents and mechanical work. The admin sets the tiers in settings.
+- **Subagents default to the small model, enforced.** In every room, via
+  `CLAUDE_CODE_SUBAGENT_MODEL`. The shipped `finder` (read-only search) and
+  `runner` (runs a command, reports the tail) agents run on it.
+- **A raised model drops back.** When the session's context is cleared or it
+  hands work in for review, a model above the default goes back to the default.
+  No timer, only lowered, never while the session is working. It is audited and
+  shown on the session.
+- **You can see where tokens go.** Helpers show the model they really ran on and
+  their tokens (input, output, cache read). A local usage ledger and a Dashboard
+  total tokens per agent, provider, model and day.
 
-### What you see
+## What you get
 
-- **Token use per agent**: `GET /aiagent/api/usage?days=N` totals the tokens
-  each agent used (by agent, provider, model and day) from a local ledger of
-  counters, kept 90 days; agy reports no token counts.
-- **Houses** group sessions by where they came from: a tmux/dispatcher house, a
-  Claude background-daemon house, and a read-only house for sessions you
-  started in a terminal or VS Code.
-- **Eight rooms** in workflow order — plan, research, build, test, system,
-  deploy, waiting for you, resting — and an agent walks to the room that
-  matches what it last actually did (classified from its most recent tool
-  call).
-- **In a room**: a TV with the latest message (click to enlarge), an NPC that
-  explains the room, draggable characters, a sky that follows the time of day,
-  and a warm or green glow around Claude and Codex agents respectively.
-- **Markdown is rendered**, not shown raw — headings, lists, tables, code
-  blocks and links, in the conversation and on the room monitor.
-- **Room to read**: every dialog has a full-screen toggle (or press **F**) and
-  a drag corner; the side panel has a drag edge and can be thrown up as a
-  full-size sheet. Widths are remembered.
-- **Right panel**: the session's conversation with secrets stripped out,
-  sub-agents and what each was given, the model in use with a menu to change
-  it, and a stop button.
-- **Quota** is read, never guessed: Claude from its status line (5-hour and
-  7-day windows), Codex from the rollout's `rate_limits`. When there is no
-  reading, the UI says so instead of inventing a number.
+### Rooms and people
 
-## Quick Start
+- **Admin, admin-duty and user tokens.** An admin-duty account is an admin with
+  its own room; a user token is scoped to its room.
+- **External role.** An `external` room is isolated from the host automatically
+  (home isolation) and never inherits the root admin's AI accounts. Walkthrough:
+  [docs/EXTERNAL_USER_RUNBOOK.md](docs/EXTERNAL_USER_RUNBOOK.md) (Thai).
+- **Per-user scope and rules, set by admins.** Whether a user may open sessions,
+  which workspaces, CLIs and models, and how many. Users can send a change
+  request, and admins get a push for it.
+- **Users open their own sessions** in their own room, from web or phone. Each
+  session is tagged with who created it (`createdBy`, `createdByRole`).
 
-### What you need
+### AI accounts
 
-| | |
-|---|---|
-| A computer that runs your agents | macOS or Linux, arm64 or amd64 |
-| Agents to look at | [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex CLI](https://github.com/openai/codex) and/or the Antigravity CLI (`agy`), signed in with your own account |
-| To check the release signature | OpenSSL 3 (macOS ships LibreSSL: `brew install openssl@3` first) |
-| To send messages to agents | `tmux` (viewing works without it) |
+- **Rooms inherit root's sign-ins by default.** A room works at once, with no
+  sign-in of its own, until you flip the "use my own AI accounts" switch.
+- **Codex API key for rooms**, entered on the web, no terminal.
+- **One account list** with "+ add account" for another provider, on root's page
+  and in every room.
+- **A vault per room** for GitHub/GitLab tokens, so each room (external ones
+  included) keeps its own.
 
-### Platform support
+### Sending work
 
-| Platform | Prebuilt release | Viewer for one user (`install.sh`) | Full Linux server with rooms (`setup.sh`) |
-|---|---|---|---|
-| macOS arm64 / amd64 | Yes | Yes | No |
-| Linux arm64 / amd64 | Yes | Yes | Yes, Ubuntu or Fedora family with systemd |
-| Windows | No | No | No |
+- **Delivery status on every message:** `queued`, `delivered`, `started`,
+  `failed`, or `unknown` when the CLI logs no queue line (Codex). You can edit
+  or cancel what is still queued.
+- **Review pages.** An agent hands work in with `aiagent review`; you approve or
+  ask for fixes. A new review for the same repo and branch **supersedes** the
+  open ones, so you check once, not once per round. The `send-review` skill
+  teaches agents how to file one.
+- **Delegation.** One session can open another for a task, and the child folds
+  under its parent so your list stays readable.
 
-On macOS, Codex sessions show from their rollout files only (see
-[Known gaps](#known-gaps)). There is no Docker image.
+### Phone app (iOS + Android)
 
-### Install, enable, open
+- **Pairing** with device names, so you can tell which phone is which.
+- **Push with tiers.** `urgent` (answers, waiting), `normal` (reviews),
+  `passive` (done). Items for one session within 2 minutes arrive as one push.
+- **Queue status** for messages you sent, and the room's AI accounts page.
+- iOS is on [TestFlight](https://testflight.apple.com/join/DSd8z8qf). Android is
+  in closed testing on Google Play; to help test it, say so in
+  [Discussions](https://github.com/hotkhwan/aiagent/discussions).
+- Needs an https address to reach your server: [docs/PUBLIC_URL.md](docs/PUBLIC_URL.md).
 
-Download the installer, read it, then run it. It fetches this machine's
-archive from the latest release, verifies the ed25519 signature and the
-checksum, and only then installs `aiagent` and `agcmd` into `~/.local/bin`
-(make sure that is on your `PATH`). It needs no root.
+### Web
+
+- **A one-row session header** and a version chip beside the machine name.
+- **A quota pill** that warns, then goes away by itself. Quota is read from the
+  CLI, never guessed.
+- **A tasks board**, a Dashboard, and a village that shows real session state.
+- **Pages reload after an upgrade**, so a tab left open does not run stale code.
+- Thai, English, Japanese and Russian.
+
+### Ops
+
+- **Signed releases and self-update.** ed25519 signature plus checksum, checked
+  before anything is installed; the admin updates in one click.
+- **Multi-host.** Rooms on a Linux server, with the Mac or phone as your window.
+
+## Quick start
+
+macOS or Linux, arm64 or amd64. Windows is not supported.
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/hotkhwan/aiagent/main/packaging/install-release.sh
 less install-release.sh          # read it first
 sh install-release.sh
-aiagent enable                   # prints a token ONCE; only its SHA-256 is stored
+aiagent enable                   # prints a token ONCE
 aiagent serve                    # http://127.0.0.1:8890/aiagent
 ```
 
-Open `http://127.0.0.1:8890/aiagent` on the same computer and paste the token.
-Until you run `enable`, **every route answers 404**, and the service refuses to
-listen on anything but loopback without a TLS certificate.
+Until you run `enable`, every route answers 404. Everything else (a Linux
+server with rooms, building from a checkout, the signature check by hand) is in
+[docs/INSTALL.md](docs/INSTALL.md). Prefer to let an agent do it? Paste that
+file's steps into Claude Code, Codex or Antigravity and have it ask before it
+opens any port.
 
-On a Mac mini (arm64, release v0.36.2) the download, signature check and
-install took about 2 seconds; the page answered right after `aiagent serve`.
+## Personal use and privacy
 
-### Or let your own AI agent install it
+Bring your own AI accounts and use them only as each provider allows. Nothing is
+resold, pooled or shared between people, and AI Agent World is independent of
+Anthropic, OpenAI and Google. Agents, credentials, conversations and code stay
+on your machine; the only managed piece is the push relay, which sees a session
+name and a short text, never a token or a full message. The providers still
+process what you send their agents under their own terms.
 
-If you already use Claude Code, Codex or Antigravity, paste this into it. It
-uses the same signed release and the same installer as above, and it is told to
-ask before it opens anything to the network:
+## Known gaps
 
-```text
-Install AI Agent World (aiagent) on this computer from
-https://github.com/hotkhwan/aiagent. Use the latest GitHub release: download
-packaging/install-release.sh, read it to me, then run it so that the ed25519
-signature and the checksum are verified before anything is installed. Do not
-pipe unverified downloads into a shell. Then run `aiagent enable` and
-`aiagent serve`, open http://127.0.0.1:8890/aiagent, and tell me how to pair the
-phone app with the "📱 App" button. Ask me before you open any port, tunnel or
-firewall rule. `aiagent enable` prints a token once: show it to me and do not
-save it anywhere.
-```
+- No outside security review; one maintainer.
+- Codex presence needs `/proc`: on macOS, Codex sessions show from their rollout
+  files only.
+- Antigravity (`agy`) is read from its terminal screen: no history or sub-agent
+  view, and no usage in the quota panel.
+- No tests for the browser code (`web/app.js`).
+- The auto-approve switch has limits; see [docs/AUTO_APPROVE.md](docs/AUTO_APPROVE.md).
 
-Everything stays on your own machine and your own AI account. The token is a
-password: anyone who sees it can drive your agents, so keep that chat private.
-
-To build from a checkout instead, or to install the service unit and the agent
-CLIs as well, see [Just the viewer, for one user](docs/INSTALL.md#just-the-viewer-for-one-user).
-For a Linux server with rooms, see [The whole thing, on a Linux server](docs/INSTALL.md#the-whole-thing-on-a-linux-server).
-Without `--os-users` the service is in shared mode and refuses new user tokens; see [Shared mode vs `--os-users`](docs/SECURITY.md#shared-mode-vs---os-users).
-
-### Install from a release (no Go, no checkout)
-
-Every version is published on
-[GitHub Releases](https://github.com/hotkhwan/aiagent/releases) as
-`aiagent_<ver>_<os>_<arch>.tar.gz` (darwin/linux, arm64/amd64; each holds only
-`aiagent` and `agcmd`), with `SHA256SUMS` and `SHA256SUMS.sig`, an ed25519
-signature of `SHA256SUMS` made with the owner's release key. The public key is
-compiled into aiagent and is [`packaging/release-pubkey.pem`](packaging/release-pubkey.pem).
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/hotkhwan/aiagent/main/packaging/install-release.sh | sh
-# or a given version, into /usr/local/bin:
-curl -fsSL https://raw.githubusercontent.com/hotkhwan/aiagent/main/packaging/install-release.sh | PREFIX=/usr/local sh -s v0.36.0
-```
-
-It downloads this machine's archive, checks the signature (with OpenSSL 3, or
-with an `aiagent` already installed) and the checksum, and only then installs
-the two binaries. It does not set up the service or the agent CLIs: for those
-run `packaging/install.sh` from a checkout once, or set up the unit by hand.
-
-To check a download yourself instead (OpenSSL 3; macOS: `brew install openssl@3`):
-
-```sh
-base64 -d < SHA256SUMS.sig > sig.bin
-openssl pkeyutl -verify -pubin -inkey release-pubkey.pem -rawin -in SHA256SUMS -sigfile sig.bin
-shasum -a 256 -c SHA256SUMS --ignore-missing     # Linux: sha256sum -c --ignore-missing
-```
-
-or, from an aiagent you already trust, `aiagent verify-release DIR` (a folder
-holding the three files).
-
-**Updating:** once installed, the admin sees a 🔔 in the header when a newer
-release is out; one click downloads it, verifies the signature and checksum,
-replaces both binaries next to the running one (the old ones stay as
-`aiagent.prev` / `agcmd.prev`) and restarts the service. A machine installed
-from a checkout keeps the git update in 👤 Accounts as well.
-
-## Phone app
-
-**AI Agent World** for iPhone and iPad (TestFlight beta; no Android release yet): see what waits for you (an agent's
-question, a blocked agent, a review) and answer it. Commanding agents from the
-phone by text, picture or voice, and push notifications, are planned as paid
-add-ons and are not on sale yet. The app talks to your own aiagent server; nothing
-passes through anyone else's except the push relay (used for notifications), which
-carries a session name and a short text (at most 80 characters: the agent's question
-or the chat's title, shown on the lock screen), never a token or a full message.
-
-Want to try the iOS/iPad beta? Join the public TestFlight beta:
-<https://testflight.apple.com/join/DSd8z8qf> (or email prapawadee.kh@gmail.com).
-
-Android: in closed testing on Google Play (not public yet). Google Play asks for
-a closed test with 12 testers over 14 days before a public release. If you would
-like to help test it, say so in
-[Discussions](https://github.com/hotkhwan/aiagent/discussions).
-
-1. Run aiagent on your computer (below).
-2. On its web page press **📱 App**: it shows a one-time pairing QR (works once,
-   within 10 minutes; **Download image** saves it for opening from Photos/Files).
-3. In the app press **Scan QR**.
-
-### Reach it from your phone
-
-The phone needs an **https** address; `http://127.0.0.1:8890` exists only on
-the computer itself. [docs/PUBLIC_URL.md](docs/PUBLIC_URL.md) is a playbook
-for that — a quick Cloudflare tunnel to try, a named tunnel on your own
-Cloudflare account, a cloud server with Caddy, or Tailscale — written so one
-of your own agents can follow it, asking you before it opens anything. Opened
-on `127.0.0.1`, the **📱 App** dialog offers to send those instructions to an
-agent for you. Pair after opening the page through the new address: the QR
-carries the address the page was opened with.
-
-The app is in TestFlight beta (iOS). `--push-relay` picks the notification relay
-or turns notifications off.
-
-## Personal use — one human, many agent roles
-
-AI Agent World is for **one human owner** managing their own agent sessions
-and work. A room is a role for an agent, not a seat for another person.
-
-- **Bring your own AI account**, and use it only as its provider allows.
-- We do not resell AI subscriptions or tokens, pool accounts, share credentials
-  between people, or work around usage limits.
-- People on a provider's team or business plan use their own assigned login.
-- AI Agent World is independent of Anthropic, OpenAI and Google.
-
-## Architecture and privacy
-
-```mermaid
-flowchart LR
-  CLI[Your AI agents] --> Server[Your aiagent server]
-  Server <-->|HTTPS, direct| App[Phone app]
-  Server -->|kind, name, character| Relay[Push relay]
-  App -->|purchase check| Relay
-  Relay --> Push[APNs / FCM]
-  Push --> App
-```
-
-Agents, credentials, conversations and source code stay on the machine you
-control. The only managed service is the push relay (Cloudflare Workers): it
-knows a device's push token and your server's address, and per notification
-the kind of event, the session name and its character, never a token or a
-conversation. Names can be hidden on the phone (*Hide agents' names in
-notifications*). Notifications are best effort; the web dashboard never
-depends on the relay.
-
-The AI providers still process what you send to their agents under their own
-terms and data policies; running the server yourself does not change that.
-
-## Security and limitations
-
-### Security
-
-The short version: loopback by default, 404 until enabled, a hashed token, no
-shell anywhere, secrets stripped before anything reaches the browser, and an
-append-only audit log that records the intent before the action. The long
-version, including what is **not** protected, is in
-[docs/SECURITY.md](docs/SECURITY.md).
-
-### Known gaps
-
-- **The page is in English, Thai, Japanese and Russian.** It opens in English (a
-  Thai, Japanese or Russian browser gets its own language; `?lang=` or the language
-  picker changes it, and a saved choice wins). The Japanese and Russian text is
-  machine translated and marked beta. The code, docs and the project's own text
-  started in Thai, so some server-side reason strings fall back to English.
-- **Codex liveness needs `/proc`.** Process discovery reads `/proc` on Linux
-  and `ps` where there is none (macOS), so pid-based liveness of Claude
-  sessions, the pane-ancestry check behind dispatch, `claude attach` panes and
-  telling codex or gemini apart from a node REPL work on both. What still
-  needs `/proc` is Codex presence and the open-rollout check, which read a
-  process's working directory and file descriptors; on macOS Codex sessions
-  show from their rollout files only.
-- **No tests for the browser code.** The Go side has tests and the embedded
-  art is checked against its spec (`go test ./...`), but `web/app.js` itself
-  has none.
-- **The auto-approve switch has limits.** On a Linux server with rooms
-  (`--os-users`) the admin's "start in auto-approve mode" switch reaches the
-  rooms' launchers at their next start; without `--os-users` it governs only
-  sessions opened from the web or the app, and a running session keeps its
-  mode. Headless runs are bounded by their own allow and deny lists instead.
-  See `docs/AUTO_APPROVE.md`.
-- **Antigravity (`agy`) is read from its terminal screen.** Its conversations
-  are private, so there is no history or sub-agent view for it, and its usage is
-  not shown in the quota panel.
-- No external security review; one maintainer.
-
-## Contribute and support
-
-- **Questions, bugs, install problems:** [open an issue](https://github.com/hotkhwan/aiagent/issues/new/choose).
-  Never paste tokens, pairing QR codes, credentials or unredacted logs.
-- **Security problems:** do not open a public issue; see
-  [Reporting a vulnerability](docs/SECURITY.md#reporting-a-vulnerability).
-- **Code:** read [CONTRIBUTING.md](CONTRIBUTING.md) first. Everyone here follows the
-  [Code of Conduct](CODE_OF_CONDUCT.md).
-- **Like it?** A star helps other people find the project. So does telling us
-  what you use it for, or what got in your way while installing it.
-
-## Support the project
-
-The server, the web page and the code are free and open source (Apache-2.0),
-and they stay that way. If AI Agent World helps you and you would like to support
-us, you can do it in two optional ways:
-
-- **Use the iOS app.** It is how we hope to earn something from this project: the
-  app is a convenience on top of the open-source server, and its paid add-ons are
-  planned, not on sale yet. You never need it to use everything else here.
-- **Sponsor open-source development:** [become a sponsor](https://github.com/sponsors/hotkhwan).
-
-A star, feedback, or telling us what got in your way also helps. All of it is optional.
-
-## More documentation
+## Docs
 
 | Document | What is in it |
 |---|---|
-| [docs/INSTALL.md](docs/INSTALL.md) | Full Linux server setup, rooms, room pages, workspaces, trusted roots, status line, tab completion, review pages, removing it, cutting a release |
-| [docs/PUBLIC_URL.md](docs/PUBLIC_URL.md) | Getting an https address for the phone |
+| [docs/INSTALL.md](docs/INSTALL.md) | Install, Linux server with rooms, workspaces, review pages, cutting a release |
+| [docs/CONTEXT_STANDARD.md](docs/CONTEXT_STANDARD.md) | The token-saving standard: rules, skills, memory, HANDOFF, model tiers, subagents |
+| [docs/EXTERNAL_USER_RUNBOOK.md](docs/EXTERNAL_USER_RUNBOOK.md) | Adding an external user (Thai) |
+| [docs/PUBLIC_URL.md](docs/PUBLIC_URL.md) | An https address for the phone |
 | [docs/SECURITY.md](docs/SECURITY.md) | Threat model and what is not protected |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How it is built |
-| [docs/ASSETS.md](docs/ASSETS.md) | Where the images come from, and their CC BY 4.0 licence |
-| [docs/APP_TERMS.md](docs/APP_TERMS.md), [docs/APP_PRIVACY.md](docs/APP_PRIVACY.md), [docs/APP_SUPPORT.md](docs/APP_SUPPORT.md) | Phone app terms, privacy and support |
+| [docs/AUTO_APPROVE.md](docs/AUTO_APPROVE.md) | The auto-approve switch |
+| [docs/ASSETS.md](docs/ASSETS.md) | Where the images come from |
+| [docs/APP_TERMS.md](docs/APP_TERMS.md), [docs/APP_PRIVACY.md](docs/APP_PRIVACY.md), [docs/APP_SUPPORT.md](docs/APP_SUPPORT.md) | Phone app terms, privacy, support |
+| [CHANGELOG.md](CHANGELOG.md) | Every release |
+
+## Contribute and support
+
+Questions and bugs: [open an issue](https://github.com/hotkhwan/aiagent/issues/new/choose)
+(never paste tokens or QR codes). Security problems: not in public, see
+[Reporting a vulnerability](docs/SECURITY.md#reporting-a-vulnerability). Code:
+[CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
+The server and web page are free and open source and stay that way; you can
+[sponsor development](https://github.com/sponsors/hotkhwan) or just leave a star.
 
 ## Licence
 
@@ -339,5 +186,9 @@ Code: [Apache-2.0](LICENSE). Images in `web/assets/`: © JOINANNY,
 [docs/ASSETS.md](docs/ASSETS.md).
 
 "Claude" is a trademark of Anthropic and "Codex" of OpenAI. This project is not
-affiliated with, endorsed by, or sponsored by either; it only talks to their
-command-line tools, and uses neutral marks (`✻`, `>_`) rather than their logos.
+affiliated with, endorsed by, or sponsored by either; it uses neutral marks
+rather than their logos.
+
+---
+
+**Join now with joinanny.** [joinanny.com](https://joinanny.com)
