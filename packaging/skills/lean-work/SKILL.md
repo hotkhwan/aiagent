@@ -59,16 +59,33 @@ exploring is the expensive part.
 
 ## Keeping a session small
 
-- One task per session. When the task changes, the old context is dead weight
-  on every later turn.
-- For work that spans sessions, keep a short state file in the work folder
-  (`HANDOFF.md`: goal, what is done, what is next, files touched, what failed
-  and why). Start the next session by reading that file, not by scrolling back.
-- Put a lasting fact (a path, a command, a decision) in the state file or the
-  project's notes the moment you learn it, so no one has to find it again.
+The main session of a room is long-lived: it is not closed between tasks.
+Subagents are the short-lived ones, opened for one task and gone after it.
+
+- When a task is done and reported (its status is done), clear the main
+  session's context (`/clear` in Claude Code; the command your CLI has for a
+  fresh conversation in Codex or Antigravity) before the next task. The finished task's context is dead
+  weight on every later turn.
+- Before you clear, write what must survive into the state file in the work
+  folder (`HANDOFF.md`: goal, what is done, what is next, files touched, what
+  failed and why) and lasting facts (a path, a command, a decision) into the
+  room's memory. Start the next task by reading those, not by scrolling back.
+- Do not clear in the middle of a task or while waiting for an answer to a
+  question you asked.
 - A long pause empties the provider's prompt cache; the next turn then pays for
-  the whole context at full price. Finish a step before you wait, and prefer a
-  fresh session with the state file after a long break.
+  the whole context at full price. Finish a step, write the state file and
+  clear before a long wait.
+
+## Memory and rules files
+
+- The rules file loaded into every session (CLAUDE.md, AGENTS.md, GEMINI.md)
+  holds only what every task needs: binding rules, where things are, the build
+  and test commands. Keep it short; each line is paid for on every turn of
+  every session.
+- A procedure for one kind of task belongs in a skill, which is read only when
+  that task comes up. A fact about one piece of work belongs in the state file.
+- Memory is for what stays true across tasks. One fact per note, dated; delete
+  a note when it stops being true.
 
 ## What does not save anything
 
