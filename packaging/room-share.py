@@ -10,6 +10,8 @@
 #   AGENTS=/root/.claude/agents     every agent definition (NAME.md) here is shared, linked into each
 #                                    room's ~/.claude/agents by agent-loop.sh
 #   MEMORY=/path/to/memory           only files whose frontmatter has "share: rooms"
+#   HOOKS=/usr/local/lib/aiagent/hooks   the hook scripts (trim-output, guard-secrets) copied, root-owned 0755, to
+#                                    ROOM/hooks (docs/CONTEXT_STANDARD.md); hooks/external.list names the external rooms
 #   DUTIES=/etc/aiagent/room-duties.conf  each room's duty (room=frontend|backend|fullstack|tester|admin|external),
 #                                    written by aiagent when the admin sets one
 #   ROOMRULES=/etc/aiagent/room-rules     each room's own rules (<room>.md, root 0600), written by aiagent
@@ -20,7 +22,7 @@ import grp, os, re, shutil, sys
 # AIAGENT_ROOM_DIR and AIAGENT_SHARE_CONF are for tests; the unit sets neither
 ROOM = os.environ.get("AIAGENT_ROOM_DIR", "/usr/local/share/aiagent/room")
 conf = {"BASE": "/etc/aiagent/room-base.md", "RULES": "", "SKILLS": os.path.expanduser("~/.claude/skills"), "AGENTS": os.path.expanduser("~/.claude/agents"), "MEMORY": "",
-        "CODE": "", "WORK": os.path.expanduser("~/ai-work"), "DUTIES": "/etc/aiagent/room-duties.conf",
+        "HOOKS": "/usr/local/lib/aiagent/hooks", "CODE": "", "WORK": os.path.expanduser("~/ai-work"), "DUTIES": "/etc/aiagent/room-duties.conf",
         "ROOMRULES": "/etc/aiagent/room-rules"}
 confs = ("/etc/aiagent/agents.conf", "/etc/aiagent/share.conf")
 if os.environ.get("AIAGENT_SHARE_CONF"): confs = (os.environ["AIAGENT_SHARE_CONF"],)
@@ -81,6 +83,18 @@ for f in sorted(os.listdir(asrc)) if os.path.isdir(asrc) else []:
 if os.path.isdir(asrc):
     for f in os.listdir(ROOM + "/agents"):
         if f not in anames: os.remove(ROOM + "/agents/" + f)
+# Hook scripts: enforced token/safety controls the CLIs run themselves. Plain
+# files, root-owned, 0755 in a 0755 folder: a room runs them and cannot change
+# them. external.list: the external rooms, for which guard-secrets is stricter.
+# A script gone from the source goes too; one that looks like a secret is skipped.
+hsrc = conf["HOOKS"]; os.makedirs(ROOM + "/hooks", exist_ok=True); os.chmod(ROOM + "/hooks", 0o755); hnames = {"external.list"}
+for f in sorted(os.listdir(hsrc)) if os.path.isdir(hsrc) else []:
+    p = os.path.join(hsrc, f)
+    if not re.match(r"^[a-z][a-z-]*$", f) or os.path.islink(p) or not os.path.isfile(p) or not ok(p): continue
+    hnames.add(f); put(ROOM + "/hooks/" + f, open(p).read()); os.chmod(ROOM + "/hooks/" + f, 0o755)
+if os.path.isdir(hsrc):
+    for f in os.listdir(ROOM + "/hooks"):
+        if f not in hnames: os.remove(ROOM + "/hooks/" + f)
 idx = []; keep = set()
 for f in sorted(os.listdir(MEM)) if os.path.isdir(MEM) else []:
     p = MEM + "/" + f
@@ -106,6 +120,8 @@ try:
         if eq and re.match(r"^[a-z][a-z0-9-]{1,30}$", k.strip()) and v.strip() in ("frontend", "backend", "fullstack", "tester", "admin", "external"):
             duties.append((k.strip(), v.strip()))
 except OSError: pass
+if os.path.isdir(ROOM + "/hooks"):
+    put(ROOM + "/hooks/external.list", "".join(k + "\n" for k, v in sorted(duties) if v == "external"))
 if duties:
     label = {"frontend": "frontend (dev env: run the dev server behind dev/<room>)",
              "backend": "backend (has a preview too: run its own dev server behind dev/<room> showing Swagger/OpenAPI or a small page of its own; plus tests)",
