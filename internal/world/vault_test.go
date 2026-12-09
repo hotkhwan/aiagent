@@ -45,9 +45,10 @@ func TestVaultKeepsValuesOutOfTheListAndOutOfReach(t *testing.T) {
 	}
 }
 
-// While the admin looks at a room, its requests go to that room's instance; a
-// token saved then must not.
-func TestVaultNeverReachesARoom(t *testing.T) {
+// While the admin looks at a room (X-Aiagent-As), a token it saves is that
+// room's, kept by the room's instance; root's vault is untouched (owner,
+// 2026-12-09, v1.29.1: each room manages its own vault).
+func TestVaultAsARoomIsThatRoomsVault(t *testing.T) {
 	e, _, o := osUserEnv(t)
 	admin, err := e.store.Enable("t")
 	if err != nil {
@@ -67,11 +68,11 @@ func TestVaultNeverReachesARoom(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(seen) != 0 {
-		t.Fatalf("the token was sent to the room: %v", seen)
+	if resp.StatusCode != 200 || len(seen) != 1 || seen[0] != "POST "+apiPrefix+"/vault" {
+		t.Fatalf("not sent to the room: %d %v", resp.StatusCode, seen)
 	}
-	if v, err := e.svc.VaultValue("gl"); resp.StatusCode != 200 || err != nil || v == "" {
-		t.Fatalf("not saved here: %d %v", resp.StatusCode, err)
+	if _, err := e.svc.VaultValue("gl"); err == nil {
+		t.Fatal("saved in root's vault too")
 	}
 }
 

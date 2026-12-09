@@ -113,6 +113,9 @@ func (c *Collector) planCLIUpdates() []cliPlan {
 			p.Method, p.argv = "native", []string{path, "update"}
 		case strings.Contains(real, "/node_modules/") && spec.npm != "":
 			p.Method, p.argv = "npm", npmUpdateArgv(real, spec.npm)
+		case spec.name == "agy" && c.SystemAgy != "" && sameFile(real, c.SystemAgy):
+			// the rooms' copy: updated by the same checked install
+			p.Method, p.argv = "install", c.installAgyArgv()
 		}
 		plan = append(plan, p)
 	}
@@ -194,9 +197,32 @@ func (c *Collector) runCLIUpdates(ctx context.Context) {
 		c.cli.results = append(c.cli.results, r)
 		c.cli.mu.Unlock()
 	}
-	if c.InstallAgy && !c.IsUserRoom && !agyInstalled() {
+	if c.InstallAgy && !c.IsUserRoom && c.agyMissing() {
 		c.installAgy(ctx)
 	}
+}
+
+// agyMissing: root on Linux needs the rooms' copy (SystemAgy), whatever its
+// own ~/.local/bin holds; anyone else needs agy anywhere.
+func (c *Collector) agyMissing() bool {
+	if c.SystemAgy != "" {
+		return !fileExists(c.SystemAgy)
+	}
+	return !agyInstalled()
+}
+
+// sameFile: both paths name one file once links are followed.
+func sameFile(a, b string) bool {
+	fa, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	fb, err := os.Stat(b)
+	return err == nil && os.SameFile(fa, fb)
+}
+
+func (c *Collector) installAgyArgv() []string {
+	return []string{c.TmuxPath, "run-shell", shellQuote(reviewBin()) + " install-agy"}
 }
 
 // installAgy runs `aiagent install-agy` (agyinstall.go) through tmux: the
@@ -205,7 +231,8 @@ func (c *Collector) runCLIUpdates(ctx context.Context) {
 func (c *Collector) installAgy(ctx context.Context) {
 	r := CLIUpdate{Name: "agy", Method: "install"}
 	uctx, cancel := context.WithTimeout(ctx, cliUpdateTimeout)
-	out, err := c.Runner.Run(uctx, c.TmuxPath, "run-shell", shellQuote(reviewBin())+" install-agy")
+	argv := c.installAgyArgv()
+	out, err := c.Runner.Run(uctx, argv[0], argv[1:]...)
 	cancel()
 	r.Output = truncateRunes(string(out), 1200)
 	if err != nil {

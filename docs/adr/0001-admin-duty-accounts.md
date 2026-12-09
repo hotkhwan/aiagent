@@ -471,3 +471,53 @@ carry `createdBy` and `createdByRole` (`user`|`duty`|`admin`) when known.
 
 Push (admins' phones): `kind: "rules"`, `level: "normal"`, `page: "rules"`,
 `ref` the request id, `name` the requester, `text` their message.
+
+## Addendum (v1.29.1, 2026-12-09): each room's own vault; agy for every room; external isolation
+
+### A room's own vault
+
+Each user token manages its own room's tokens for outside services, on the
+web and from its phone. The calls go to the room's own instance (its OS user,
+its state folder, `0600`), never to root's vault or another room's; the admin
+keeps root's and, viewing a room (`X-Aiagent-As`), manages that room's. Values
+follow the admin vault's rules: write-only, never returned. Inside the room,
+`aiagent git-credential --name NAME` reads that same vault.
+
+### Antigravity for every room
+
+Root on Linux installs agy to `/usr/local/bin/agy` (rooms' `PATH`, readable
+under `ProtectSystem=strict` and `ProtectHome=tmpfs`); root's
+`~/.local/bin/agy` links to it. A room's Antigravity card then finds the CLI
+and the room signs in its own Google account as before.
+
+### External rooms see only their own home
+
+Setting duty `external` writes `10-external-isolation.conf` for the room's
+two units (`ProtectHome=tmpfs`, `BindPaths=/home/<room>`) through
+`aiagent-osuser-isolate@<room>`; another duty removes it.
+
+### App contract (v1.29.1)
+
+All under `/aiagent/api`, the usual envelope. A user token (or its phone, or
+a browser its phone signed in) with a room; the request is answered by that
+room. An admin token sends `X-Aiagent-As: <room>` for a room's vault, none for
+root's (web only; an admin phone gets 403 `AIAGENT_DEVICE_FORBIDDEN` for
+root's).
+
+Entry object (`VaultEntry`): `id` (12 hex), `name` (1-60: letters, digits,
+space, `. _ / -`), `provider` (`gitlab`|`github`|`other`), `purpose` (3-300
+characters, one line), `createdAt`, `lastUsed?` (set when `git-credential`
+used it). Never a value.
+
+- `GET /vault` → `entries` (`[]` when none).
+- `POST /vault {name, provider, purpose, value}` → `entry`. `value`: 16-400
+  characters, no spaces or quotes. 400 `AIAGENT_BAD_REQUEST` invalid, 409
+  same name (case-insensitive) or 50 entries, 429 `AIAGENT_SLOW_DOWN`.
+- `POST /vault/:id/edit {name, provider, purpose, value}` → `entry`; an empty
+  `value` keeps the stored one. 404 unknown id (an id of root's or another
+  room's is unknown here).
+- `POST /vault/:id/remove {}` → `id`.
+- 403 `AIAGENT_ADMIN_ONLY` for a user token without a room. Answers carry
+  `Cache-Control: no-store`. Show the value field as a password field, send it
+  once, clear it; there is no route that reads it back.
+

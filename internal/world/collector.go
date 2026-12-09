@@ -54,6 +54,9 @@ type Collector struct {
 	// InstallAgy: "Update all CLIs" installs Antigravity when it is missing
 	// (clis.go); NewCollector sets it on Linux.
 	InstallAgy bool
+	// SystemAgy is where root installs agy for every room (SystemAgyPath,
+	// set by NewCollector for root on Linux); "" installs per user.
+	SystemAgy string
 	// ClaudeEnv is the environment Claude Code runs with here (nil: this
 	// process's); ClaudeKeychain reads Claude Code's macOS keychain item (nil
 	// where there is none). See claude_account.go.
@@ -141,6 +144,9 @@ func NewCollector() *Collector {
 		Runner:      ExecRunner{},
 		CacheTTL:    3 * time.Second,
 		HistoryMax:  60,
+	}
+	if dest, _ := AgyTarget(os.Geteuid(), runtime.GOOS, ""); dest == SystemAgyPath {
+		c.SystemAgy = SystemAgyPath
 	}
 	if runtime.GOOS == "darwin" {
 		c.ClaudeKeychain = MacKeychain

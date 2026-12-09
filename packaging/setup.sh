@@ -67,11 +67,16 @@ if [ -n "$listen" ]; then
 	printf '[Service]\nExecStart=\nExecStart=/usr/local/bin/aiagent serve --listen %s --os-users\n' "$listen" \
 		> /etc/systemd/system/aiagent@root.service.d/osusers.conf
 fi
-if [ "$agy_sandbox" = yes ] && command -v apparmor_parser >/dev/null 2>&1 && [ -x "$HOME/.local/bin/agy" ]; then
+# AppArmor attaches by the resolved path: root's ~/.local/bin/agy is a link
+# to /usr/local/bin/agy, the rooms' copy, since v1.29.1; both are covered.
+if [ "$agy_sandbox" = yes ] && command -v apparmor_parser >/dev/null 2>&1 && { [ -x "$HOME/.local/bin/agy" ] || [ -x /usr/local/bin/agy ]; }; then
 	cat > /etc/apparmor.d/aiagent-agy <<EOF_AA
 abi <abi/4.0>,
 include <tunables/global>
 profile aiagent-agy $HOME/.local/bin/agy flags=(unconfined) {
+  userns,
+}
+profile aiagent-agy-rooms /usr/local/bin/agy flags=(unconfined) {
   userns,
 }
 EOF_AA

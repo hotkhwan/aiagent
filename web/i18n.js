@@ -236,6 +236,8 @@ var EN = {
   'ยังไม่มี token': 'No token yet',
   'Token ของบริการภายนอก': 'Tokens for outside services',
   'ห้องของ user ไม่เห็นค่า token นี้ ใช้ได้เฉพาะระบบของ admin เช่น การส่ง MR และ CI': 'Users in rooms never see these values. Only admin systems use them, such as sending MRs and CI',
+  'เก็บในห้องนี้เท่านั้น ห้องอื่นและ root ไม่เห็น · git ในห้องใช้ได้ด้วย ': 'Kept in this room only; other rooms and root cannot see them · git in the room uses one with ',
+  'ล็อกไว้สำหรับห้อง external': 'Locked for an external room',
   'ค่า token ใหม่ (เว้นว่าง = ใช้ค่าเดิม)': 'New token value (empty = keep the current one)',
   'แก้ไข ': 'Edit ',
   'เพิ่ม token': 'Add a token',
