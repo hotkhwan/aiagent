@@ -24,6 +24,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"syscall"
@@ -62,6 +63,10 @@ const usage = `aiagent — a village view of the AI coding agents running on thi
                             file an HTML page for the operator to review (aiagent adds
                             the verdict buttons and saves the verdicts itself: do not add
                             your own save / copy-result / restore-code panels to the page)
+  aiagent job-done [--session ID]
+                            (in a room, after HANDOFF.md and the review) the job is
+                            done: when this session is at rest its service clears it
+                            and returns the model to the default. End your turn after it
   aiagent capture           (in a room) screenshots of the room's preview page
                             at 390 and 1440 px, saved in ~/work/.aiagent/captures
   aiagent channel [--url http://127.0.0.1:8890]
@@ -130,6 +135,8 @@ func main() {
 		channelCmd(os.Args[2:])
 	case "mcp":
 		mcpCmd(os.Args[2:])
+	case "job-done":
+		jobDone(os.Args[2:])
 	case "capture":
 		capture(os.Args[2:])
 	case "enable", "rotate-token", "disable", "status":
@@ -739,4 +746,92 @@ func verifyReleaseCmd(args []string) {
 		log.Fatalf("verify-release: %v", err)
 	}
 	fmt.Printf("ok: aiagent %s for %s/%s is signed by the aiagent release key\n", v.Version, runtime.GOOS, runtime.GOARCH)
+}
+
+// jobDone leaves a marker the room's own service acts on once the session is
+// at rest (internal/world/jobdone.go). It types nothing itself.
+func jobDone(args []string) {
+	fs := flag.NewFlagSet("aiagent job-done", flag.ExitOnError)
+	session := fs.String("session", "", "session id (default: $CLAUDE_CODE_SESSION_ID or $CODEX_SESSION_ID)")
+	_ = fs.Parse(args)
+	sid := *session
+	for _, k := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID"} {
+		if sid == "" {
+			sid = os.Getenv(k)
+		}
+	}
+	home, _ := os.UserHomeDir()
+	cwd, _ := os.Getwd()
+	runtime := ""
+	if os.Getenv("CLAUDECODE") == "1" {
+		runtime = "claudeCode"
+	} else if os.Getenv("CODEX_SESSION_ID") != "" || os.Getenv("CODEX_THREAD_ID") != "" {
+		runtime = "codexCli"
+	}
+	if p := handoffPath(cwd, home); p == "" {
+		fmt.Fprintln(os.Stderr, "job-done: no HANDOFF.md in this folder or ~/work: write it first (what is done, what is next)")
+	} else if err := recordResume(p, sid, runtime, time.Now()); err != nil {
+		fmt.Fprintf(os.Stderr, "job-done: could not record the session id in %s: %v\n", p, err)
+	}
+	id, err := world.SpoolJobDone(home, sid)
+	if err != nil {
+		log.Fatalf("job-done: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	r, err := world.SpoolWait(ctx, home, id)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "job-done: left in %s/work/.aiagent/in as %s, but this room's service has not picked it up yet; it is honoured for 10 minutes.\n", home, id)
+		os.Exit(3)
+	}
+	if r.Error != "" {
+		log.Fatalf("job-done: %s", r.Error)
+	}
+	fmt.Println("job-done noted: end your turn now; when this session is at rest the service clears it and returns the model to the default")
+}
+
+const (
+	resumeBegin = "<!-- aiagent:resume -->"
+	resumeEnd   = "<!-- /aiagent:resume -->"
+)
+
+var resumeIDRE = regexp.MustCompile(`^[A-Za-z0-9-]{8,80}$`)
+
+// handoffPath is the HANDOFF.md the agent just wrote: in the work folder, else
+// the room's ~/work. "" when there is none (nothing is created).
+func handoffPath(cwd, home string) string {
+	for _, d := range []string{cwd, filepath.Join(home, "work")} {
+		p := filepath.Join(d, "HANDOFF.md")
+		if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() {
+			return p
+		}
+	}
+	return ""
+}
+
+// recordResume puts the id of the session about to be cleared into HANDOFF.md,
+// replacing an earlier block. /clear starts a new empty session and leaves the
+// old one resumable, but `--continue` picks the new one; this says which old
+// one holds the full conversation.
+func recordResume(path, sid, runtime string, now time.Time) error {
+	if !resumeIDRE.MatchString(sid) {
+		return errors.New("no session id to record")
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	text := string(b)
+	if i := strings.Index(text, resumeBegin); i >= 0 {
+		if j := strings.Index(text[i:], resumeEnd); j >= 0 {
+			text = strings.TrimRight(text[:i]+text[i+j+len(resumeEnd):], "\n") + "\n"
+		}
+	}
+	cmd := "claude --resume " + sid
+	if runtime == "codexCli" {
+		cmd = "codex resume " + sid
+	}
+	block := fmt.Sprintf("\n%s\n## Resume\n- Session before the clear: %s (%s)\n- Full old conversation: `%s` (a /clear keeps it; the new session starts empty and reads this file)\n%s\n",
+		resumeBegin, sid, now.UTC().Format("2006-01-02 15:04 UTC"), cmd, resumeEnd)
+	return os.WriteFile(path, []byte(text+block), 0o600)
 }

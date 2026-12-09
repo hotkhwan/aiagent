@@ -171,7 +171,7 @@ func (s *Service) writeRoomModel(model string, defs ModelDefaults) {
 	if err := writeFileAtomic(s.OSUsers.subagentModelPath(), []byte(small+"\n"), 0o644); err != nil {
 		log.Printf("room subagent model: %v", err)
 	}
-	if raw, err := json.Marshal(roomDefaults{defs, &pol.Tiers}); err != nil {
+	if raw, err := json.Marshal(roomDefaults{ModelDefaults: defs, Tiers: &pol.Tiers, DeleteMergedBranches: pol.DeleteMergedBranches}); err != nil {
 		log.Printf("room defaults: %v", err)
 	} else if err := writeFileAtomic(s.OSUsers.defaultsPath(), append(raw, '\n'), 0o644); err != nil {
 		log.Printf("room defaults: %v", err)

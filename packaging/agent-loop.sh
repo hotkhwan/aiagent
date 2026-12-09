@@ -25,6 +25,15 @@ for f in "$room"/agents/*.md; do
 	t="$HOME/.claude/agents/$(basename "$f")"
 	[ -e "$t" ] && [ ! -L "$t" ] || ln -sfn "$f" "$t"
 done
+# the shared slash commands (done.md): Claude Code commands and Codex custom prompts
+for d in "$HOME/.claude/commands" "$HOME/.codex/prompts"; do
+	mkdir -p "$d"
+	for f in "$room"/commands/*.md; do
+		[ -f "$f" ] || continue
+		t="$d/$(basename "$f")"
+		[ -e "$t" ] && [ ! -L "$t" ] || ln -sfn "$f" "$t"
+	done
+done
 if [ -f "$room/CLAUDE.md" ] && { [ ! -e "$HOME/.claude/CLAUDE.md" ] || [ -L "$HOME/.claude/CLAUDE.md" ]; }; then
 	ln -sfn "$room/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
 fi

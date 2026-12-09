@@ -65,6 +65,11 @@ func claudeHooks(dir string) map[string]any {
 	return map[string]any{"PreToolUse": []hookGroup{
 		{Matcher: "Bash", Hooks: hookHandlers(dir, "guard-secrets", "trim-output")},
 		{Matcher: "Read|Write|Edit|MultiEdit|NotebookEdit|Grep|Glob", Hooks: hookHandlers(dir, "guard-secrets")},
+	}, "PostToolUse": []hookGroup{
+		{Matcher: "Edit|Write|MultiEdit", Hooks: hookHandlers(dir, "format-after-edit")},
+	}, "SessionStart": []hookGroup{
+		// after /clear, --continue lands on the new empty session: this carries the job over
+		{Matcher: "startup|clear", Hooks: hookHandlers(dir, "handoff-note")},
 	}}
 }
 
@@ -91,7 +96,8 @@ func withClaudeHooks(args []string, dir string) []string {
 	return append(append([]string(nil), args...), "--settings", string(b))
 }
 
-// codexHookArgs wires the guard for Codex (-c hooks.PreToolUse). Codex cannot
+// codexHookArgs wires the guard (-c hooks.PreToolUse) and the formatter
+// (-c hooks.PostToolUse) for Codex. Codex cannot
 // rewrite a command from a hook (its PreToolUse takes block/allow only), so
 // there is no trimmer for it. A -c hook is not "trusted" until someone
 // reviews it, and nobody can in a room: --dangerously-bypass-hook-trust runs
@@ -99,7 +105,8 @@ func withClaudeHooks(args []string, dir string) []string {
 func codexHookArgs(dir string) []string {
 	b, _ := json.Marshal([]hookGroup{{Matcher: ".*", Hooks: hookHandlers(dir, "guard-secrets")}})
 	// a JSON array of objects is valid TOML inline-table syntax too
-	return []string{"--dangerously-bypass-hook-trust", "-c", "hooks.PreToolUse=" + string(b)}
+	f, _ := json.Marshal([]hookGroup{{Matcher: "apply_patch|Edit|Write", Hooks: hookHandlers(dir, "format-after-edit")}})
+	return []string{"--dangerously-bypass-hook-trust", "-c", "hooks.PreToolUse=" + string(b), "-c", "hooks.PostToolUse=" + string(f)}
 }
 
 // agyHook is the "aiagent-room" entry of Antigravity's hooks.json: the guard
@@ -110,6 +117,9 @@ func agyHook(dir string) json.RawMessage {
 		"PreToolUse": []hookGroup{
 			{Matcher: "*", Hooks: hookHandlers(dir, "guard-secrets")},
 			{Matcher: "run_command", Hooks: hookHandlers(dir, "trim-output")},
+		},
+		"PostToolUse": []hookGroup{
+			{Matcher: "write_to_file|replace_file_content|multi_replace_file_content", Hooks: hookHandlers(dir, "format-after-edit")},
 		},
 	})
 	return b
