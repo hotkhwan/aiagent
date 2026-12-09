@@ -390,6 +390,11 @@ function onEvent (ev, name, data) {
   let d = {}
   try { d = JSON.parse(data || '{}') } catch (e) { return }
   if (name === 'hello') {
+    // The stream comes back after the service restarts. Another release than
+    // the one that served this page: load the page again, or this tab keeps
+    // the old app.js (point-core, 2026-12-09: a tab open across v1.28.1 still
+    // had no rooms in its new-session form).
+    if (d.version && st.me && st.me.version && d.version !== st.me.version) { location.reload(); return }
     ev.up = true
     ev.fails = 0
     // whatever happened while the stream was down; also slows poll to safetyMs

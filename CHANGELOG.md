@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.28.2 (2026-12-09)
+
+- fix(web): a page left open across an upgrade loads itself again (owner, 2026-12-09, point-core: after v1.28.1 went in, "+ Open session" still showed only "No workspace configured"). Measured on point-core: the API with v1.28.1 answers an admin-duty token with its own room's workspace and the other three rooms' (a cold first read too, in about 4 ms; each room's own `/snapshot` answers in under 1 ms), and the real page in a browser lists all four. The desktop tab that showed the empty form had not fetched `app.js` since before the 13:58 install (ingress log) and was signed in with the root admin token (its `GET /models` is the main service's, 2266 bytes; an admin-duty account's goes to its room, 432 bytes), so it still ran v1.28.0's form, which lists only the main service's own workspaces (none). A page reloaded itself only after an update started from that same page. Now `GET /me` names the release that served the page (`version`) and every `hello` of the live stream names the one serving now (`{"rev":N,"version":V}`); the stream reconnects after a restart, and a page whose release differs loads itself again, still signed in. A hidden tab does it when it is shown again.
+
 ## v1.28.1 (2026-12-09)
 
 - fix(web): "+ Open session" offered only "No workspace configured" to an admin on an `--os-users` host (owner, 2026-12-09, point-core): the form listed only the main service's own workspaces, and root's service there has none (`0 workspace(s)`); every room's workspaces were reachable only after "Enter room". The form now lists every room's workspaces too, grouped by room, and opens the session in the chosen room (`X-Aiagent-As`). An admin-duty account sees its own room's first (as before), then the other rooms'. A plain user is unchanged (opening sessions stays admin-only).

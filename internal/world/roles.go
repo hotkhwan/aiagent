@@ -623,7 +623,10 @@ func (s *Service) handleMe(c fiber.Ctx) error {
 		Preview  bool            `json:"preview,omitempty"`
 		OSUsers  bool            `json:"osUsers,omitempty"`
 		Business *BusinessPolicy `json:"business,omitempty"`
-	}{identity(c), s.OSUsers != nil && s.Preview.on(), s.OSUsers != nil, biz}))
+		// the release that served the page (a page loaded before an
+		// upgrade loads itself again: web/app.js)
+		Version string `json:"version"`
+	}{identity(c), s.OSUsers != nil && s.Preview.on(), s.OSUsers != nil, biz, s.version()}))
 }
 
 func (s *Service) handleTokens(c fiber.Ctx) error {
