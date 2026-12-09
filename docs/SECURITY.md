@@ -382,6 +382,25 @@ only a 16-hex truncated SHA-256 of it (`internal/world/claude_account.go`).
 The token is never written, logged or returned; the key also names the reading
 file, and is checked against `^[0-9a-f]{16}$` before it is used in a path.
 
+**macOS: putting a web Claude sign-in in the Keychain**
+(`internal/world/claude_keychain.go`). When a web sign-in leaves the new
+login in `~/.claude/.credentials.json` and an older one in the Keychain item,
+the service replaces the item: it writes the old item's content to
+`<item>.aiagent-backup`, deletes the old item and creates a new one with the
+file's content, reads it back and only then removes the file. Every secret is
+typed hex-encoded on `security -i`'s stdin (a line of at most 4032 bytes,
+Claude Code's own limit; longer is refused, never moved to argv); argv holds
+only the service name and account (`$USER` checked against
+`^[a-zA-Z0-9._-]+$`). Nothing is replaced unless the backup was written, and a
+new item whose read-back does not match is deleted so it cannot hide the
+file. It runs automatically only at the clean end of a sign-in this service
+started and only for a file modified after that start (a leftover file never
+replaces the Keychain); otherwise only on `POST /accounts/claude/keychain
+{"key": "<16 hex>"}` (admin only, audited as `aiagent.claudeKeychain`), which
+acts only when the file still holds the login of that key. The answer carries
+where the login now is and its key, never a token. Linux and rooms have no
+Keychain runner and answer 409 `AIAGENT_NO_KEYCHAIN`.
+
 **Each room signs in its own AI accounts** (`--os-users`). A room user may
 call `GET /accounts` and `POST /accounts/(claude|codex|agy)/(login|code|cancel|logout)`
 whatever Business Mode says; the request goes only to their own instance,
