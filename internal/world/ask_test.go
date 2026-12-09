@@ -146,6 +146,23 @@ func TestParseAskReview(t *testing.T) {
 	}
 }
 
+// Claude Code 2.1.325 drew a dim "│" before the first question of the
+// summary (Global PM, 2026-12-09): the question is still read, so its answer
+// can be checked.
+func TestParseAskReviewWithABar(t *testing.T) {
+	p := readPrompt(fixture(t, "tabs_review_bar"))
+	if p == nil || p.Ask == nil || !p.Ask.Review || p.Ask.Unanswered {
+		t.Fatalf("%+v", p)
+	}
+	want := []AskSummary{
+		{"Back up the keys folder (24 key/password files) to Google Cloud: how should the files be locked before upload?", "Encrypt before upload (Recommended)"},
+		{"Where and how often should the keys be backed up?", "GCS, joinanny-aiagent project, daily (Recommended)"},
+	}
+	if !slices.Equal(p.Ask.Summary, want) {
+		t.Errorf("summary = %+v", p.Ask.Summary)
+	}
+}
+
 func TestParseAskIgnoresOtherScreens(t *testing.T) {
 	plain := sgrRE.ReplaceAllString(fixture(t, "tabs_first"), "")
 	if a := parseAsk(strings.Replace(plain, "Enter to select · Tab/Arrow keys to navigate · Esc to cancel", "", 1)); a != nil {
@@ -227,6 +244,9 @@ type simAsk struct {
 	// summarised as that text, whatever option is ticked, as the room's CLI
 	// did on 2026-11-28.
 	textWins bool
+	// reviewBar: the Submit tab draws a dim "│" before its first "●", as
+	// Claude Code 2.1.325 did on 2026-12-09 (testdata/ask/tabs_review_bar).
+	reviewBar bool
 	// onKey runs before key number n is handled
 	onKey func(n int, s *simAsk)
 }
@@ -349,7 +369,11 @@ func (s *simAsk) screen() string {
 		}
 		for i, q := range s.qs {
 			if s.answered(i) {
-				b.WriteString(" ● " + q.question + "\n   → " + s.answer(i) + "\n")
+				bar := ""
+				if s.reviewBar && i == 0 {
+					bar = "\x1b[2m│\x1b[0m "
+				}
+				b.WriteString(" " + bar + "● " + q.question + "\n   → " + s.answer(i) + "\n")
 			}
 		}
 		b.WriteString("\n" + cur(0) + "1. Submit answers\n" + cur(1) + "2. Cancel\n\n\n")
@@ -637,6 +661,32 @@ func TestAskKeyPlanOtherShapes(t *testing.T) {
 	req.Submit = false
 	if err := s.driver(req).run(); err != nil || s.closed != "" || !s.answered(0) || !s.answered(1) {
 		t.Errorf("no submit: %v closed %q", err, s.closed)
+	}
+}
+
+// The bar before the summary's first question neither stops a right answer
+// nor lets a wrong one through.
+func TestAskReviewWithABar(t *testing.T) {
+	s := colorFruit()
+	s.reviewBar = true
+	if err := s.driver(colorFruitReq([]string{"Blue"}, "", []string{"Apple"}, "")).run(); err != nil || s.closed != "submitted" {
+		t.Fatalf("%v closed %q keys %q", err, s.closed, s.keys)
+	}
+
+	s = colorFruit()
+	s.reviewBar = true
+	s.onKey = func(n int, s *simAsk) {
+		if s.keys[n] == "Right" {
+			s.qs[0].pick = 1 // Red, though Blue was picked
+		}
+	}
+	err := s.driver(colorFruitReq([]string{"Blue"}, "", []string{"Apple"}, "")).run()
+	var ae *APIError
+	if !errors.As(err, &ae) || s.closed == "submitted" || s.keys[len(s.keys)-1] != "Right" {
+		t.Fatalf("%v closed %q keys %q", err, s.closed, s.keys)
+	}
+	if !strings.Contains(ae.Msg, `"Color"`) || !strings.Contains(ae.Msg, `หน้าจอแสดง "Red"`) {
+		t.Errorf("msg = %q", ae.Msg)
 	}
 }
 
