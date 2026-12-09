@@ -225,6 +225,11 @@ func (s *Service) writePMBrief(ctx context.Context) error {
 		lines = append(lines, fmt.Sprintf("- %s · %s · model %s · %s", w.name, provider, model, status))
 	}
 
+	sowNote := ""
+	if fi, err := os.Stat(s.pmSOWPath()); err == nil && fi.Mode().IsRegular() {
+		sowNote = "\n## SOW\n\nThe admin gave you a SOW (scope of work / master plan): " + s.pmSOWPath() +
+			". It is the single source: derive PLAN.md from it and follow pm-base.\n"
+	}
 	var b strings.Builder
 	b.WriteString(pmRules)
 	if len(lines) == 0 {
@@ -232,7 +237,7 @@ func (s *Service) writePMBrief(ctx context.Context) error {
 	}
 	// keep room for the note about workers left out, so the cap always holds
 	for i, line := range lines {
-		if b.Len()+len(line)+1 > pmBriefMax-80 {
+		if b.Len()+len(line)+1+len(sowNote) > pmBriefMax-80 {
 			fmt.Fprintf(&b, "- ... %d more workers not listed\n", len(lines)-i)
 			break
 		}
@@ -243,6 +248,7 @@ func (s *Service) writePMBrief(ctx context.Context) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	b.WriteString(sowNote)
 	tmp := s.pmBriefPath() + ".tmp"
 	if err := os.WriteFile(tmp, []byte(b.String()), 0o600); err != nil {
 		return err

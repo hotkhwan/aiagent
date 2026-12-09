@@ -559,6 +559,7 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Post("/update", s.handleUpdateApply)
 	api.Post("/push/devices/remove", s.handlePushDeviceRemove)
 	api.Get("/guides/:name", s.handleGuide)
+	api.Get("/sow-template", s.handleSOWTemplate)
 	api.Get("/rooms", s.handleRooms)
 	api.Post("/rooms", s.handleSetRooms)
 	api.Get("/vault", s.handleVault)

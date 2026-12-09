@@ -43,6 +43,8 @@ const (
 
 	maxRulesText      = 8000
 	maxRulesList      = 50
+	maxRuleTopics     = 10
+	maxTopicName      = 40
 	maxRequestText    = 2000
 	maxPendingPerUser = 5
 	maxRequestsKept   = 200
@@ -57,17 +59,26 @@ type Rules struct {
 	Models           []string `json:"models"`
 	MaxSessions      int      `json:"maxSessions"`
 	Text             string   `json:"text"`
-	UpdatedAt        string   `json:"updatedAt,omitempty"`
-	UpdatedBy        string   `json:"updatedBy,omitempty"`
+	// Topics split the rules text into named sections (v1.31.0); their text
+	// counts toward the same maxRulesText as Text.
+	Topics    []RuleTopic `json:"topics"`
+	UpdatedAt string      `json:"updatedAt,omitempty"`
+	UpdatedBy string      `json:"updatedBy,omitempty"`
+}
+
+// RuleTopic is one named section of a room's rules: name is [a-z0-9-], 1..40.
+type RuleTopic struct {
+	Name string `json:"name"`
+	Text string `json:"text"`
 }
 
 func defaultRules() Rules {
-	return Rules{AllowNewSessions: true, Workspaces: []string{}, Providers: []string{}, Models: []string{}}
+	return Rules{AllowNewSessions: true, Workspaces: []string{}, Providers: []string{}, Models: []string{}, Topics: []RuleTopic{}}
 }
 
 // isDefault: nothing restricted and no text.
 func (r Rules) isDefault() bool {
-	return r.AllowNewSessions && len(r.Workspaces) == 0 && len(r.Providers) == 0 && len(r.Models) == 0 && r.MaxSessions == 0 && r.Text == ""
+	return r.AllowNewSessions && len(r.Workspaces) == 0 && len(r.Providers) == 0 && len(r.Models) == 0 && r.MaxSessions == 0 && r.Text == "" && len(r.Topics) == 0
 }
 
 // RuleRequest is a user's request to change their rules.
@@ -91,6 +102,7 @@ type rulesFile struct {
 
 var (
 	rulesMu         sync.Mutex
+	ruleTopicRE     = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
 	rulesWorkspace  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 	ruleRequestIDRE = regexp.MustCompile(`^rq-[0-9a-f]{12}$`)
 )
@@ -136,6 +148,9 @@ func (s *Service) rulesFor(tokenID string) Rules {
 		return r
 	}
 	if r, ok := f.Rules[tokenID]; ok {
+		if r.Topics == nil {
+			r.Topics = []RuleTopic{}
+		}
 		return r
 	}
 	return defaultRules()
@@ -176,10 +191,31 @@ func (r Rules) clean() (Rules, error) {
 	if out.Models, err = list(r.Models, func(v string) (string, bool) { return v, modelIDRE.MatchString(v) }, "model"); err != nil {
 		return Rules{}, err
 	}
+	out.Topics = []RuleTopic{}
 	if !utf8.ValidString(r.Text) {
 		return Rules{}, ErrBadRequest("กฎต้องเป็น UTF-8 ที่ถูกต้อง")
 	}
-	if utf8.RuneCountInString(r.Text) > maxRulesText {
+	total := utf8.RuneCountInString(r.Text)
+	if len(r.Topics) > maxRuleTopics {
+		return Rules{}, ErrBadRequest("หัวข้อกฎได้ไม่เกิน " + strconv.Itoa(maxRuleTopics) + " หัวข้อ")
+	}
+	seenTopic := map[string]bool{}
+	for _, t := range r.Topics {
+		if !ruleTopicRE.MatchString(t.Name) || seenTopic[t.Name] {
+			return Rules{}, ErrBadRequest("ชื่อหัวข้อกฎต้องเป็น a-z 0-9 - ไม่เกิน " + strconv.Itoa(maxTopicName) + " ตัว และไม่ซ้ำ: " + truncateRunes(t.Name, 40))
+		}
+		seenTopic[t.Name] = true
+		total += utf8.RuneCountInString(t.Text)
+		if strings.TrimSpace(t.Text) == "" {
+			return Rules{}, ErrBadRequest("หัวข้อกฎ " + t.Name + " ต้องมีข้อความ")
+		}
+		txt, err := cleanProse(t.Text)
+		if err != nil {
+			return Rules{}, err
+		}
+		out.Topics = append(out.Topics, RuleTopic{Name: t.Name, Text: txt})
+	}
+	if total > maxRulesText {
 		return Rules{}, ErrBadRequest("กฎยาวได้ไม่เกิน " + strconv.Itoa(maxRulesText) + " ตัวอักษร")
 	}
 	if strings.TrimSpace(r.Text) != "" {
@@ -310,6 +346,9 @@ func roomRulesText(r Rules) string {
 	if r.Text != "" {
 		b.WriteString(r.Text + "\n\n")
 	}
+	for _, t := range r.Topics {
+		b.WriteString("## " + t.Name + "\n\n" + t.Text + "\n\n")
+	}
 	b.WriteString("Enforced by aiagent for this room:\n")
 	yesNo := map[bool]string{true: "yes", false: "no"}
 	b.WriteString("- may open new sessions: " + yesNo[r.AllowNewSessions] + "\n")
@@ -419,6 +458,14 @@ func (s *Service) setRules(u UserToken, r Rules, by string) (_ Rules, restart bo
 	return r, restart, err
 }
 
+func topicsAudit(ts []RuleTopic) string {
+	var b strings.Builder
+	for _, t := range ts {
+		b.WriteString(t.Name + ":" + t.Text + "\x1f")
+	}
+	return b.String()
+}
+
 func actorName(who Identity) string {
 	_, name := creatorOf(who)
 	return name
@@ -431,7 +478,7 @@ func (s *Service) handleSetTokenRules(c fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(failEnv("AIAGENT_BAD_REQUEST", "ข้อมูลที่ส่งมาไม่ใช่ JSON ที่ถูกต้อง"))
 	}
 	who := identity(c)
-	return s.mutate(c, "aiagent.rulesSet", []string{id, body.Text, strings.Join(body.Workspaces, ","), strings.Join(body.Providers, ","), strings.Join(body.Models, ",")}, func() (any, error) {
+	return s.mutate(c, "aiagent.rulesSet", []string{id, body.Text, topicsAudit(body.Topics), strings.Join(body.Workspaces, ","), strings.Join(body.Providers, ","), strings.Join(body.Models, ",")}, func() (any, error) {
 		u, err := s.tokenByID(id)
 		if err != nil {
 			return nil, err

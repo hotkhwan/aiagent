@@ -5,8 +5,21 @@ description: Pick the way of working from what must be delivered, so a small tas
 
 # Choose the flow
 
-Look at what must be delivered, then take the lightest flow that can finish it.
-This holds for Claude Code, Codex and Antigravity alike.
+Look at the size of the release first, then at what must be delivered, and take
+the lightest flow that can finish it. This holds for Claude Code, Codex and
+Antigravity alike.
+
+## By size of the release (x.y.z)
+
+| Size | How the work flows |
+|---|---|
+| MAJOR (first digit: a new product area, a redesign) | Designed elsewhere (another session or the owner) into a SOW (scope of work, `docs/SOW_TEMPLATE.md`). Hand the SOW to the PM; the PM splits it into jobs for separate Claude, Codex and Antigravity sessions and subagents (`pm-base`). |
+| MINOR (second digit: a feature) and fixes (third) | Straight to the session that owns it. No PM, no plan. |
+
+If a minor or a fix grows past what one session can hold, say so and ask for a
+SOW; do not start a plan on your own.
+
+## By what must be delivered
 
 | What must be delivered | Flow |
 |---|---|
@@ -31,6 +44,7 @@ This holds for Claude Code, Codex and Antigravity alike.
 
 ## Related
 
-- `pm-base`: how the PM plans and hands out jobs.
+- `pm-base`: how the PM takes a SOW, plans and hands out jobs.
+- `docs/SOW_TEMPLATE.md`: the SOW template (web PM view: "Download the SOW template").
 - `create-art-assets`: the batch flow for pictures.
 - `lean-work`: keep reads and reports short in every flow.
