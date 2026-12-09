@@ -318,7 +318,9 @@ func (d *AskDialog) readReview(rest []string) *AskDialog {
 	d.Review = true
 	d.Active = len(d.Tabs)
 	for _, l := range rest {
-		t := strings.TrimSpace(l)
+		// Claude Code 2.1.325 may draw a dim "│" before a summary line
+		// (testdata/ask/tabs_review_bar); it is not part of the text
+		t := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(l), "│|"))
 		switch {
 		// the second is how Claude Code 2.1.325 says it
 		case strings.Contains(t, "Some questions are unanswered"), strings.Contains(t, "You have not answered all questions"):

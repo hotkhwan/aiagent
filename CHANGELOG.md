@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.26.1 (2026-12-09)
+
+- fix(ask): answering a multi-question AskUserQuestion from the web or the app stopped on the Submit tab with "หน้าสรุปแสดงคำตอบข้อ "Encryption" ไม่ตรงกับที่เลือก" although the summary showed exactly the options picked (Global PM, 2026-12-09). Claude Code 2.1.325 drew a dim `│` before the summary's first `●` line, so that question was not read from the summary at all and its answer could not be checked. The summary reader now skips that bar, as the question reader already did (`testdata/ask/tabs_review_bar.ansi`, captured from the session). Every answer is still compared with what was picked before Submit is pressed; a summary that differs still stops, and now says what the screen showed.
+
 ## v1.26.0 (2026-12-08)
 
 - feat(accounts): rooms inherit Codex through an OpenAI API key the admin enters on the web (Accounts → Codex → "API key for rooms", a password field), with no terminal. `POST /accounts/codex/api-key {"key":"sk-..."}` or `{"remove":true}`: the main service's own route (admin and admin-duty accounts; 403 for users, closed to phones, never forwarded), answers only `{"provider":"codex","apiKey":bool}`, audited as `aiagent.codexApiKey` without the key. The key is kept 0600 in root's state folder; root's own Codex keeps its ChatGPT sign-in. `aiagent room-env-sync` hands it to every inheriting room through the new `aiagent room-codex-write` (as the room's user, key on stdin), which writes the room's `~/.codex/auth.json` the way `codex login --with-api-key` does and keeps the room's own Codex login aside in `~/.codex/auth.own.json` until the switch is turned on. `GET /accounts`: in a room, codex `inherit` is now `root` or `waiting` (was `unavailable`); on the main service with rooms, codex carries `apiKey` (bool).
