@@ -275,6 +275,23 @@ async function api (path, opts) {
   return body ? body.details : null
 }
 
+// The version that served this page (index.html, http.go indexPage). A tab
+// that sat on its sign-in screen across an upgrade still runs the old app.js
+// though /me and the stream already name the new release, so the check is
+// against the page's own version. Once per version: a proxy that keeps
+// serving an old index.html must not reload the tab forever.
+const pageVersion = ((document.querySelector('meta[name="aiagent-version"]') || {}).content) || ''
+function reloadIfOld (served) {
+  const mine = pageVersion || (st.me && st.me.version) || ''
+  if (!served || !mine || served === mine) return false
+  try {
+    if (sessionStorage.getItem('aiagentReloadedFor') === served) return false
+    sessionStorage.setItem('aiagentReloadedFor', served)
+  } catch (e) { /* no storage: reload anyway */ }
+  location.reload()
+  return true
+}
+
 // ---------- polling ----------
 async function poll () {
   clearTimeout(st.timer)
@@ -283,6 +300,7 @@ async function poll () {
     if (st.meFor !== st.token) {
       st.as = ''; $('asBar').hidden = true
       st.me = await api('/me')
+      if (reloadIfOld(st.me.version)) return
       st.meFor = st.token
       st.tasks = undefined; st.pm = undefined; st.policy = undefined; st.revAt = 0; st.taskDetailFor = ''
       showMenu(st.me.role)
@@ -397,7 +415,7 @@ function onEvent (ev, name, data) {
     // the one that served this page: load the page again, or this tab keeps
     // the old app.js (point-core, 2026-12-09: a tab open across v1.28.1 still
     // had no rooms in its new-session form).
-    if (d.version && st.me && st.me.version && d.version !== st.me.version) { location.reload(); return }
+    if (reloadIfOld(d.version)) return
     ev.up = true
     ev.fails = 0
     // whatever happened while the stream was down; also slows poll to safetyMs
@@ -4529,10 +4547,14 @@ $('accJump').addEventListener('click', e => {
 })
 async function openAccounts () {
   const user = isUser()
-  const adminBodies = ['updateBody', 'cliBody', 'tokenBody', 'vaultBody', 'envBody', 'roomBody']
+  const adminBodies = ['updateBody', 'cliBody', 'tokenBody', 'envBody', 'roomBody']
   for (const id of adminBodies) $(id).hidden = user
+  // a room user keeps its own room's tokens for outside services (v1.29.1)
+  const roomVault = user && !!(st.me && st.me.osUser)
+  $('vaultBody').hidden = user && !roomVault
+  if (user) $('vaultBody').replaceChildren()
   for (const b of $('accJump').querySelectorAll('[data-jump]')) {
-    b.hidden = user && b.dataset.jump !== 'accountsBody' && b.dataset.jump !== 'rulesBody'
+    b.hidden = user && b.dataset.jump !== 'accountsBody' && b.dataset.jump !== 'rulesBody' && !(roomVault && b.dataset.jump === 'vaultBody')
   }
   $('accountsDlg').showModal()
   st.accAdd = ''
@@ -4540,6 +4562,7 @@ async function openAccounts () {
     st.accSig = ''
     drawMyRules()
     await drawUserAccounts()
+    if (roomVault) await drawVault()
     return
   }
   drawUpdate()
@@ -4583,8 +4606,11 @@ async function drawUserAccounts () {
 // ----- vault: access tokens for GitLab, GitHub and others. A value is shown to
 // the server once and never read back; the list shows names and purposes only.
 // What was typed survives a refused save: only a saved form is cleared.
+// Whose vault: a room user's is its own room's; an admin viewing a room
+// (st.as) manages that room's; otherwise root's (v1.29.1).
 async function drawVault (editing) {
   if (!$('accountsDlg').open) return
+  const room = isUser() ? ((st.me && st.me.osUser) || '') : (st.as || '')
   let list
   try { list = (await api('/vault')).entries } catch (e) { $('vaultBody').replaceChildren(h('p', { class: 'note' }, tr('อ่านรายการ token ไม่ได้: ') + e.message)); return }
   const name = h('input', { type: 'text', id: 'vaultName', maxlength: '60', placeholder: tr('ชื่อ เช่น gitlab-my-app-ui'), autocomplete: 'off' })
@@ -4607,7 +4633,7 @@ async function drawVault (editing) {
     drawVault()
   }
   $('vaultBody').replaceChildren(h('div', { class: 'accCard' },
-    h('div', { class: 'accTop' }, h('b', null, tr('Token ของบริการภายนอก'))),
+    h('div', { class: 'accTop' }, h('b', null, tr('Token ของบริการภายนอก')), room ? h('span', { class: 'pill normal' }, h('i'), tr('ห้อง ') + room) : null),
     list.length ? h('ul', null, ...list.map(e => h('li', null, h('b', null, e.name), ' · ' + e.provider + ' · ' + e.purpose,
       e.lastUsed ? h('span', { class: 'note' }, ' · ' + tr('ใช้ล่าสุด ') + ago(e.lastUsed)) : null, ' ',
       h('button', { type: 'button', class: 'ghost', onclick: () => drawVault(e) }, tr('แก้ไข')), ' ',
@@ -4618,7 +4644,9 @@ async function drawVault (editing) {
     h('div', { class: 'accRow' }, value, h('button', { type: 'button', class: 'pri', onclick: save }, tr('บันทึก')), editing ? h('button', { type: 'button', class: 'ghost', onclick: () => drawVault() }, tr('ยกเลิก')) : null),
     err,
     h('p', { class: 'note' }, tr('ชื่อ: ตัวอักษร ตัวเลข เว้นวรรค . _ / - ไม่เกิน 60 ตัว · ใช้กับอะไร: 3-300 ตัว · ค่า token: 16-400 ตัว ไม่มีเว้นวรรค')),
-    h('p', { class: 'note' }, tr('ห้องของ user ไม่เห็นค่า token นี้ ใช้ได้เฉพาะระบบของ admin เช่น การส่ง MR และ CI'))))
+    room
+      ? h('p', { class: 'note' }, tr('เก็บในห้องนี้เท่านั้น ห้องอื่นและ root ไม่เห็น · git ในห้องใช้ได้ด้วย ') + "git -c credential.helper='!aiagent git-credential --name " + tr('ชื่อ') + "' push")
+      : h('p', { class: 'note' }, tr('ห้องของ user ไม่เห็นค่า token นี้ ใช้ได้เฉพาะระบบของ admin เช่น การส่ง MR และ CI'))))
 }
 
 // ----- environments: which environment is dev, uat or prod, and the variables
@@ -5349,7 +5377,7 @@ function ownAccountsCard (d) {
     if (isUser()) drawUserAccounts(); else drawAccounts()
   })
   return h('div', { class: 'accCard' },
-    h('div', { class: 'accTop' }, h('label', null, box, ' ', h('b', null, tr('ใช้บัญชี AI ของตัวเอง'))), h('span', { class: 'pill ' + (on ? 'normal' : 'reserve') }, h('i'), on ? tr('บัญชีของห้องเอง') : tr('บัญชีของ root'))),
+    h('div', { class: 'accTop' }, h('label', { title: locked ? tr('ล็อกไว้สำหรับห้อง external') : null }, box, ' ', h('b', null, (locked ? '🔒 ' : '') + tr('ใช้บัญชี AI ของตัวเอง'))), h('span', { class: 'pill ' + (on ? 'normal' : 'reserve') }, h('i'), on ? tr('บัญชีของห้องเอง') : tr('บัญชีของ root'))),
     h('p', { class: 'note' }, locked
       ? tr('ห้อง external: ใช้บัญชี AI ที่ login ไว้เองในห้องเสมอ ไม่ได้รับบัญชีของ root เปลี่ยนไม่ได้ (admin เปลี่ยนบทบาทของห้องก่อน)')
       : on

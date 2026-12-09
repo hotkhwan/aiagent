@@ -1,10 +1,14 @@
 // internal/world/vault.go
 //
-// The vault keeps the access tokens the admin gives this machine (GitLab,
-// GitHub, others): each has a name and a note on what it is for. Only the
-// admin sees the list. A value is shown once, when it is saved; the list never
-// carries it. The values sit in a root-only file (0600), apart from the state
-// file, and no room (an OS user of its own) can read it.
+// The vault keeps the access tokens given to a service (GitLab, GitHub,
+// others): each has a name and a note on what it is for. A value is shown
+// once, when it is saved; the list never carries it. The values sit in a
+// 0600 file of the service's own OS user, apart from the state file.
+//
+// The main service's is root's: only the admin reaches it. Each room's
+// instance keeps its own in the room's state folder; a room user's vault
+// calls are sent only to its own room, and an admin viewing a room
+// (X-Aiagent-As) manages that room's (roles.go userVaultPath, v1.29.1).
 package world
 
 import (
@@ -102,7 +106,8 @@ func (s *Service) Vault() ([]VaultEntry, error) {
 }
 
 // VaultValue returns the value of a named entry, for a service that needs it
-// (my-app-mr, CI). It records when the entry was used. A room never calls this.
+// (my-app-mr, CI, git-credential). It records when the entry was used. In a
+// room it reads the room's own vault, never root's.
 func (s *Service) VaultValue(name string) (string, error) {
 	vaultMu.Lock()
 	defer vaultMu.Unlock()
@@ -261,8 +266,8 @@ func (s *Service) RemoveVault(id string) error {
 	return writeSecret(filepath.Join(s.vaultDir(), vaultFile), kept)
 }
 
-// Admin only: userRoutes does not list these, so a user token is refused
-// before a handler runs.
+// Not in userRoutes: a room user reaches these only through userVaultPath,
+// and only in its own room's instance (route forwards it there).
 func (s *Service) handleVault(c fiber.Ctx) error {
 	list, err := s.Vault()
 	if err != nil {

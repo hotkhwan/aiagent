@@ -24,6 +24,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -318,7 +319,20 @@ var (
 	sessionModelPathRE    = regexp.MustCompile(`^/sessions/([A-Za-z0-9-]+)/model$`)
 	reviewPathRE          = regexp.MustCompile(`^/reviews/([A-Za-z0-9._-]+)/`)
 	userAccountActionPath = regexp.MustCompile(`^/accounts/(claude|codex|agy)/(login|code|cancel|logout)$`)
+	vaultEntryPathRE      = regexp.MustCompile(`^/vault/[0-9a-f]{12}/(edit|remove)$`)
 )
+
+// userVaultPath is a room user's call on its own room's vault: list, add,
+// edit, remove. Nothing else under /vault.
+func userVaultPath(method, path string) bool {
+	switch method {
+	case "GET":
+		return path == "/vault"
+	case "POST":
+		return path == "/vault" || vaultEntryPathRE.MatchString(path)
+	}
+	return false
+}
 
 // userMay decides a user's request before any handler runs.
 func (s *Service) userMay(c fiber.Ctx) bool {
@@ -344,6 +358,11 @@ func (s *Service) userMay(c fiber.Ctx) bool {
 			if path == "/codex/model" {
 				return biz.Allows("codex")
 			}
+		}
+		// its own room's tokens for outside services: route sends the
+		// request to its room's instance, which keeps them (vault.go)
+		if userVaultPath(c.Method(), path) {
+			return true
 		}
 	}
 	// a new session runs in the user's own room: never without rooms, where
@@ -708,6 +727,11 @@ func (s *Service) handleTokenCreate(c fiber.Ctx) error {
 			if err := s.externalOwnAccounts(osUser, body.Duty); err != nil {
 				return nil, err
 			}
+			// the token is shown once: a room left unisolated is logged, and
+			// setting its duty again retries (and refuses, for external)
+			if err := s.isolateRoom(osUser, body.Duty); err != nil {
+				log.Printf("rooms: %s: %v", osUser, err)
+			}
 		}
 		return fiber.Map{"id": u.ID, "name": u.Name, "token": token, "duty": body.Duty}, nil
 	})
@@ -762,6 +786,24 @@ func (s *Service) handleTokenRevoke(c fiber.Ctx) error {
 	})
 }
 
+// isolateRoom has systemd run osuser.sh isolate for a room whose duty was
+// just set: an external room's units see only its own home under /home. A
+// host without the unit yet (packaging/aiagent-osuser-isolate@.service) is
+// an error only for external, where the isolation is the point.
+func (s *Service) isolateRoom(room, duty string) error {
+	if s.OSUsers == nil || s.Duties == nil {
+		return nil
+	}
+	err := s.OSUsers.unit(context.Background(), "isolate", room)
+	if err != nil && duty == DutyExternal {
+		return err
+	}
+	if err != nil {
+		log.Printf("rooms: %s: isolate: %v", room, err)
+	}
+	return nil
+}
+
 // handleTokenDuty sets what a room is for; "" clears it.
 func (s *Service) handleTokenDuty(c fiber.Ctx) error {
 	id := strings.Clone(c.Params("id"))
@@ -789,6 +831,10 @@ func (s *Service) handleTokenDuty(c fiber.Ctx) error {
 					return nil, err
 				}
 				if err := s.externalOwnAccounts(u.OSUser, body.Duty); err != nil {
+					return nil, err
+				}
+				// external: the room's units see only its own home (osuser.sh isolate)
+				if err := s.isolateRoom(u.OSUser, body.Duty); err != nil {
 					return nil, err
 				}
 				s.syncAdminList(context.Background())

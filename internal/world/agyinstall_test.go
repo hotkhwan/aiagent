@@ -111,3 +111,103 @@ func TestUpdateCLIsInstallsAMissingAgy(t *testing.T) {
 		}
 	}
 }
+
+// Rooms are OS users of their own and cannot run root's ~/.local/bin/agy
+// (owner, 2026-12-09: "this CLI is not installed on this machine" in every
+// room). As root on Linux the CLI goes to /usr/local/bin/agy, on every room's
+// PATH and visible under ProtectSystem=strict and ProtectHome=tmpfs; root's
+// old path becomes a link to it. Anyone else keeps ~/.local/bin/agy.
+func TestAgyTargetIsSystemWideForRoot(t *testing.T) {
+	for _, c := range []struct {
+		euid       int
+		goos       string
+		dest, link string
+	}{
+		{0, "linux", SystemAgyPath, "/root/.local/bin/agy"},
+		{700005, "linux", "/root/.local/bin/agy", ""},
+		{0, "darwin", "/root/.local/bin/agy", ""},
+	} {
+		dest, link := AgyTarget(c.euid, c.goos, "/root")
+		if dest != c.dest || link != c.link {
+			t.Errorf("AgyTarget(%d, %s) = %q %q, want %q %q", c.euid, c.goos, dest, link, c.dest, c.link)
+		}
+	}
+	if SystemAgyPath != "/usr/local/bin/agy" {
+		t.Fatalf("SystemAgyPath = %q", SystemAgyPath)
+	}
+}
+
+// Root's own copy is replaced by a link to the system one, so root keeps
+// working from the same path and runs the same version as the rooms.
+func TestLinkAgyKeepsRootsPath(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "usr", "agy")
+	link := filepath.Join(dir, "home", ".local", "bin", "agy")
+	for _, p := range []string{dest, link} {
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+	}
+	_ = os.WriteFile(dest, []byte("new"), 0o755)
+	_ = os.WriteFile(link, []byte("old"), 0o755)
+	if err := LinkAgy(link, dest); err != nil {
+		t.Fatal(err)
+	}
+	if to, err := os.Readlink(link); err != nil || to != dest {
+		t.Fatalf("link = %q %v", to, err)
+	}
+	if b, _ := os.ReadFile(link); string(b) != "new" {
+		t.Fatalf("root's path runs %q", b)
+	}
+	// again: nothing to do
+	if err := LinkAgy(link, dest); err != nil {
+		t.Fatal(err)
+	}
+	// no copy of root's own: nothing is made
+	none := filepath.Join(dir, "none", "agy")
+	if err := LinkAgy(none, dest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(none); err == nil {
+		t.Fatal("a link was made where root had none")
+	}
+}
+
+// Root with agy only in its own ~/.local/bin: "Update all CLIs" still
+// installs the system-wide copy; once it is there, the button updates it
+// with the same checked install.
+func TestUpdateCLIsInstallsSystemAgyForRoot(t *testing.T) {
+	bin := installedCLIs(t)
+	if err := os.WriteFile(filepath.Join(bin, "agy"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sys := filepath.Join(t.TempDir(), "agy")
+	f := &fakeCLI{versions: map[string]string{"claude": "2.1.318", "codex": "0.166.0"}}
+	c := &Collector{Runner: f, ClaudePath: filepath.Join(bin, "claude"), TmuxPath: "tmux", InstallAgy: true, SystemAgy: sys}
+	want := "tmux run-shell " + shellQuote(reviewBin()) + " install-agy"
+	count := func() int {
+		n := 0
+		for _, l := range f.calls {
+			if l == want {
+				n++
+			}
+		}
+		return n
+	}
+	c.runCLIUpdates(context.Background())
+	if count() != 1 {
+		t.Fatalf("missing system agy: calls = %q", f.calls)
+	}
+	// the system copy is there (root's path links to it)
+	_ = os.WriteFile(sys, []byte("#!/bin/sh\n"), 0o755)
+	_ = os.Remove(filepath.Join(bin, "agy"))
+	_ = os.Symlink(sys, filepath.Join(bin, "agy"))
+	f.calls, c.cli.results = nil, nil
+	c.runCLIUpdates(context.Background())
+	if count() != 1 {
+		t.Fatalf("system agy not updated once: calls = %q", f.calls)
+	}
+	for _, r := range c.CLIUpdateStatus().Results {
+		if r.Name == "agy" && r.Error != "" {
+			t.Fatalf("agy result = %+v", r)
+		}
+	}
+}
