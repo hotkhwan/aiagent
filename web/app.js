@@ -2970,6 +2970,16 @@ function sentChip (m) {
   return h('span', { class: 'sentChip ' + m.status, title: m.error ? serverText(m.error) : undefined }, label)
 }
 const sentKey = t => (t || '').replace(/\s+/g, ' ').trim()
+// sentFrom says which route a sent message came by (sent.go Source*): a chat
+// message is the user's; the others say so.
+function sentFrom (m) {
+  return {
+    review: tr('คำตอบรีวิว'),
+    delegation: tr('งานจาก agent อื่น'),
+    pm: 'PM',
+    workspace: tr('ข้อความถึง workspace')
+  }[m.source] || tr('ผู้ใช้')
+}
 // drawOutgoing shows, at the foot of the chat, each message not yet picked up
 // with its status, and marks the conversation's own copy of a started one ✓✓.
 function drawOutgoing () {
@@ -2987,7 +2997,7 @@ function drawOutgoing () {
   const retryable = m => m.status === 'failed' || m.status === 'unknown'
   for (const m of list.filter(x => ['queued', 'sending', 'delivered', 'failed', 'unknown'].includes(x.status))) {
     log.append(h('div', { class: 'msg user outgoing ' + m.status },
-      h('div', { class: 'who2' }, tr('ผู้ใช้') + ' · ' + fmtTime(m.sentAt)),
+      h('div', { class: 'who2' }, sentFrom(m) + ' · ' + fmtTime(m.sentAt)),
       h('div', { class: 'body plain' }, m.text),
       h('div', { class: 'sentRow' }, sentChip(m),
         m.status === 'failed' && m.error ? h('small', null, serverText(m.error)) : null,
@@ -3022,7 +3032,7 @@ function queueItem (m) {
       h('button', { type: 'button', onclick: save }, tr('บันทึก')),
       h('button', { type: 'button', class: 'ghost', onclick: () => { st.editingSent = null; drawQueueBar() } }, tr('ไม่แก้แล้ว'))))
   }
-  return h('li', null, h('span', { class: 'qText' }, m.text), sentChip(m),
+  return h('li', null, m.source && m.source !== 'message' ? h('small', null, sentFrom(m) + ' · ') : null, h('span', { class: 'qText' }, m.text), sentChip(m),
     m.canEdit ? h('button', { type: 'button', class: 'ghost', onclick: () => { st.editingSent = m.id; drawQueueBar() } }, tr('แก้')) : null,
     m.canCancel ? h('button', { type: 'button', class: 'ghost', onclick: () => cancelSent(m) }, tr('ยกเลิก')) : null)
 }
@@ -4056,7 +4066,7 @@ async function openReview (id) {
   const sentText = res => res.queued
     ? tr('⏳ ') + (sess ? sess.displayName : tr('agent')) + tr(' กำลังทำงานอยู่ — เก็บข้อความไว้แล้ว จะพิมพ์ให้อัตโนมัติเมื่อว่าง')
     : (res.delivery === 'unknown' ? tr('⚠ พิมพ์ให้ ') + (sess ? sess.displayName : r.sessionId.slice(0, 8)) + tr(' แล้ว') : '✅ ' + tr('ส่ง agent แล้ว') + ': ' + (sess ? sess.displayName : r.sessionId.slice(0, 8))) +
-      (res.delivery === 'acked' ? tr(' · agent ได้รับแล้ว') : res.delivery === 'held' ? tr(' · อยู่ในคิวของ agent แล้ว') : tr(' · ยังไม่ยืนยันว่าถึง agent — เปิด session ดูก่อนส่งซ้ำ'))
+      (res.status ? ' · ' + sentChip(res).textContent : res.delivery === 'acked' ? tr(' · agent ได้รับแล้ว') : res.delivery === 'held' ? tr(' · อยู่ในคิวของ agent แล้ว') : tr(' · ยังไม่ยืนยันว่าถึง agent — เปิด session ดูก่อนส่งซ้ำ'))
   // sent but not recorded: saying "send again" would type it twice
   const failText = e => e.code === 'AIAGENT_REVIEW_SENT_UNSAVED'
     ? '⚠ ' + e.message
@@ -5577,7 +5587,7 @@ async function sendFromComposer () {
     ? await act('/missions', prov ? { provider: prov, task: text, sendId } : { workspace: ws, task: text, sendId }, r => r.sessionId
       ? tr('เปิด session ') + (r.provider || '') + (r.branch ? ' (' + r.branch + ')' : '') + tr(' ใน ') + (r.workspace || ws) + tr(' แล้ว')
       : tr('สร้างงาน ') + (r.runId || '') + tr(' ใน ') + (r.workspace || ws) + tr(' แล้ว'))
-    : await act('/messages', { workspace: ws, message: text, sendId }, () => tr('ส่งข้อความถึง ') + ws + tr(' แล้ว'))
+    : await act('/messages', { workspace: ws, message: text, sendId }, r => tr('ส่งข้อความถึง ') + ws + tr(' แล้ว') + (r.status ? ' · ' + sentChip(r).textContent : ''))
   if (sent) {
     forgetSendId(ta)
     // only this box's pastes: another composer may hold its own
