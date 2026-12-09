@@ -70,7 +70,11 @@ code, pre, .mono { font-family: ui-monospace, 'IBM Plex Mono', monospace; font-s
 .top > * { flex: none }
 .brand { font-weight: 600; font-size: 17px; white-space: nowrap }
 .brand b { color: var(--brand) }
-.host { color: var(--muted); min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.host { color: var(--muted); min-width: 0; flex: 0 1 auto; display: flex; align-items: center; gap: 6px; white-space: nowrap }
+/* the machine name gives way; the version chip beside it never does */
+.host .hostName { min-width: 0; overflow: hidden; text-overflow: ellipsis }
+.host .hostName:empty { display: none }
+.verChip { flex: none; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums }
 .views { display: flex; gap: 4px; background: var(--sky3); padding: 3px; border-radius: 12px }
 .views button { border: 0; padding: 5px 12px; color: var(--muted) }
 .views button.on { background: var(--sky); color: var(--ink) }
@@ -252,7 +256,6 @@ dialog::backdrop { background: rgba(5,8,18,.7) }
 .notices { flex: none; margin: 8px 8px 0 auto }
 @media (min-width: 701px) {
   .sessTop { gap: 6px 10px }
-  .sessTop .ava { width: 36px; height: 36px; border-radius: 10px }
   .sessTop .who { gap: 8px }
   .sessTop .who > div { display: flex; align-items: baseline; gap: 8px; min-width: 0 }
   .sessTop .who h2 { font-size: 16px; white-space: nowrap }
@@ -267,8 +270,11 @@ dialog::backdrop { background: rgba(5,8,18,.7) }
   body.typing .sessTop { padding-right: 44px }
 }
 /* a quota that is running out: a slim pill, not a bar across the page */
-.banner.quotaPill { align-self: center; margin: 4px auto; padding: 2px 14px; border: 1px solid currentColor; border-radius: 999px; font-size: 13px; line-height: 20px }
-.banner.quotaPill.reserve { background: rgba(242,114,127,.12); color: var(--rose) }
+.banner.quotaPill { position: fixed; z-index: 40; top: calc(72px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; max-width: min(720px, 92vw); margin: 0; padding: 2px 4px 2px 14px; border: 1px solid currentColor; border-radius: 999px; background: #2A2414; font-size: 13px; line-height: 20px; white-space: nowrap; box-shadow: 0 8px 20px rgba(0,0,0,.45) }
+.banner.quotaPill span { min-width: 0; overflow: hidden; text-overflow: ellipsis }
+.banner.quotaPill .quotaClose { flex: none; padding: 0 8px; color: inherit; font-size: 13px; line-height: 20px }
+@media (max-width: 700px) { .banner.quotaPill { top: calc(104px + env(safe-area-inset-top)) } }
+.banner.quotaPill.reserve { background: #3A1420; color: var(--rose) }
 .noticesBtn { position: relative; display: inline-flex; align-items: center; justify-content: center; min-width: 40px; height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid #A08BEA; background: rgba(160,139,234,.18); color: var(--ink); font: inherit; font-size: 16px; cursor: pointer }
 .noticesBtn:hover, .noticesBtn[aria-expanded="true"] { background: rgba(160,139,234,.32) }
 .noticesBtn:focus-visible { outline: 2px solid #CDBEFF; outline-offset: 2px }
@@ -1086,6 +1092,8 @@ dialog.screenPop.full { width: 100vw; height: 100vh; max-width: 100vw; max-heigh
    "connecting", the quota wording — rather than let a second row appear. */
 @media (max-width: 1320px) {
   .top { gap: 9px; padding: 10px 12px }
+  /* no room for the name or the version chip: the top bar's buttons come
+     first, and a half-shown chip is worse than none */
   .host { display: none }
   /* The counters and the composer shared a row, and the composer lost: the
      send button ran off an iPad in landscape. The composer gets the row. */
@@ -1212,6 +1220,11 @@ body.typing .bar { grid-template-columns: minmax(0, 1fr) }
    noise, and on a phone the sky showed through an empty table as a sunset. */
 body.listView[data-phase] .stage { background: var(--sky) }
 body.listView .stageHead, body.listView .sceneTools { display: none }
+/* the 72px inset was room for that heading: without it the List and the task
+   board start under the top bar, not under an empty block */
+@media (min-width: 901px) {
+  body.listView .list, body.listView .tasksBoard { top: 16px }
+}
 
 /* messages the service is holding for an agent that is mid-task */
 .queued { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0;
@@ -1540,20 +1553,26 @@ body:fullscreen .banner { padding: 6px 18px; font-size: 13px }
    On :root because the village, the overview panel and the nav badge use
    them too. */
 :root { --s-queued: #B9A7FF; --s-ready: #3EE6FF; --s-running: #4D7CFF; --s-verifying: #FFC04D; --s-awaitingReview: #FF4FB8; --s-completed: #46F0A8; --s-blocked: #FF8A3D; --s-failed: #FF4D5E; --s-cancelled: #8A86A6 }
-.tasksHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 4px 0 12px }
-.tasksHead h2 { margin: 0; font-size: 18px }
-.tasksEmpty { color: var(--muted); padding: 16px; border: 1px dashed var(--line); border-radius: 14px; margin-bottom: 12px }
-.tboard { display: grid; grid-template-columns: repeat(6, minmax(128px, 1fr)); gap: 8px; align-items: start }
-.tcol { background: color-mix(in srgb, var(--sky2) 85%, transparent); border: 1px solid var(--line); border-radius: 14px; padding: 8px; display: flex; flex-direction: column; gap: 8px; min-height: 120px }
-.tcolHead { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 13px; color: var(--muted) }
+.tasksHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 14px }
+.tasksHead h2 { margin: 0; font-size: 20px }
+.tasksEmpty { color: var(--muted); padding: 16px; border: 1px dashed var(--line); border-radius: 14px; margin-bottom: 14px }
+/* The board in sections (owner, 2026-12-09): a toolbar, the columns, the lane.
+   The columns and the lane are cards like the List's; on a tablet the columns
+   wrap to a second row instead of squeezing to 128px. */
+.tasksToolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin: 0 0 14px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--sky2) }
+.tasksToolbar .tfilters, .tasksToolbar .tpager { margin: 0 }
+.tasksToolbar .tpager label { margin-left: 8px }
+.tboard { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: start }
+.tcol { background: linear-gradient(rgba(27,33,60,.9), rgba(20,25,46,.9)); border: 1px solid var(--line); border-radius: 14px; padding: 10px; display: flex; flex-direction: column; gap: 10px; min-height: 140px }
+.tcolHead { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 2px 8px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted) }
 .tcount { font-variant-numeric: tabular-nums }
-.tnone { color: var(--muted); text-align: center; padding: 10px 0; opacity: .6 }
+.tnone { color: var(--muted); text-align: center; font-size: 13px; padding: 18px 0; border: 1px dashed var(--line); border-radius: 12px }
 .tpill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; color: #0E1324; background: var(--muted); white-space: nowrap }
 .tpill.s-queued { background: var(--s-queued) } .tpill.s-ready { background: var(--s-ready) } .tpill.s-running { background: var(--s-running); color: #fff }
 .tpill.s-verifying { background: var(--s-verifying) } .tpill.s-awaitingReview { background: var(--s-awaitingReview); color: #fff } .tpill.s-completed { background: var(--s-completed) }
 .tpill.s-blocked { background: var(--s-blocked) } .tpill.s-failed { background: var(--s-failed); color: #fff } .tpill.s-cancelled { background: var(--s-cancelled) }
-.tcard { text-align: left; width: 100%; height: 128px; overflow: hidden; display: flex; flex-direction: column; gap: 4px; padding: 9px 10px; border-radius: 12px; background: var(--sky3); border: 1px solid var(--line); border-left: 4px solid var(--muted) }
-.tcard:hover, .tcard.sel { border-color: var(--ink) }
+.tcard { text-align: left; width: 100%; height: 148px; overflow: hidden; display: flex; flex-direction: column; gap: 5px; padding: 10px 12px; border-radius: 14px; color: var(--ink); background: var(--sky3); border: 1px solid var(--line); border-left: 4px solid var(--muted); transition: border-color .15s ease }
+.tcard:hover, .tcard.sel { border-color: var(--brand) }
 .tcard.s-queued { border-left-color: var(--s-queued) } .tcard.s-ready { border-left-color: var(--s-ready) } .tcard.s-running { border-left-color: var(--s-running) }
 .tcard.s-verifying { border-left-color: var(--s-verifying) } .tcard.s-awaitingReview { border-left-color: var(--s-awaitingReview); box-shadow: 0 0 0 1px color-mix(in srgb, var(--s-awaitingReview) 45%, transparent) }
 .tcard.s-completed { border-left-color: var(--s-completed); opacity: .8 } .tcard.s-blocked { border-left-color: var(--s-blocked) } .tcard.s-failed { border-left-color: var(--s-failed) } .tcard.s-cancelled { border-left-color: var(--s-cancelled); opacity: .7 }
@@ -1562,8 +1581,9 @@ body:fullscreen .banner { padding: 6px 18px; font-size: 13px }
 .ttitle { font-weight: 600; line-height: 1.35; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden }
 .tmeta { color: var(--muted); font-size: 12px; line-height: 1.4; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden }
 .tcall { font-size: 12px; color: var(--s-awaitingReview) }
-.tlane { margin-top: 12px; border: 1px solid var(--line); border-radius: 14px; padding: 8px }
-.tlaneCards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; margin-top: 8px }
+.tlane { margin-top: 16px; border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px 12px; background: linear-gradient(rgba(27,33,60,.9), rgba(20,25,46,.9)) }
+.tlaneHead { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 0; padding: 0 2px 8px; border-bottom: 1px solid var(--line); font-size: 13px; font-weight: 600; color: var(--muted) }
+.tlaneCards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin-top: 12px }
 .tlaneItem { position: relative }
 .tdelBadge { position: absolute; top: -8px; right: -8px; z-index: 1; padding: 2px 10px; border-radius: 999px; font-size: 12px; box-shadow: 0 2px 6px rgba(0,0,0,.35) }
 .tfilters { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px }
@@ -1572,7 +1592,7 @@ body:fullscreen .banner { padding: 6px 18px; font-size: 13px }
 .tfilter span { font-variant-numeric: tabular-nums }
 .tpager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 13px; color: var(--muted) }
 .tpager label { margin-left: auto; display: flex; align-items: center; gap: 6px }
-.tdetail { margin-top: 14px; background: var(--sky2); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px }
+.tdetail { margin-top: 16px; background: var(--sky2); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px }
 .tdetail h3 { margin: 8px 0 10px; font-size: 17px }
 .tdetail h4 { margin: 12px 0 6px; font-size: 13px; color: var(--muted); font-weight: 600 }
 .tdetail ul { margin: 0; padding-left: 18px; line-height: 1.5 }

@@ -51,7 +51,7 @@ func TestTaskCardsAreEqualAndDeleteIsABadge(t *testing.T) {
 		}
 		return css[i : i+strings.Index(css[i:], "}")]
 	}
-	if !strings.Contains(rule(".tcard"), "height: 128px") {
+	if !strings.Contains(rule(".tcard"), "height: 148px") {
 		t.Errorf(".tcard needs one fixed height so every card is the same size")
 	}
 	if !strings.Contains(rule(".ttitle"), "line-clamp: 2") {

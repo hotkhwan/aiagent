@@ -118,7 +118,11 @@ func TestQuotaBannerOnlyFromCritical(t *testing.T) {
 		Class  string `json:"class"`
 		Text   string `json:"text"`
 	}
-	runChipJSWith(t, headerJSStub, []string{"renderBanner"}, `
+	runChipJSWith(t, headerJSStub, []string{"quotaLevel", "renderBanner"}, `
+const QUOTA_PILL_MS = 8000, quotaSeenKey = 'aiagentQuotaSeen'
+const localStorage = { getItem: () => null, setItem () {} }
+setTimeout = () => 0
+__banner.replaceChildren = (...k) => { __banner.textContent = k.map(text).join('') }
 const q = (mode, used) => ({ providerId: 'anthropic', confidence: 'actual', mode, usedPercent: used, windowMinutes: 300 })
 const res = []
 for (const qs of [[q('normal', 20)], [q('eco', 69)], [q('critical', 80)], [q('reserve', 95)]]) {

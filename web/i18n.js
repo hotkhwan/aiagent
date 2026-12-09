@@ -717,6 +717,7 @@ var EN = {
   'ปิดฟอร์ม': 'Close form',
   '+ งานใหม่': '+ New task',
   'ยังไม่มีงาน — กด + งานใหม่ เพื่อสร้างงานแรก': 'No tasks yet — press + New task to create the first one',
+  'ไม่มีงาน': 'No tasks',
   'ติดขัด / ล้มเหลว / ยกเลิก': 'Blocked / failed / cancelled',
   'ครั้งที่ ': 'attempt ',
   'ไม่ทราบว่า agent ได้รับหรือยัง — คลิกเพื่อยืนยัน': 'Not known whether the agent got it — click to confirm',
