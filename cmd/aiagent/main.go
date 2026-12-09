@@ -62,6 +62,10 @@ const usage = `aiagent — a village view of the AI coding agents running on thi
                             file an HTML page for the operator to review (aiagent adds
                             the verdict buttons and saves the verdicts itself: do not add
                             your own save / copy-result / restore-code panels to the page)
+  aiagent job-done [--session ID]
+                            (in a room, after HANDOFF.md and the review) the job is
+                            done: when this session is at rest its service clears it
+                            and returns the model to the default. End your turn after it
   aiagent capture           (in a room) screenshots of the room's preview page
                             at 390 and 1440 px, saved in ~/work/.aiagent/captures
   aiagent channel [--url http://127.0.0.1:8890]
@@ -130,6 +134,8 @@ func main() {
 		channelCmd(os.Args[2:])
 	case "mcp":
 		mcpCmd(os.Args[2:])
+	case "job-done":
+		jobDone(os.Args[2:])
 	case "capture":
 		capture(os.Args[2:])
 	case "enable", "rotate-token", "disable", "status":
@@ -739,4 +745,34 @@ func verifyReleaseCmd(args []string) {
 		log.Fatalf("verify-release: %v", err)
 	}
 	fmt.Printf("ok: aiagent %s for %s/%s is signed by the aiagent release key\n", v.Version, runtime.GOOS, runtime.GOARCH)
+}
+
+// jobDone leaves a marker the room's own service acts on once the session is
+// at rest (internal/world/jobdone.go). It types nothing itself.
+func jobDone(args []string) {
+	fs := flag.NewFlagSet("aiagent job-done", flag.ExitOnError)
+	session := fs.String("session", "", "session id (default: $CLAUDE_CODE_SESSION_ID or $CODEX_SESSION_ID)")
+	_ = fs.Parse(args)
+	sid := *session
+	for _, k := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID"} {
+		if sid == "" {
+			sid = os.Getenv(k)
+		}
+	}
+	home, _ := os.UserHomeDir()
+	id, err := world.SpoolJobDone(home, sid)
+	if err != nil {
+		log.Fatalf("job-done: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	r, err := world.SpoolWait(ctx, home, id)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "job-done: left in %s/work/.aiagent/in as %s, but this room's service has not picked it up yet; it is honoured for 10 minutes.\n", home, id)
+		os.Exit(3)
+	}
+	if r.Error != "" {
+		log.Fatalf("job-done: %s", r.Error)
+	}
+	fmt.Println("job-done noted: end your turn now; when this session is at rest the service clears it and returns the model to the default")
 }
