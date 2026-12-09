@@ -529,6 +529,9 @@ func (c *Collector) spawnArgvForRole(provider, name, prompt, model, role string)
 			model = c.defaultSpawnModel("claude", role)
 		}
 		args := append(c.agentMCPArgs("claude"), autoApproveArgs("claude", c.autoApproveOn())...)
+		if d := c.roomHooksDir(); d != "" {
+			args = withClaudeHooks(args, d)
+		}
 		if model != "" && validModelName(model) {
 			args = append(args, "--model", model)
 		}
@@ -552,6 +555,9 @@ func (c *Collector) spawnArgvForRole(provider, name, prompt, model, role string)
 			args = append(args, auto...)
 		} else {
 			args = append(args, "--sandbox", "workspace-write")
+		}
+		if d := c.roomHooksDir(); d != "" {
+			args = append(args, codexHookArgs(d)...)
 		}
 		m := ""
 		if model != "" && modelIDRE.MatchString(model) && !claudeModelRE.MatchString(model) {
@@ -583,6 +589,9 @@ func (c *Collector) spawnArgvForRole(provider, name, prompt, model, role string)
 		return c.codexBin(), args
 	default: // agy
 		args := autoApproveArgs("agy", c.autoApproveOn())
+		if d := c.roomHooksDir(); d != "" {
+			_ = writeAgyHooks(c.serviceHome(), d) // best effort: the rules text still says the same
+		}
 		m := model
 		if m == "" {
 			m = c.defaultSpawnModel("agy", role)
