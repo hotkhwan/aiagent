@@ -492,6 +492,24 @@ function renderConn () {
   }
 }
 
+// The quota pill warns, then goes: its ✕, or by itself after QUOTA_PILL_MS.
+// It stays gone until the level changes (owner, 2026-12-09); the top bar's
+// Quota badge is the number that is always there.
+const QUOTA_PILL_MS = 8000
+const quotaSeenKey = 'aiagentQuotaSeen'
+// A new mode (critical → reserve) or a new window (a reset) is a new warning;
+// a few more percent at the same mode is not.
+function quotaLevel (q) {
+  return [q.providerId, q.windowMinutes || 0, q.mode, String(q.resetsAt || '').slice(0, 13)].join('|')
+}
+function quotaSeen (level) {
+  try { localStorage.setItem(quotaSeenKey, level) } catch (e) { /* hidden for this page at least */ }
+  clearTimeout(st.quotaPillTimer)
+  st.quotaPillTimer = null
+  st.quotaPillHidden = level
+  if (st.snap) renderBanner()
+}
+
 function renderBanner () {
   const b = $('banner')
   const q = (st.snap.quotas || []).filter(x => x.confidence === 'actual')
@@ -499,11 +517,21 @@ function renderBanner () {
   // at eco (69% used) cost the conversation a row. Below that the top bar's
   // Quota badge carries the number (owner, 2026-12-09).
   const worst = q.find(x => x.mode === 'reserve') || q.find(x => x.mode === 'critical')
+  const level = worst ? quotaLevel(worst) : ''
+  let seen = st.quotaPillHidden || ''
+  try { seen = localStorage.getItem(quotaSeenKey) || seen } catch (e) { /* the page's own memory */ }
   const warn = (st.snap.warnings || [])[0]
-  if (worst) {
+  if (worst && level !== seen) {
     b.hidden = false
     b.className = 'banner quotaPill ' + worst.mode
-    b.textContent = providerName[worst.providerId] + tr(' ใช้ไป ') + Math.round(worst.usedPercent) + '%' + (worst.windowMinutes ? ' (' + windowName(worst.windowMinutes) + ')' : '') + (worst.resetsAt ? tr(' · รีเซ็ต ') + new Date(worst.resetsAt).toLocaleString(localeTag(), { dateStyle: 'short', timeStyle: 'short' }) : '')
+    b.replaceChildren(
+      h('span', null, providerName[worst.providerId] + tr(' ใช้ไป ') + Math.round(worst.usedPercent) + '%' + (worst.windowMinutes ? ' (' + windowName(worst.windowMinutes) + ')' : '') + (worst.resetsAt ? tr(' · รีเซ็ต ') + new Date(worst.resetsAt).toLocaleString(localeTag(), { dateStyle: 'short', timeStyle: 'short' }) : '')),
+      h('button', { type: 'button', class: 'ghost quotaClose', title: tr('ปิด'), 'aria-label': tr('ปิด'), onclick: () => quotaSeen(level) }, '✕'))
+    if (st.quotaPillFor !== level) {
+      st.quotaPillFor = level
+      clearTimeout(st.quotaPillTimer)
+      st.quotaPillTimer = setTimeout(() => quotaSeen(level), QUOTA_PILL_MS)
+    }
   } else if (warn) {
     b.hidden = false
     b.className = 'banner'
@@ -516,7 +544,15 @@ function renderBanner () {
 // ---------- render ----------
 function render () {
   const snap = st.snap
-  $('host').textContent = (snap.host || '') + (snap.version ? ' · v' + snap.version : '')
+  // The machine name may shrink to "S…" (its tooltip has it whole); the
+  // version is a chip of its own that never does (owner, 2026-12-09).
+  const hostKey = (snap.host || '') + '|' + (snap.version || '')
+  if ($('host').dataset.key !== hostKey) {
+    $('host').dataset.key = hostKey
+    $('host').replaceChildren(
+      h('span', { class: 'hostName', title: snap.host || '' }, snap.host || ''),
+      snap.version ? h('span', { class: 'verChip' }, 'v' + snap.version) : '')
+  }
   const live = snap.sessions.filter(x => x.live)
   const reach = live.filter(x => x.dispatchVia).length
   const hs = st.house ? { name: tr('บ้าน Agent'), sub: live.length + tr(' agent บนเครื่องนี้') } : null
@@ -6774,7 +6810,7 @@ async function renderTasks () {
     const mine = pg.items.filter(t => t.status === s)
     return h('div', { class: 'tcol' },
       h('div', { class: 'tcolHead' }, taskPill(s), h('span', { class: 'tcount' }, String(matched.filter(t => t.status === s).length))),
-      mine.length ? mine.map(taskCard) : h('div', { class: 'tnone' }, '—'))
+      mine.length ? mine.map(taskCard) : h('div', { class: 'tnone' }, tr('ไม่มีงาน')))
   })
   const lane = pg.items.filter(t => laneStatuses.includes(t.status))
   // replaceChildren, unlike h(), would print a null as the text "null".
@@ -6782,11 +6818,11 @@ async function renderTasks () {
     head,
     st.taskFormOpen ? st.taskForm : null,
     tasks.length ? null : h('div', { class: 'tasksEmpty' }, tr('ยังไม่มีงาน — กด + งานใหม่ เพื่อสร้างงานแรก')),
-    tasks.length ? filters : null,
-    tasks.length ? pager : null,
+    // one toolbar: what to show on the left, which page on the right
+    tasks.length ? h('div', { class: 'tasksToolbar' }, filters, pager) : null,
     tasks.length && !matched.length ? h('div', { class: 'tasksEmpty' }, tr('ไม่มีงานในตัวกรองนี้')) : null,
     h('div', { class: 'tboard' }, cols),
-    lane.length ? h('div', { class: 'tlane' }, h('div', { class: 'tcolHead' }, tr('ติดขัด / ล้มเหลว / ยกเลิก')), h('div', { class: 'tlaneCards' }, lane.map(t => h('div', { class: 'tlaneItem' },
+    lane.length ? h('div', { class: 'tlane' }, h('h3', { class: 'tlaneHead' }, tr('ติดขัด / ล้มเหลว / ยกเลิก'), h('span', { class: 'tcount' }, String(lane.length))), h('div', { class: 'tlaneCards' }, lane.map(t => h('div', { class: 'tlaneItem' },
       taskCard(t),
       t.status === 'cancelled' ? h('button', { type: 'button', class: 'warn tdelBadge', onclick: () => deleteTask(t) }, tr('ลบงาน')) : null)))) : null,
     st.taskDetailData ? taskDetail(st.taskDetailData) : null

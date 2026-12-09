@@ -3,6 +3,14 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.28.1 (2026-12-09)
+
+- fix(web): the top bar's version is a chip of its own ("v1.28.1") beside the machine name (owner, 2026-12-09: on a 2000px desktop the name and the version were cut to "S…"). The name shrinks and keeps its full text as a tooltip; the chip never shrinks. At 1320px and below, where the top bar's buttons already fill the row, both step aside as the name did before, rather than show half a chip.
+- fix(web): the List and the task board start under the top bar. Both kept the village heading's 72px inset after that heading was hidden, which left an empty dark block (~90px) above "Agent ที่ออนไลน์".
+- feat(web): the quota pill warns, then goes (owner, 2026-12-09). It floats under the top bar instead of taking a row of the page, has a ✕, and hides by itself after 8 seconds. It stays gone until the level changes: another mode (`critical` → `reserve`), another window or a reset (remembered per provider, window, mode and reset in `localStorage` `aiagentQuotaSeen`). The top bar's Quota badge is the number that is always there. The rule is unchanged and the same on every page: the pill shows from `critical`, i.e. 30% or less left; the owner's 73% weekly reading is 27% left, which is why it showed.
+- fix(web): the session header keeps the 48px avatar (v1.28.0 shrank it to 36px) and stays one row on a wide pane (about 48px tall).
+- feat(web): the task board in clear sections: a heading row, one toolbar (filters on the left, pages on the right), the status columns as cards like the List's (they wrap to two or three a row on a tablet instead of squeezing to 128px), and the blocked / failed / cancelled lane with a heading and its count. An empty column says "ไม่มีงาน" (Thai, English, Japanese, Russian) instead of "—". The cards are one size (148px, was 128px, which cut a third line). No action or data changed.
+
 ## v1.28.0 (2026-12-09)
 
 - feat(send): every other way a message reaches an agent has the same delivery status as a chat message (owner, 2026-12-09): a review answer ("ส่งให้ agent"), work one session hands another (aiagent MCP `delegate`, and a worker's answer passed back), a message to a workspace (`POST /messages`) and the brief the service types into the PM session. All go through one send path (`sendTracked`, sent.go): a busy session gets it from the outbox as `queued` (with its place), otherwise `sending` → `delivered` → `started` from the transcript; `failed`, `unknown`, `cancelled` as before. Each is a record of the session it reached, so `GET /sessions/:id/sent`, `/snapshot` `sent`, the `sent` event, edit and cancel while queued, and "send again" work for it as for a chat message.
