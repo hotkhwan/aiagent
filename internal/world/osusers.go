@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -240,8 +241,9 @@ func (s *Service) instance(ctx context.Context, name string) mateEntry {
 	defer cancel()
 	var env struct {
 		Details struct {
-			Sessions []Session `json:"sessions"`
-			Quotas   []Quota   `json:"quotas"`
+			Sessions   []Session   `json:"sessions"`
+			Quotas     []Quota     `json:"quotas"`
+			Workspaces []Workspace `json:"workspaces"`
 		} `json:"details"`
 	}
 	status, _, b, err := s.OSUsers.do(ctx, name, "GET", apiPrefix+"/snapshot", "", nil)
@@ -266,9 +268,9 @@ func (s *Service) instance(ctx context.Context, name string) mateEntry {
 			s.mates.m[name] = old
 			return old
 		}
-		env.Details.Sessions, env.Details.Quotas = nil, nil
+		env.Details.Sessions, env.Details.Quotas, env.Details.Workspaces = nil, nil, nil
 	}
-	e := mateEntry{at: now, down: !ok, sessions: env.Details.Sessions, quotas: env.Details.Quotas}
+	e := mateEntry{at: now, down: !ok, sessions: env.Details.Sessions, quotas: env.Details.Quotas, workspaces: env.Details.Workspaces}
 	if ok {
 		e.good = now
 	}
@@ -284,11 +286,38 @@ const (
 )
 
 type mateEntry struct {
-	at       time.Time
-	good     time.Time // when this list was last read from the room
-	down     bool      // the last read failed (logged once, not every read)
-	sessions []Session
-	quotas   []Quota
+	at         time.Time
+	good       time.Time // when this list was last read from the room
+	down       bool      // the last read failed (logged once, not every read)
+	sessions   []Session
+	quotas     []Quota
+	workspaces []Workspace
+}
+
+// roomWorkspaces lists every room's workspaces but skip's, by room name, for
+// an admin's new-session form. The rooms are the token store's, never what
+// an instance claims; a session is then opened by the room itself.
+func (s *Service) roomWorkspaces(ctx context.Context, skip string) []RoomWorkspace {
+	st, err := s.Store.Load()
+	if err != nil {
+		return nil
+	}
+	rooms := []string{}
+	for _, u := range st.Users {
+		if u.OSUser != "" && u.Hash != "" && u.OSUser != skip && !slices.Contains(rooms, u.OSUser) {
+			rooms = append(rooms, u.OSUser)
+		}
+	}
+	slices.Sort(rooms)
+	var out []RoomWorkspace
+	for _, room := range rooms {
+		for _, w := range s.instance(ctx, room).workspaces {
+			if w.Name != "" {
+				out = append(out, RoomWorkspace{Room: room, Name: w.Name, Dir: w.Dir, DirExists: w.DirExists})
+			}
+		}
+	}
+	return out
 }
 
 type mateCache struct {
@@ -478,7 +507,8 @@ func (s *Service) withMachine(ctx context.Context, who Identity, home string, b 
 	if json.Unmarshal(b, &env) != nil || env.Details == nil || json.Unmarshal(env.Details["sessions"], &own) != nil {
 		return b
 	}
-	for _, ss := range s.snapshotFor(ctx, who).Sessions {
+	machine := s.snapshotFor(ctx, who)
+	for _, ss := range machine.Sessions {
 		if ss.Owner == home && ss.Room == home {
 			continue // its own room's, listed already
 		}
@@ -491,6 +521,17 @@ func (s *Service) withMachine(ctx context.Context, who Identity, home string, b 
 		return b
 	}
 	env.Details["sessions"] = j
+	// the other rooms' workspaces, for its new-session form; its own room's
+	// are its workspaces already
+	others := []RoomWorkspace{}
+	for _, w := range machine.RoomWorkspaces {
+		if w.Room != home {
+			others = append(others, w)
+		}
+	}
+	if j, err := json.Marshal(others); err == nil {
+		env.Details["roomWorkspaces"] = j
+	}
 	out, err := json.Marshal(env)
 	if err != nil {
 		return b
