@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.30.1
+
+- feat(skills): six more shipped default skills in `packaging/skills`, all short, on demand and CLI-neutral (Claude Code, Codex, Antigravity): `tdd-loop` and `diagnose-bug` (adapted from mattpocock/skills v1.3.1, MIT; `NOTICE` kept in each folder), and original `self-review`, `security-check`, `safe-git`, `check-frontend`. `docs/CONTEXT_STANDARD.md` lists them and states the license rule for copying a skill. packaging (hand-install on existing hosts): run `install-skills.sh` (installs the missing ones), then `aiagent-room-share.service` once.
+
 ## v1.30.0 (2026-12-09)
 
 - feat(reviews): a new review page replaces the earlier rounds of the same work, so the owner rechecks once (owner, 2026-12-09: several rounds of changes each left an open page). A page filed from the same session for the same repo and branch (`aiagent review --repo`) takes the place of every earlier one that is still open or was answered "needs fix": an open one gets status `superseded` (out of the pending list, the counts and push; still readable; a decision on it is refused with 409 naming the newer page), and the newest page lists the rounds and what they asked to fix. `aiagent review --replaces <id>[,<id>]` names pages the rule would not match (same home only); `--new` replaces nothing. An approved page ends its work. The link is kept in the service's own record (`review-decisions`), never taken from the page's file.
