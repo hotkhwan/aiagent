@@ -33,7 +33,7 @@ type Review struct {
 	Runtime   string     `json:"runtime,omitempty"` // claudeCode | codexCli
 	Cwd       string     `json:"cwd,omitempty"`
 	CreatedAt time.Time  `json:"createdAt"`
-	Status    string     `json:"status"` // open | approved | revise
+	Status    string     `json:"status"` // open | approved | revise | superseded
 	Note      string     `json:"note,omitempty"`
 	DecidedAt *time.Time `json:"decidedAt,omitempty"`
 	// SentAt/SentVia/Delivery record an answer typed into the session: the
@@ -50,8 +50,38 @@ type Review struct {
 	Owner string `json:"owner,omitempty"`
 	// Code is the commit the page describes, when the agent named its checkout.
 	Code *ReviewCode `json:"code,omitempty"`
-	home string
+	// Replaces and New are what the agent asked when it filed the page
+	// (`--replaces ID`, `--new`); see linkRounds.
+	Replaces []string `json:"replaces,omitempty"`
+	New      bool     `json:"new,omitempty"`
+	// SupersededBy is the newest page of the same work, on a page it
+	// replaced; Supersedes lists the earlier rounds on that newest page,
+	// oldest first, and Carried what those rounds asked to fix.
+	SupersededBy string          `json:"supersededBy,omitempty"`
+	Supersedes   []string        `json:"supersedes,omitempty"`
+	Carried      []ReviewCarried `json:"carried,omitempty"`
+	fixes        []ReviewItem
+	home         string
 }
+
+// ReviewLink is how a new page relates to the earlier ones: Replaces names
+// pages it stands in for besides those of the same session, repo and branch;
+// New keeps every earlier page as it is.
+type ReviewLink struct {
+	Replaces []string
+	New      bool
+}
+
+// ReviewCarried is one thing an earlier round asked to fix, shown on the page
+// that replaced it. Item is empty for a note on the whole page.
+type ReviewCarried struct {
+	ReviewID    string `json:"reviewId"`
+	ReviewTitle string `json:"reviewTitle"`
+	Item        string `json:"item,omitempty"`
+	Note        string `json:"note"`
+}
+
+const reviewMaxReplaces = 20
 
 const (
 	reviewDir      = "aiagent-reviews"
@@ -69,6 +99,11 @@ func reviewPath(home, id, ext string) string {
 // FileReview stores page under home and returns its record. Called by the
 // CLI as the agent's own user.
 func FileReview(home, title, summary, sessionID, runtime, cwd string, code *ReviewCode, page []byte, now time.Time) (*Review, error) {
+	return FileReviewLinked(home, title, summary, sessionID, runtime, cwd, code, ReviewLink{}, page, now)
+}
+
+// FileReviewLinked is FileReview with the agent's --replaces and --new.
+func FileReviewLinked(home, title, summary, sessionID, runtime, cwd string, code *ReviewCode, link ReviewLink, page []byte, now time.Time) (*Review, error) {
 	title = strings.TrimSpace(title)
 	if title == "" {
 		return nil, fmt.Errorf("--title is required")
@@ -89,6 +124,12 @@ func FileReview(home, title, summary, sessionID, runtime, cwd string, code *Revi
 		Status:    "open",
 		Size:      int64(len(page)),
 		Code:      cleanReviewCode(home, code),
+		New:       link.New,
+	}
+	for _, id := range link.Replaces {
+		if reviewIDRE.MatchString(id) && len(r.Replaces) < reviewMaxReplaces {
+			r.Replaces = append(r.Replaces, id)
+		}
 	}
 	dir := filepath.Join(home, ".claude", reviewDir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -124,6 +165,11 @@ type reviewAnswer struct {
 	SentVia   string     `json:"sentVia,omitempty"`
 	Delivery  string     `json:"delivery,omitempty"`
 	Reply     string     `json:"reply,omitempty"`
+	// SupersededBy: the later page of the same work that took this one's
+	// place (status superseded when it was still open). Fixes: the sections
+	// the answer asked to fix, carried to that later page.
+	SupersededBy string       `json:"supersededBy,omitempty"`
+	Fixes        []ReviewItem `json:"fixes,omitempty"`
 }
 
 const reviewSaveCode = "AIAGENT_REVIEW_SAVE"
@@ -139,9 +185,13 @@ func (c *Collector) loadReviewState(r *Review) {
 		return
 	}
 	var st reviewAnswer
-	if json.Unmarshal(b, &st) != nil || (st.Status != "open" && st.Status != "approved" && st.Status != "revise") {
+	if json.Unmarshal(b, &st) != nil || (st.Status != "open" && st.Status != "approved" && st.Status != "revise" && st.Status != "superseded") {
 		return
 	}
+	if st.SupersededBy != "" && !reviewIDRE.MatchString(st.SupersededBy) {
+		return
+	}
+	r.SupersededBy, r.fixes = st.SupersededBy, st.Fixes
 	r.Status, r.Note, r.DecidedAt = st.Status, st.Note, st.DecidedAt
 	r.SentAt, r.SentVia, r.Delivery, r.Reply = st.SentAt, st.SentVia, st.Delivery, st.Reply
 }
@@ -166,6 +216,7 @@ func (c *Collector) saveReviewState(r *Review) error {
 	b, _ := json.MarshalIndent(reviewAnswer{
 		Status: r.Status, Note: r.Note, DecidedAt: r.DecidedAt,
 		SentAt: r.SentAt, SentVia: r.SentVia, Delivery: r.Delivery, Reply: r.Reply,
+		SupersededBy: r.SupersededBy, Fixes: r.fixes,
 	}, "", "  ")
 	if err := writeFileAtomic(c.reviewStatePath(r.ID), append(b, '\n'), 0o600); err != nil {
 		return reviewSaveError(err)
@@ -185,6 +236,7 @@ func (c *Collector) Reviews() []Review {
 	now := c.now()
 	var out []Review
 	for _, h := range c.homes() {
+		first := len(out)
 		metas, _ := filepath.Glob(filepath.Join(h, ".claude", reviewDir, "r*.json"))
 		for _, m := range metas {
 			b, err := os.ReadFile(m)
@@ -195,6 +247,8 @@ func (c *Collector) Reviews() []Review {
 			if json.Unmarshal(b, &r) != nil || !reviewIDRE.MatchString(r.ID) {
 				continue
 			}
+			// only the service says what replaced a page, never the page's own file
+			r.SupersededBy, r.Supersedes, r.Carried = "", nil, nil
 			c.loadReviewState(&r)
 			if r.Status != "open" && r.DecidedAt != nil && now.Sub(*r.DecidedAt) > reviewKeep {
 				if err := os.Remove(m); err == nil || errors.Is(err, os.ErrNotExist) {
@@ -206,9 +260,113 @@ func (c *Collector) Reviews() []Review {
 			r.home = h
 			out = append(out, r)
 		}
+		c.linkRounds(out[first:])
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
 	return out
+}
+
+// reviewWork is what makes two pages rounds of the same work: the session
+// that filed them and the checkout and branch they describe. A page with no
+// session or no branch is its own work.
+func reviewWork(r *Review) string {
+	if r.SessionID == "" || r.Code == nil || r.Code.Repo == "" || r.Code.Branch == "" {
+		return ""
+	}
+	return r.SessionID + "\x00" + r.Code.Repo + "\x00" + r.Code.Branch
+}
+
+// linkRounds joins the pages of one home that are rounds of the same work
+// (owner, 2026-12-09: several rounds each left an open page to recheck). A
+// later page takes the place of every earlier one of its work, and of those
+// it names (--replaces), that is still open or was answered "needs fix": an
+// open one becomes superseded, out of what waits for the owner; both point to
+// the newest page (SupersededBy), which lists them (Supersedes) and what they
+// asked to fix (Carried). An approved page ends its work and a page filed
+// with --new replaces nothing. The link is kept in the service's record, so
+// it holds after the newer page is answered or gone.
+func (c *Collector) linkRounds(rs []Review) {
+	if len(rs) < 2 {
+		return
+	}
+	idx := make([]int, len(rs))
+	for i := range idx {
+		idx[i] = i
+	}
+	sort.SliceStable(idx, func(a, b int) bool { return rs[idx[a]].CreatedAt.Before(rs[idx[b]].CreatedAt) })
+	byID := make(map[string]*Review, len(rs))
+	for i := range rs {
+		byID[rs[i].ID] = &rs[i]
+	}
+	for n, ni := range idx {
+		nr := &rs[ni]
+		if nr.New {
+			continue
+		}
+		work := reviewWork(nr)
+		for _, oi := range idx[:n] {
+			o := &rs[oi]
+			if o.SupersededBy != "" || (o.Status != "open" && o.Status != "revise") || !o.CreatedAt.Before(nr.CreatedAt) {
+				continue
+			}
+			named := false
+			for _, id := range nr.Replaces {
+				named = named || id == o.ID
+			}
+			if !named && (work == "" || reviewWork(o) != work) {
+				continue
+			}
+			o.SupersededBy = nr.ID
+		}
+	}
+	for _, i := range idx {
+		r := &rs[i]
+		if r.SupersededBy == "" {
+			continue
+		}
+		direct := r.SupersededBy
+		if r.Status == "open" {
+			at := c.now().UTC()
+			if by := byID[direct]; by != nil {
+				at = by.CreatedAt
+			}
+			r.Status, r.DecidedAt = "superseded", &at
+		}
+		if c.reviewLinkSaved(r.ID) != direct+" "+r.Status {
+			if err := c.saveReviewState(r); err != nil {
+				log.Printf("reviews: could not record that %s replaced %s: %v", direct, r.ID, err)
+			}
+		}
+		// the newest page of the chain
+		last := byID[direct]
+		for hops := 0; last != nil && last.SupersededBy != "" && hops < len(rs); hops++ {
+			last = byID[last.SupersededBy]
+		}
+		if last == nil {
+			continue
+		}
+		r.SupersededBy = last.ID
+		last.Supersedes = append(last.Supersedes, r.ID)
+		if r.Status != "revise" {
+			continue
+		}
+		for _, it := range r.fixes {
+			last.Carried = append(last.Carried, ReviewCarried{ReviewID: r.ID, ReviewTitle: r.Title, Item: it.Title, Note: it.Note})
+		}
+		if r.Note != "" {
+			last.Carried = append(last.Carried, ReviewCarried{ReviewID: r.ID, ReviewTitle: r.Title, Note: r.Note})
+		}
+	}
+}
+
+// reviewLinkSaved is the link the service's record of id holds now.
+func (c *Collector) reviewLinkSaved(id string) string {
+	var st reviewAnswer
+	b, err := os.ReadFile(c.reviewStatePath(id))
+	if err != nil || json.Unmarshal(b, &st) != nil {
+		return ""
+	}
+	return st.SupersededBy + " " + st.Status
 }
 
 func (c *Collector) review(id string) (*Review, error) {
@@ -258,6 +416,14 @@ type ReviewItem struct {
 
 const reviewMaxItems = 50
 
+// reviewItemTitle is section i's title as the reply and the record show it.
+func reviewItemTitle(title string, i int) string {
+	if title = truncateRunes(Redact(strings.TrimSpace(title)), 200); title == "" {
+		return fmt.Sprintf("ข้อ %d", i+1)
+	}
+	return title
+}
+
 // composeItems turns per-section verdicts into the decision and the reply the
 // agent gets. Any revise makes the whole answer a revise.
 func composeItems(r *Review, items []ReviewItem, note string) (string, string, error) {
@@ -267,10 +433,7 @@ func composeItems(r *Review, items []ReviewItem, note string) (string, string, e
 	decision := "approve"
 	lines := make([]string, 0, len(items))
 	for i, it := range items {
-		title := truncateRunes(Redact(strings.TrimSpace(it.Title)), 200)
-		if title == "" {
-			title = fmt.Sprintf("ข้อ %d", i+1)
-		}
+		title := reviewItemTitle(it.Title, i)
 		n := strings.TrimSpace(it.Note)
 		if len(n) > 4000 {
 			return "", "", &APIError{400, "AIAGENT_NOTE_TOO_LONG", "หมายเหตุยาวเกินไป"}
@@ -364,6 +527,9 @@ func (c *Collector) DecideReview(ctx context.Context, id, decision, note string,
 		}
 		reply = ReviewReply(r, decision, note)
 	}
+	if r.Status == "superseded" {
+		return "", nil, ErrConflict("งานรีวิวนี้ถูกแทนที่ด้วย " + r.SupersededBy + " แล้ว ให้ตรวจหน้านั้นแทน")
+	}
 	if r.Status != "open" {
 		// already answered: never type the reply into the session twice;
 		// copying it again is fine and changes nothing
@@ -393,6 +559,12 @@ func (c *Collector) DecideReview(ctx context.Context, id, decision, note string,
 	}
 	r.Status = map[string]string{"approve": "approved", "revise": "revise"}[decision]
 	r.Note, r.DecidedAt = truncateRunes(note, 4000), &now
+	r.fixes = nil
+	for i, it := range items {
+		if it.Verdict == "revise" {
+			r.fixes = append(r.fixes, ReviewItem{Title: reviewItemTitle(it.Title, i), Verdict: "revise", Note: strings.TrimSpace(it.Note)})
+		}
+	}
 	if err := c.saveReviewState(r); err != nil {
 		return "", nil, sentButUnsaved(sent, err)
 	}
@@ -461,7 +633,7 @@ func (c *Collector) reopenReview(id string) {
 	if err != nil || r.Status == "open" || r.SentVia != "queued" {
 		return
 	}
-	r.Status, r.DecidedAt, r.SentAt, r.SentVia, r.Delivery, r.Reply = "open", nil, nil, "", "", ""
+	r.Status, r.DecidedAt, r.SentAt, r.SentVia, r.Delivery, r.Reply, r.fixes = "open", nil, nil, "", "", "", nil
 	if err := c.saveReviewState(r); err != nil {
 		log.Printf("reviews: could not open %s again: %v", id, err)
 	}

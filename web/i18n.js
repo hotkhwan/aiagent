@@ -358,6 +358,13 @@ var EN = {
   ' · ห้องทดสอบ': ' · test room',
   'ยังไม่มีหน้าตรวจงาน — ให้ agent สร้างหน้า HTML สรุปงานแล้วรัน: aiagent review --title "…" page.html':
     'No review page yet — have the agent write an HTML summary and run: aiagent review --title "…" page.html',
+  'แทนที่ด้วย ': 'Replaced by ',
+  'ถูกแทนที่แล้ว': 'Replaced',
+  'รวมรอบก่อนหน้า {n} รอบ': 'Includes {n} earlier round(s)',
+  'สิ่งที่ขอแก้ในรอบก่อน (ตรวจว่าแก้ครบ)': 'Asked in earlier rounds (check each is fixed)',
+  'หน้านี้ถูกแทนที่ด้วยหน้าใหม่แล้ว — ตรวจหน้าล่าสุดแทน': 'This page was replaced by a newer one — review the latest page instead',
+  ' (ร่างที่ยังไม่ได้ส่ง)': ' (draft, not sent)',
+  'ทั้งหน้า': 'Whole page',
   'ตรวจแล้วล่าสุด': 'Last reviewed',
   '🧪 ตรวจงาน · ': '🧪 Review · ',
   'เปิดหน้าตรวจไม่ได้: ': 'Cannot open the review page: ',

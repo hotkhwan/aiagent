@@ -830,6 +830,14 @@ body:not([data-phase="night"]) .focusHint { color: #2C3654 }
 .revItem.approved { border-left-color: var(--brand); opacity: .8 }
 .revItem.revise { border-left-color: var(--amber); opacity: .85 }
 .revItem small { color: var(--muted); font-size: 12px }
+.revItem.superseded { border-left-color: var(--muted); opacity: .7 }
+.revBadge { align-self: flex-start; padding: 1px 8px; border-radius: 999px; font-size: 11px; background: rgba(255,255,255,.1); color: var(--muted) }
+.revBadge.merged { color: var(--amber) }
+.revRounds { border: 1px solid var(--amber); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; font-size: 13px }
+.revRounds ul { margin: 0; padding-left: 18px }
+.revRounds .revCarried { list-style: none; padding-left: 0 }
+.revRounds .revLink { padding: 0; text-decoration: underline; text-align: left }
+.revRounds small { color: var(--muted) }
 .revItem p { margin: 2px 0 0; font-size: 13px; color: #C9D2EE; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
 .reviewDlg { width: min(1400px, 96vw); max-width: 96vw }
 .reviewWrap { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; height: min(78vh, 900px) }

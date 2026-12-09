@@ -58,7 +58,7 @@ const usage = `aiagent — a village view of the AI coding agents running on thi
                             the task and evidence records shown on the
                             Dashboard, written on this machine (no token, no network;
                             JSON on stdin; audited). "aiagent records" for help
-  aiagent review --title "..." [--summary "..."] [--session ID] [--repo DIR] page.html
+  aiagent review --title "..." [--summary "..."] [--session ID] [--repo DIR] [--replaces ID | --new] page.html
                             file an HTML page for the operator to review (aiagent adds
                             the verdict buttons and saves the verdicts itself: do not add
                             your own save / copy-result / restore-code panels to the page)
@@ -555,8 +555,11 @@ func review(args []string) {
 	summary := fs.String("summary", "", "short summary shown in the list")
 	session := fs.String("session", "", "session id (default: $CLAUDE_CODE_SESSION_ID or $CODEX_SESSION_ID)")
 	repo := fs.String("repo", "", "the git checkout the page is about; its last commit is shown as a diff (default: the working directory, when it is a checkout)")
+	replaces := fs.String("replaces", "", "review id(s), comma separated, that this page takes the place of, besides the open pages of the same session, repo and branch")
+	standalone := fs.Bool("new", false, "keep the earlier pages of the same session, repo and branch open; this page replaces none")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, `usage: aiagent review --title "..." [--summary "..."] [--session ID] [--repo DIR] page.html`)
+		fmt.Fprintln(os.Stderr, `usage: aiagent review --title "..." [--summary "..."] [--session ID] [--repo DIR] [--replaces ID | --new] page.html`)
+		fmt.Fprintln(os.Stderr, "A page for the same session, repo and branch as earlier open pages replaces them: the reviewer rechecks once and sees what the earlier rounds asked to fix.")
 		fmt.Fprintln(os.Stderr, "aiagent adds the verdict buttons and saves review verdicts automatically; do not add your own save / copy-result / restore-code panels to a review page.")
 		fmt.Fprintln(os.Stderr, "To enlarge a picture use an in-page overlay (position:fixed; inset:0; closed by ✕ and Esc), not the Fullscreen API, which an iPhone does not have.")
 		fs.PrintDefaults()
@@ -584,12 +587,21 @@ func review(args []string) {
 	home, _ := os.UserHomeDir()
 	cwd, _ := os.Getwd()
 	code := reviewCode(*repo, cwd)
+	link := world.ReviewLink{New: *standalone}
+	for _, id := range strings.Split(*replaces, ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			link.Replaces = append(link.Replaces, id)
+		}
+	}
+	if link.New && len(link.Replaces) > 0 {
+		log.Fatal("review: --new and --replaces cannot be used together")
+	}
 	id := ""
-	r, err := world.FileReview(home, *title, *summary, sid, runtime, cwd, code, page, time.Now())
+	r, err := world.FileReviewLinked(home, *title, *summary, sid, runtime, cwd, code, link, page, time.Now())
 	if err != nil && spoolable(err) {
 		// Inside Claude Code's command sandbox ~/.claude is read-only. The
 		// room's own instance files the page from the work folder instead.
-		id, err = spoolReview(home, world.SpoolRequest{Title: *title, Summary: *summary, SessionID: sid, Runtime: runtime, Cwd: cwd, Code: code, Page: page})
+		id, err = spoolReview(home, world.SpoolRequest{Title: *title, Summary: *summary, SessionID: sid, Runtime: runtime, Cwd: cwd, Code: code, Replaces: link.Replaces, New: link.New, Page: page})
 	}
 	if err != nil {
 		log.Fatalf("review: %v", err)
