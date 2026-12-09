@@ -3,6 +3,7 @@ package world
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -312,5 +313,108 @@ func TestEditOfAQueuedMessageIsCheckedLikeASend(t *testing.T) {
 	}
 	if got := e.svc.PendingFor(outboxSession); len(got) != 1 || got[0].Message != "ร่างแรก" {
 		t.Fatalf("the queued text changed: %v", got)
+	}
+}
+
+// codexSentEnv is a live Codex session (cx-1) whose rollout has one old
+// turn. Codex writes no queue line, so a typed message shows nothing until
+// the agent takes it as a user turn.
+func codexSentEnv(t *testing.T) (*env, string, string) {
+	t.Helper()
+	e := newEnv(t)
+	tok, _ := e.store.Enable("test")
+	roll := filepath.Join(e.home, ".codex", "sessions", "2026", "11", "04", "rollout-x.jsonl")
+	writeFile(t, roll, strings.Join([]string{
+		`{"timestamp":"2026-11-04T03:00:00Z","type":"session_meta","payload":{"id":"cx-1","cwd":"/home/dev/api","timestamp":"2026-11-04T03:00:00Z"}}`,
+		codexTurn("2026-11-04T03:01:00Z", "assistant", "พร้อม"),
+	}, "\n")+"\n")
+	if err := os.MkdirAll(filepath.Join(e.proc, "777", "fd"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(roll, filepath.Join(e.proc, "777", "fd", "9")); err != nil {
+		t.Fatal(err)
+	}
+	return e, tok, roll
+}
+
+func codexTurn(ts, role, text string) string {
+	kind := "input_text"
+	if role == "assistant" {
+		kind = "output_text"
+	}
+	return `{"timestamp":"` + ts + `","type":"response_item","payload":{"type":"message","role":"` + role + `","content":[{"type":"` + kind + `","text":"` + text + `"}]}}`
+}
+
+// typedSent records a message typed into sid at at, still sending.
+func typedSent(e *env, id, sid, text string, at time.Time) {
+	typed := at
+	e.svc.recordSent(sentRecord{ID: id, SessionID: sid, Text: text, SentAt: at, Status: SentSending, TypedAt: &typed}, at)
+}
+
+func sentByID(t *testing.T, e *env, tok, sid, id string) map[string]any {
+	t.Helper()
+	code, m, _ := e.do(t, "GET", apiPrefix+"/sessions/"+sid+"/sent", tok, "")
+	if code != 200 {
+		t.Fatalf("list: %d %v", code, m)
+	}
+	for _, x := range m["details"].(map[string]any)["messages"].([]any) {
+		if mm := x.(map[string]any); mm["id"] == id {
+			return mm
+		}
+	}
+	t.Fatalf("message %s not listed: %v", id, m)
+	return nil
+}
+
+// A message typed into Codex, which logs no queue line, is "unknown" (it may
+// well have arrived) after 30 minutes with no turn showing it, never failed;
+// a later turn still moves it to started.
+func TestCodexMessageWithNoEvidenceBecomesUnknownThenStarted(t *testing.T) {
+	e, tok, roll := codexSentEnv(t)
+	typedAt := e.now
+	id := "m20261104-102000-0123456789ab"
+	typedSent(e, id, "cx-1", "รันเทสให้หน่อย", typedAt)
+
+	e.svc.RefreshSent(context.Background(), typedAt.Add(29*time.Minute))
+	if got := sentByID(t, e, tok, "cx-1", id)["status"]; got != SentSending {
+		t.Fatalf("at 29 min: %v", got)
+	}
+
+	e.svc.RefreshSent(context.Background(), typedAt.Add(30*time.Minute))
+	got := sentByID(t, e, tok, "cx-1", id)
+	if got["status"] != SentUnknown || got["canCancel"] != true || got["canEdit"] != false {
+		t.Fatalf("at 30 min: %v", got)
+	}
+
+	appendLines(t, roll, codexTurn(typedAt.Add(40*time.Minute).UTC().Format(time.RFC3339), "user", "รันเทสให้หน่อย"))
+	e.svc.RefreshSent(context.Background(), typedAt.Add(41*time.Minute))
+	if got := sentByID(t, e, tok, "cx-1", id)["status"]; got != SentStarted {
+		t.Fatalf("after the agent took it: %v", got)
+	}
+}
+
+// Clearing an unknown message ends it as cancelled.
+func TestUnknownMessageCanBeCleared(t *testing.T) {
+	e, tok, _ := codexSentEnv(t)
+	id := "m20261104-102000-0123456789ac"
+	typedSent(e, id, "cx-1", "ข้อความหาย", e.now)
+	e.svc.RefreshSent(context.Background(), e.now.Add(31*time.Minute))
+	e.svc.mu.Lock()
+	e.svc.lastWrite, e.svc.userWrites = time.Time{}, nil
+	e.svc.mu.Unlock()
+	code, m, _ := e.do(t, "POST", apiPrefix+"/sessions/cx-1/sent/"+id+"/cancel", tok, `{}`)
+	if code != 200 || m["details"].(map[string]any)["message"].(map[string]any)["status"] != SentCancelled {
+		t.Fatalf("clear unknown: %d %v", code, m)
+	}
+}
+
+// Claude Code logs its queue, so a message with no evidence stays sending.
+func TestClaudeMessageWithNoEvidenceStaysSending(t *testing.T) {
+	e, tok := sentEnv(t)
+	id := "m20261104-102000-0123456789ad"
+	typedSent(e, id, outboxSession, "ยังไม่เห็น", e.now)
+	e.svc.RefreshSent(context.Background(), e.now.Add(2*time.Hour))
+	if got := sentStatus(t, e, tok, id)["status"]; got != SentSending {
+		t.Fatalf("claude after 2 h: %v", got)
 	}
 }

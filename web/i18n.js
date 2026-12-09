@@ -1415,6 +1415,7 @@ var EN = {
   'ใช้กับ Codex session ใหม่ที่ aiagent เปิด — session ที่รันอยู่ยังใช้ model เดิม': 'Applies to new Codex sessions aiagent starts — running sessions keep their model',
   ' กับ session ใหม่ที่ aiagent เปิด — session ที่รันอยู่ยังใช้ model เดิม': ' for new sessions aiagent starts — running sessions keep their model',
   'ส่งไม่สำเร็จ': 'Could not send',
+  'ไม่ทราบสถานะ — ข้อความอาจถึงแล้ว': 'Status unknown — it may have arrived',
   'model เริ่มต้น': 'Default model',
   '+ เปิด session': '+ New session',
   'เปิด session ใหม่พร้อม git worktree': 'Open a new session in a git worktree',

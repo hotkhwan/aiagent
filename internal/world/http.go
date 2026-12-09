@@ -97,6 +97,9 @@ type Service struct {
 	Auditor   *audit.Logger
 	// renames types waiting web renames into the CLI (names_deferred.go).
 	renames deferredRenames
+	// sentUnknownAt is when unknown sent messages were last read (sent.go),
+	// under sentMu.
+	sentUnknownAt time.Time
 	// Tasks is the PM's task log; nil means the task routes are absent.
 	Tasks *taskstore.Store
 	// Orch dispatches and follows tasks; nil means dispatch is off.
