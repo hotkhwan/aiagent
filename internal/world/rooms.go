@@ -136,6 +136,9 @@ func (s *Service) roomNames() []string {
 
 func (o *OSUsers) modelPath() string    { return filepath.Join(o.ModelDir, "model") }
 func (o *OSUsers) defaultsPath() string { return filepath.Join(o.ModelDir, "defaults.json") }
+func (o *OSUsers) subagentModelPath() string {
+	return filepath.Join(o.ModelDir, "subagent-model")
+}
 func (o *OSUsers) businessPath() string { return filepath.Join(o.ModelDir, "business.json") }
 func (o *OSUsers) autoApprovePath() string {
 	return filepath.Join(o.ModelDir, "autoapprove")
@@ -158,6 +161,16 @@ func (s *Service) writeRoomModel(model string, defs ModelDefaults) {
 		log.Printf("room model: %v", err)
 	}
 	pol := s.LoadPolicy()
+	// The small tier is what every room's Claude Code uses for its sub-agents
+	// (CLAUDE_CODE_SUBAGENT_MODEL, set by packaging/agent-loop.sh at each
+	// start). A call that names a model overrides it; this is the default.
+	small := pol.Tiers.ClaudeSmall
+	if !modelIDRE.MatchString(small) {
+		small = DefaultClaudeSmallModel
+	}
+	if err := writeFileAtomic(s.OSUsers.subagentModelPath(), []byte(small+"\n"), 0o644); err != nil {
+		log.Printf("room subagent model: %v", err)
+	}
 	if raw, err := json.Marshal(roomDefaults{defs, &pol.Tiers}); err != nil {
 		log.Printf("room defaults: %v", err)
 	} else if err := writeFileAtomic(s.OSUsers.defaultsPath(), append(raw, '\n'), 0o644); err != nil {

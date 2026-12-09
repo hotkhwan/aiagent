@@ -35,11 +35,18 @@ Then, in this order:
 
 ## Subagents
 
-- A subagent runs on the small model unless you say otherwise. Always name the
-  model in the delegation; never let it inherit the session's model silently.
-- Move a subagent up one tier only for a stated reason (it must design, judge
-  or debug, not just collect).
+- In every room, Claude Code starts with `CLAUDE_CODE_SUBAGENT_MODEL` set to
+  the small model, so a subagent runs on it unless the call says otherwise.
+  This is enforced by the launcher, not left to you.
+- Two agents are shared with every room, both on the small model: `finder`
+  (search and read only) and `runner` (run a test, build or command and report
+  the tail). Use them by name (`subagent_type`) for that work.
+- A raised model is your explicit choice: pass `model:` on the Agent call, and
+  only for a stated reason (it must design, judge or debug, not just collect).
+- If the small model fails a task, retry once on the mid model. Do not go
+  straight to the top.
 - One top-model subagent at a time is nearly always enough.
+- In aiagent each helper shows the model it really ran on and its tokens.
 
 ## Drop back after done
 

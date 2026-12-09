@@ -18,6 +18,13 @@ for d in "$room"/skills/*/; do
 	t="$HOME/.claude/skills/$(basename "$d")"
 	[ -e "$t" ] && [ ! -L "$t" ] || ln -sfn "${d%/}" "$t"
 done
+# the shared agent definitions (finder, runner), linked the same way
+mkdir -p "$HOME/.claude/agents"
+for f in "$room"/agents/*.md; do
+	[ -f "$f" ] || continue
+	t="$HOME/.claude/agents/$(basename "$f")"
+	[ -e "$t" ] && [ ! -L "$t" ] || ln -sfn "$f" "$t"
+done
 if [ -f "$room/CLAUDE.md" ] && { [ ! -e "$HOME/.claude/CLAUDE.md" ] || [ -L "$HOME/.claude/CLAUDE.md" ]; }; then
 	ln -sfn "$room/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
 fi
@@ -180,6 +187,16 @@ model() {
 	(LC_ALL=C; [[ "$m" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]]) || m=claude-haiku-5-5
 	printf %s "$m"
 }
+# The small tier is the default model of every sub-agent this room's Claude
+# starts (CLAUDE_CODE_SUBAGENT_MODEL, Claude Code 2.1.x). Read at each start,
+# like model(). A call that names a model (`model:` on the Agent tool) still
+# wins; CLAUDE_CODE_SUBAGENT_MODEL_FORCE is not set, on purpose.
+subagent_model() {
+	local m
+	m=$(head -c 64 /run/aiagent-room/subagent-model 2>/dev/null)
+	(LC_ALL=C; [[ "$m" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]]) || m=claude-haiku-5-5
+	printf %s "$m"
+}
 signed_in() { claude auth status >/dev/null 2>&1; }
 
 # settle: once the CLI is up, put it where a room must be. The CLI does not
@@ -225,6 +242,7 @@ boxtext() {
 }
 while :; do
 	claude_env
+	export CLAUDE_CODE_SUBAGENT_MODEL=$(subagent_model)
 	room_rules
 	rs=$(rules_state)
 	watch_rules "$rs" $$ </dev/null >/dev/null 2>&1 &
