@@ -1198,6 +1198,24 @@ body.listView .stageHead, body.listView .sceneTools { display: none }
 .queued.bad { background: rgba(242,114,127,.1); border-color: rgba(242,114,127,.45) }
 .queued.bad b { color: var(--rose) }
 
+/* each sent message's status (sent.go): under the message, and the queue bar */
+.msg.outgoing { border-style: dashed; opacity: .9 }
+.msg.outgoing.failed { border-color: var(--rose); opacity: 1 }
+.msg .body.plain { white-space: pre-wrap; overflow-wrap: anywhere }
+.sentRow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; font-size: 12px }
+.sentRow small { color: var(--muted) }
+.sentChip { padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line, rgba(255,255,255,.2)); color: var(--muted); white-space: nowrap }
+.sentChip.queued, .sentChip.sending { color: var(--amber) }
+.sentChip.delivered, .sentChip.started { color: var(--mint, #00dc82) }
+.sentChip.failed { color: var(--rose) }
+.queueBar:empty { display: none }
+.queueBar { margin: 8px 0; padding: 6px 10px; border-radius: 12px; background: rgba(245,184,75,.08); border: 1px solid rgba(245,184,75,.35) }
+.queueList { margin: 6px 0 0; padding-left: 20px; display: grid; gap: 6px }
+.queueList li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+.queueList .qText { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.queueList li.editing { display: grid }
+.queueList textarea { width: 100%; box-sizing: border-box }
+
 /* ---------- the session list, which is the home screen ---------- */
 .sCards { display: flex; flex-direction: column; gap: 8px; margin-bottom: 18px }
 .sCard { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; cursor: pointer;

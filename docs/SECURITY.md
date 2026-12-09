@@ -108,11 +108,25 @@ codes and other secrets out of the report; describe how to obtain them instead. 
   character before `/login` changes nothing. A message that starts with a
   path (`/home/x/file`) is refused too: put a word first; the web's
   attachment lines always start with a label. It covers `POST /messages`,
-  `POST /sessions/:id/message` (and what the outbox later types from it) and
+  `POST /sessions/:id/message` (and what the outbox later types from it),
+  `POST /sessions/:id/sent/:mid/edit` (a queued message's new text) and
   the free-text answers of `POST /sessions/:id/answer`. A review answer is
   not checked because the service always begins it with its own fixed line,
   and a session name is typed after `/rename ` on one line. The admin is not
   restricted.
+- **A queued message is changed only by who sent it, or the admin**
+  (`internal/world/sent.go`). Every message sent with
+  `POST /sessions/:id/message` gets an id and a status in `sent.json` (`0600`,
+  24 h): the text and the sender's key (`userKey`, never served). Anyone who
+  may read the session sees its list (`GET /sessions/:id/sent`); a protected
+  session's is not shown to a user, and `/snapshot` carries the statuses
+  without the text. `POST /sessions/:id/sent/:mid/edit` and `/cancel` answer
+  403 `AIAGENT_NOT_SENDER` to anyone but the sender or the admin, and 409
+  `AIAGENT_NOT_QUEUED` once the outbox has begun typing it (the edit is made
+  under the outbox lock, so an edit and the typing never both win). Both are
+  audited (`aiagent.sentEdit`, `aiagent.sentCancel`, text hashed) and limited
+  to one write a second. Inside a room every request arrives with the room's
+  own token, so the room's owner and the root admin are both "the sender".
 - **Protected workspaces are the admin's whole.** A user sees a protected
   session by name and state only, and no workspace, pending message or run
   (agcmd task and its decisions) of a protected workspace at all.
@@ -137,11 +151,14 @@ codes and other secrets out of the report; describe how to obtain them instead. 
 - **Phone notifications** (`internal/world/push.go`) go through a relay
   (`--push-relay`, default `https://aiagent-push.hotkhwan.workers.dev`;
   `--push-relay off` turns them off). Per item the relay receives the
-  device's handle, the kind (`answer` / `waiting` / `review` / `done`), the
+  device's handle, the kind (`answer` / `waiting` / `review` / `done` /
+  `started`), the
   session's or review page's id, the character's look, the session's name or
   the review page's title, and a short `text` (at most 80 characters): the
   agent's question for an `answer` (never its options), or the chat's title for
-  `waiting` / `done` (nothing for a `review`). **That name, title or text can be
+  `waiting` / `done` (nothing for a `review`, nothing for `started`: a message
+  the phone's owner sent while the agent was busy has been picked up; its text
+  never leaves). **That name, title or text can be
   agent-written** (an agent can rename its session, a review page's title is the
   agent's, and it writes its question), so these are the agent text that leaves
   through the relay. The relay operator sees them, and Apple's or Google's push
