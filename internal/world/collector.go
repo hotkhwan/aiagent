@@ -59,6 +59,10 @@ type Collector struct {
 	// where there is none). See claude_account.go.
 	ClaudeEnv      func(string) string
 	ClaudeKeychain func(service, account string) ([]byte, bool)
+	// ClaudeSecurity runs macOS's security tool to put a web sign-in in
+	// that item (claude_keychain.go); nil where there is no keychain.
+	ClaudeSecurity SecurityRunner
+	claudeLoginAt  time.Time // when this service started a Claude sign-in
 	claudeMu       sync.Mutex
 	claudeCur      ClaudeLogin
 	claudeKnown    bool
@@ -137,6 +141,7 @@ func NewCollector() *Collector {
 	}
 	if runtime.GOOS == "darwin" {
 		c.ClaudeKeychain = MacKeychain
+		c.ClaudeSecurity = MacSecurity
 	}
 	if v := os.Getenv("AIAGENT_HOMES"); v != "" {
 		for _, h := range strings.Split(v, ":") {

@@ -480,7 +480,9 @@ var EN = {
   'session ของ Claude Code ใช้: ': 'Claude Code sessions use: ',
   'อีกชุดที่ยังไม่ถูกใช้ (มักเป็น login จากหน้าเว็บ): ': 'Not used (usually the sign-in made on this web page): ',
   'อีเมลด้านบนมาจากการ login ครั้งล่าสุด อาจไม่ใช่บัญชีที่ session ใช้อยู่': 'The email above is from the latest sign-in and may not be the account sessions use',
-  'ให้ Claude Code ใช้ login จากหน้าเว็บโดยไม่ใช้เทอร์มินัล: บน Mac เครื่องนี้ เปิดแอป Keychain Access ค้นหา "Claude Code-credentials" แล้วลบรายการนั้น (บัญชีเดิมจะถูกเอาออกจากเครื่องนี้) Claude Code จะใช้ login ในไฟล์แทน': 'To make Claude Code use the web sign-in without a terminal: on this Mac, open the Keychain Access app, search for "Claude Code-credentials" and delete that item (the old account is removed from this machine). Claude Code then uses the sign-in in the file',
+  'กดปุ่มด้านล่างเพื่อให้ Claude Code ใช้ login จากหน้าเว็บ: login เดิมใน Keychain จะถูกเก็บสำรองเป็น "Claude Code-credentials.aiagent-backup" แล้วแทนที่ด้วย login จากหน้าเว็บ': 'Press the button below to make Claude Code use the web sign-in: the old sign-in in the Keychain is kept as "Claude Code-credentials.aiagent-backup" and replaced by the web sign-in',
+  'ใช้ login จากหน้าเว็บ': 'Use the web sign-in',
+  'สลับเป็น login จากหน้าเว็บแล้ว': 'Switched to the web sign-in',
   'เริ่ม login': 'Start login',
   ' ทุกตัวบนเครื่องนี้จะหยุดใช้งานได้จนกว่าจะ login ใหม่':
     ' on this machine will stop working until the new login finishes',
