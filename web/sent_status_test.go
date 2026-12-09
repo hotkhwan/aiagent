@@ -41,3 +41,22 @@ func TestChatShowsEachSentMessagesStatus(t *testing.T) {
 		t.Error("sendChat must hand a sent message over to its status chip")
 	}
 }
+
+// A message to a CLI that logs no queue line (Codex) ends as "unknown" after
+// 30 minutes (owner, 2026-12-09): it may well have arrived, so the chip says
+// so, and it offers send again and clear like a failed one.
+func TestChatShowsAnUnknownSentMessage(t *testing.T) {
+	app := readWebFile(t, "app.js")
+	if !strings.Contains(jsFunc(t, app, "sentChip"), "unknown: '❔ ' + tr('ไม่ทราบสถานะ — ข้อความอาจถึงแล้ว')") {
+		t.Error("sentChip must show unknown as ❔ ไม่ทราบสถานะ — ข้อความอาจถึงแล้ว")
+	}
+	out := jsFunc(t, app, "drawOutgoing")
+	if !strings.Contains(out, "'unknown'") || !strings.Contains(out, "retryable(m)") {
+		t.Error("drawOutgoing must list unknown messages and offer send again and clear on them")
+	}
+	for _, f := range []string{"i18n.js", "i18n_ja.js", "i18n_ru.js"} {
+		if !strings.Contains(readWebFile(t, f), "'ไม่ทราบสถานะ — ข้อความอาจถึงแล้ว':") {
+			t.Errorf("%s has no translation for the unknown chip", f)
+		}
+	}
+}

@@ -2941,6 +2941,8 @@ function drawSending (follow) {
 // GET /sessions/:id/sent lists the session's recent messages with a status:
 // queued (held here, position N) → sending → delivered (in the CLI's own
 // queue) → started (the agent picked it up); failed and cancelled end it.
+// unknown: typed into a CLI that logs no queue (Codex) and not started in
+// 30 minutes; it may have arrived, and may still turn started.
 // Every text here is the user's own or the server's and goes in as a text
 // node (h), never as markup.
 function sentOf (sid) { return st.sent && st.sent.sid === sid ? st.sent.list : [] }
@@ -2962,6 +2964,7 @@ function sentChip (m) {
     delivered: '✓ ' + tr('ถึง agent แล้ว'),
     started: '✓✓ ' + tr('agent เริ่มทำแล้ว'),
     failed: '⚠️ ' + tr('ส่งไม่สำเร็จ'),
+    unknown: '❔ ' + tr('ไม่ทราบสถานะ — ข้อความอาจถึงแล้ว'),
     cancelled: tr('ยกเลิกแล้ว')
   }[m.status] || m.status
   return h('span', { class: 'sentChip ' + m.status, title: m.error ? serverText(m.error) : undefined }, label)
@@ -2980,14 +2983,16 @@ function drawOutgoing () {
     if (el) el.append(h('div', { class: 'sentRow' }, sentChip(m)))
   }
   const sess = allSessions().find(x => x.sessionId === st.sel.id)
-  for (const m of list.filter(x => ['queued', 'sending', 'delivered', 'failed'].includes(x.status))) {
+  // failed and unknown both offer send again and clear
+  const retryable = m => m.status === 'failed' || m.status === 'unknown'
+  for (const m of list.filter(x => ['queued', 'sending', 'delivered', 'failed', 'unknown'].includes(x.status))) {
     log.append(h('div', { class: 'msg user outgoing ' + m.status },
       h('div', { class: 'who2' }, tr('ผู้ใช้') + ' · ' + fmtTime(m.sentAt)),
       h('div', { class: 'body plain' }, m.text),
       h('div', { class: 'sentRow' }, sentChip(m),
         m.status === 'failed' && m.error ? h('small', null, serverText(m.error)) : null,
-        m.status === 'failed' && sess ? h('button', { type: 'button', class: 'ghost', onclick: () => resendSent(sess, m) }, tr('ส่งอีกครั้ง')) : null,
-        m.status === 'failed' && m.canCancel ? h('button', { type: 'button', class: 'ghost', onclick: () => cancelSent(m, true) }, tr('ล้างรายการ')) : null)))
+        retryable(m) && sess ? h('button', { type: 'button', class: 'ghost', onclick: () => resendSent(sess, m) }, tr('ส่งอีกครั้ง')) : null,
+        retryable(m) && m.canCancel ? h('button', { type: 'button', class: 'ghost', onclick: () => cancelSent(m, true) }, tr('ล้างรายการ')) : null)))
   }
 }
 // drawQueueBar is the "คิว N ข้อความ" bar above the composer; it opens the
