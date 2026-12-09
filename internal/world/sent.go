@@ -37,6 +37,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -108,6 +109,32 @@ type sentRecord struct {
 	// Away: it was not started when the send answered, so the sender has
 	// likely moved on; its start is pushed to their phone.
 	Away bool `json:"away,omitempty"`
+	// Source is the route it came by (SourceMessage when empty: records from
+	// before v1.28.0 were all chat messages).
+	Source string `json:"source,omitempty"`
+	// ReviewID: a review answer; cancelled while queued, the review opens again.
+	ReviewID string `json:"reviewId,omitempty"`
+}
+
+// The routes a message reaches a session by (owner, 2026-12-09: each one
+// has the same delivery status).
+const (
+	SourceMessage    = "message"    // POST /sessions/:id/message
+	SourceWorkspace  = "workspace"  // POST /messages
+	SourceReview     = "review"     // a review answer ("ส่งให้ agent")
+	SourceDelegation = "delegation" // work one session hands another (aiagent MCP)
+	SourcePM         = "pm"         // the service's own message to the PM session
+)
+
+// senderPM is the sender of what the service itself sends the PM session:
+// no person, so it is nobody's "mine" and only the admin may change it.
+const senderPM = "system:pm"
+
+func (r sentRecord) source() string {
+	if r.Source == "" {
+		return SourceMessage
+	}
+	return r.Source
 }
 
 func (r sentRecord) final() bool {
@@ -133,9 +160,10 @@ type SentMessage struct {
 	Error     string    `json:"error,omitempty"`
 	// Mine: the caller sent it. CanEdit: it is queued and the caller sent it
 	// or is the admin; only then may it be edited or cancelled.
-	Mine      bool `json:"mine"`
-	CanEdit   bool `json:"canEdit"`
-	CanCancel bool `json:"canCancel"`
+	Mine      bool   `json:"mine"`
+	CanEdit   bool   `json:"canEdit"`
+	CanCancel bool   `json:"canCancel"`
+	Source    string `json:"source"`
 }
 
 // SentStatus is the short form /snapshot carries, without the text.
@@ -147,6 +175,7 @@ type SentStatus struct {
 	StatusAt  time.Time `json:"statusAt"`
 	Mine      bool      `json:"mine"`
 	Away      bool      `json:"away,omitempty"`
+	Source    string    `json:"source"`
 }
 
 func (s *Service) sentPath() string { return filepath.Join(s.Store.dir, sentFile) }
@@ -269,6 +298,84 @@ func statusFromDelivery(delivery string) string {
 		return SentDelivered
 	}
 	return SentSending
+}
+
+// outgoing is one message on its way to a session, whatever route sent it.
+type outgoing struct {
+	SessionID string // where it goes; send may name the session it reached instead
+	Text      string // exactly what is typed, so the transcript can show it
+	Sender    string // userKey of the person, mcp:<session> or senderPM
+	Origin    string // counted as originHuman | originPM; "" is not counted
+	Source    string // SourceMessage, SourceReview, …
+	ReviewID  string
+	// Await: wait for the transcript to show it before answering (the web
+	// routes do); otherwise it answers sending and the tick follows it.
+	Await bool
+}
+
+// sendOutcome is what every send route answers with.
+type sendOutcome struct {
+	SessionID string
+	MessageID string
+	Status    string
+	Position  int    // its place in the outbox, when queued
+	Via       string // how it was typed; "queued" when held in the outbox
+	Delivery  string // what AwaitDelivery saw; "" when queued or not awaited
+	Queued    bool
+}
+
+// sendTracked types a message with send and records it in sent.json, the
+// one lifecycle every route shares: a session too busy to take it
+// (AIAGENT_RELAY_NOT_READY) gets it from the outbox, queued; otherwise it is
+// sending, delivered or started from what the transcript shows. send returns
+// the session it reached ("" for o.SessionID). A refused send records
+// nothing and returns the error as it was.
+func (s *Service) sendTracked(ctx context.Context, o outgoing, send func(context.Context) (sid, via string, err error)) (sendOutcome, error) {
+	sentAt := s.Collector.now()
+	sid, via, err := send(ctx)
+	if sid == "" {
+		sid = o.SessionID
+	}
+	rec := sentRecord{SessionID: sid, Text: o.Text, Sender: o.Sender, SentAt: sentAt, Source: o.Source, ReviewID: o.ReviewID}
+	var ae *APIError
+	if errors.As(err, &ae) && ae.Code == "AIAGENT_RELAY_NOT_READY" && sid != "" {
+		p, qerr := s.enqueue(sid, o.Text, o.ReviewID, o.Origin, time.Now())
+		if qerr != nil {
+			return sendOutcome{SessionID: sid}, qerr
+		}
+		rec.ID, rec.Status, rec.Away = p.ID, SentQueued, true
+		s.recordSent(rec, sentAt)
+		return sendOutcome{SessionID: sid, MessageID: p.ID, Status: SentQueued, Position: queuePositions(s.PendingFor(sid))[p.ID], Via: "queued", Queued: true}, nil
+	}
+	if err != nil || sid == "" {
+		return sendOutcome{SessionID: sid, Via: via}, err
+	}
+	if o.Origin != "" {
+		s.Collector.countOrigin(sid, o.Origin)
+	}
+	out := sendOutcome{SessionID: sid, Via: via, Status: SentSending}
+	if o.Await {
+		// tmux exiting 0 is not delivery; the transcript is the evidence.
+		out.Delivery = s.Collector.AwaitDelivery(ctx, sid, o.Text, sentAt)
+		out.Status = statusFromDelivery(out.Delivery)
+	}
+	out.MessageID = sentID(sentAt)
+	rec.ID, rec.Status, rec.TypedAt, rec.Away = out.MessageID, out.Status, &sentAt, out.Status != SentStarted
+	s.recordSent(rec, s.Collector.now())
+	return out, nil
+}
+
+// fields adds the outcome to a route's answer: messageId, status and, when
+// queued, position (and queued, pendingId, as before v1.28.0).
+func (o sendOutcome) fields(m fiber.Map) fiber.Map {
+	if o.MessageID == "" {
+		return m
+	}
+	m["messageId"], m["status"] = o.MessageID, o.Status
+	if o.Queued {
+		m["queued"], m["pendingId"], m["position"] = true, o.MessageID, o.Position
+	}
+	return m
 }
 
 // queuedState is what the outbox says of a message not yet typed.
@@ -461,6 +568,7 @@ func (s *Service) SentFor(sessionID string, who Identity) []SentMessage {
 			ID: r.ID, SessionID: r.SessionID, Text: r.Text, Status: r.Status, Position: pos[r.ID],
 			SentAt: r.SentAt, StatusAt: r.StatusAt, Error: r.Error, Mine: sentMine(who, r),
 			CanEdit: may && r.Status == SentQueued, CanCancel: may && (r.Status == SentQueued || r.Status == SentFailed || r.Status == SentUnknown),
+			Source: r.source(),
 		})
 	}
 	return out
@@ -478,7 +586,7 @@ func (s *Service) sentStatuses(who Identity, now time.Time) []SentStatus {
 		if r.settled() && now.Sub(r.StatusAt) > sentShownFinal {
 			continue
 		}
-		out = append(out, SentStatus{ID: r.ID, SessionID: r.SessionID, Status: r.Status, Position: pos[r.ID], StatusAt: r.StatusAt, Mine: sentMine(who, r), Away: r.Away})
+		out = append(out, SentStatus{ID: r.ID, SessionID: r.SessionID, Status: r.Status, Position: pos[r.ID], StatusAt: r.StatusAt, Mine: sentMine(who, r), Away: r.Away, Source: r.source()})
 	}
 	return out
 }
@@ -546,6 +654,10 @@ func (s *Service) CancelSent(sessionID, id string, who Identity, now time.Time) 
 		r.Status, r.StatusAt = SentCancelled, now
 		return true
 	})
+	if r.ReviewID != "" {
+		// nothing reached the agent: the review is the operator's again
+		s.Collector.reopenReview(r.ReviewID)
+	}
 	return s.sentMessage(sessionID, id, who), nil
 }
 

@@ -116,7 +116,9 @@ codes and other secrets out of the report; describe how to obtain them instead. 
   restricted.
 - **A queued message is changed only by who sent it, or the admin**
   (`internal/world/sent.go`). Every message sent with
-  `POST /sessions/:id/message` gets an id and a status in `sent.json` (`0600`,
+  `POST /sessions/:id/message`, and since v1.28.0 every review answer,
+  delegation (aiagent MCP), workspace message (`POST /messages`) and PM-session
+  brief, gets an id and a status in `sent.json` (`0600`,
   24 h): the text and the sender's key (`userKey`, never served). Anyone who
   may read the session sees its list (`GET /sessions/:id/sent`); a protected
   session's is not shown to a user, and `/snapshot` carries the statuses
@@ -127,6 +129,9 @@ codes and other secrets out of the report; describe how to obtain them instead. 
   audited (`aiagent.sentEdit`, `aiagent.sentCancel`, text hashed) and limited
   to one write a second. Inside a room every request arrives with the room's
   own token, so the room's owner and the root admin are both "the sender".
+  A delegation (sender `mcp:<session>`) and the PM brief (`system:pm`) have no
+  person as sender: only the admin may change them, and they are never pushed
+  as `started`. Cancelling a queued review answer opens the review again.
 - **Protected workspaces are the admin's whole.** A user sees a protected
   session by name and state only, and no workspace, pending message or run
   (agcmd task and its decisions) of a protected workspace at all.
@@ -167,6 +172,12 @@ codes and other secrets out of the report; describe how to obtain them instead. 
   payload keeps its shape), and the relay itself drops names for a phone set to
   hide them. Never a token, never a full message, never a page's contents. The
   relay writes the notification text from fixed phrases around that name and text.
+  Since v1.28.0 each push also carries `level` (`urgent` / `normal` /
+  `passive`, from the kind), `page` (`session` / `review`) and, for several
+  items of one session within 2 minutes sent as one push, `count` and the
+  text "N อัปเดต" in place of the item's text: no further agent text. The root
+  admin and admin-duty accounts are pushed every room's sessions, as their List
+  shows them; a user token only its own room's.
 - A phone is registered with the token it presents (`POST /push/devices`) and
   bound to that token's SHA-256 in `push.json` (`0600`). Revoking, reissuing or
   rotating the token stops its pushes at the next tick and drops the device.
