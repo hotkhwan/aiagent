@@ -5,7 +5,8 @@
 # already there is kept. Only DIR's direct children are considered, which leaves
 # out skills/synced, the ones Claude Code syncs per account. The base skills this
 # repository ships in packaging/skills (pm-base, lean-work, send-review, right-model, tdd-loop, diagnose-bug,
-# self-review, security-check, safe-git, check-frontend) are installed the same way.
+# self-review, security-check, safe-git, check-frontend, receiving-review, finish-branch,
+# frontend-design) are installed the same way.
 set -eu
 src="${1:?usage: install-skills.sh DIR}"
 here=$(cd "$(dirname "$0")" && pwd)
