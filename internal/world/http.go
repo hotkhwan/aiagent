@@ -61,6 +61,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -196,6 +197,10 @@ type Service struct {
 	agentsMu sync.Mutex
 	agentsAt time.Time
 	agents   []planner.AgentBrief
+
+	// ver stands in for Version in tests that upgrade the service under an
+	// open page (stale_page_test.go); nil is Version
+	ver atomic.Pointer[string]
 }
 
 // viewTicket lets one iframe load one review page without the API token.
