@@ -76,6 +76,50 @@ A room's main session is long-lived; its context must not be.
 - Before a long wait, do the same: an idle prompt cache expires and the next
   turn pays for the whole context at full price.
 
+### Ending a job without the web or the app: `/done`
+
+`/done` is a slash command shipped to every room (`packaging/commands/done.md`,
+copied by `room-share.py` to `ROOM/commands`, linked by `agent-loop.sh` into
+`~/.claude/commands` and `~/.codex/prompts`). It tells the agent to write
+`HANDOFF.md`, file the review if there is code (`send-review`), then run
+`aiagent job-done` and end its turn. `job-done` first writes the id of the
+session about to be cleared, and the resume command, into a marked block of
+`HANDOFF.md`, then leaves a marker in the room's spool
+(`~/work/.aiagent/in/<id>.jobdone`). The room's own service reads it and, when
+the session is **at rest** (no turn running, no question on screen, nothing in
+the outbox) and is a Claude Code session in a pane it types into, types
+`/clear`; the model then goes back to the default by the existing return
+(section 5: a cleared context is a finished point), audited
+(`aiagent.jobDone`, `aiagent.modelRevert`) and shown as the `modelRevert`
+notice. A marker is honoured once and not after 10 minutes. It is **not** a
+Stop hook: that fires every turn.
+
+- Claude Code (room, pane of ours): `/clear`, then `/model <default>` if the
+  model ranks above the default. Terminal or VS Code session: not typed into;
+  only the model return is recorded for the next start.
+- Codex and Antigravity: aiagent can type no command that clears them, so only
+  "next start" is possible: the model returns to the default then, the
+  context stays until a new session is started.
+
+**Resuming after `/clear`** (measured on Claude Code 2.1.334, point-core):
+`/clear` creates a new, empty session id at once and keeps the old one on
+disk; the new transcript records `derived-from` the old id (`via: clear`).
+`claude --resume <old id>` brings the whole old conversation back (it
+remembered a word told before the clear); `claude --continue`, which the room
+loop uses, picks the new **empty** session (it answered UNKNOWN). So:
+
+- `HANDOFF.md` carries the old id and `claude --resume <id>` (Codex:
+  `codex resume <id>`) in a `Resume` block, for when the full conversation is
+  wanted. The web's "resume" of a finished session already resumes by id.
+- Normally the new session starts from `HANDOFF.md`, not from the old context:
+  a `SessionStart` hook (`handoff-note`, source `startup` or `clear`) adds one
+  line to the new session telling it a `HANDOFF.md` (in the work folder or
+  `~/work`, under 7 days old) is there and must be read first. A resumed
+  session is not told. Codex and Antigravity: `resume --last` / `--continue`
+  continue the same conversation (nothing was cleared), and the rules text
+  above is what tells them to read `HANDOFF.md`; they have no startup hook
+  wired here.
+
 ## 5. Model tiers
 
 Three tiers per CLI. The admin sets them in settings ("Model tiers"); `GET
@@ -146,9 +190,22 @@ shared scripts (`packaging/hooks/`, stdlib Python 3, no logging of values):
   `~/.config/aiagent/env`, `*.pem` and other key/sign-in files, `*token*`
   files (not source files, except for external rooms), environment dumps, and
   secret values going into git (`git add -A` with one in the tree, a staged
-  one, a Write of one into a tracked file). It fails closed and says only the
+  one, a Write or shell write of one into a tracked file). Writes are judged
+  too: Write, Edit, MultiEdit and shell redirects/`tee`/`sed -i`/`cp` may not
+  create or change those credential files (also `.npmrc`, `.pypirc`), and a
+  secret-looking value (a known key format, or `key=value` with a long mixed
+  value) may not go into a file git tracks or could track; when git cannot
+  say, it is blocked. External rooms also refuse it in an ignored file or
+  outside git, with shorter values. It fails closed and says only the
   category. For an `external` room (listed in `hooks/external.list`) it is
   stricter: any token file, `.env.example`, `/etc/aiagent`.
+
+- `format-after-edit` (PostToolUse of Edit/Write/MultiEdit; Codex
+  `apply_patch`; agy file tools): runs the edited file's own formatter only if
+  it is already installed (gofmt, ruff or black, shfmt, and prettier from the
+  project's own `node_modules/.bin`), on that one file, 5 s cap, silent, never
+  installs anything, never fails a turn.
+- `handoff-note` (SessionStart `startup|clear`, Claude Code): see section 4.
 
 `room-share.py` copies them root-owned, `0755`, to `ROOM/hooks/` (source
 `/usr/local/lib/aiagent/hooks`, installed by `install.sh`); a room runs them and
@@ -159,6 +216,9 @@ the room's permission settings still apply on top.
 |---|---|---|---|
 | block secret reads/writes | `hooks.PreToolUse` in `--settings` (exit 2) | `-c hooks.PreToolUse=[...]` + `--dangerously-bypass-hook-trust` (exit 2) | `~/.gemini/config/hooks.json` `PreToolUse` (`{"decision":"deny"}`) |
 | trim long shell output | PreToolUse `updatedInput` (verified live) | not available: PreToolUse can block, not rewrite (verified: the rewrite fails) | `PreToolUse` `overwrite` of `CommandLine` (per its docs; not run live) |
+| format after an edit | `hooks.PostToolUse` `Edit\|Write\|MultiEdit` | `-c hooks.PostToolUse=[...]` matcher `apply_patch\|Edit\|Write` (wired; the patch-path shape was not run live) | `hooks.json` `PostToolUse` on `write_to_file`, `replace_file_content`, `multi_replace_file_content` (per its docs; not run live) |
+| note the HANDOFF.md at start | `hooks.SessionStart` `startup\|clear` | not wired (rules text only) | not wired (rules text only) |
+| end a job (`/done`) | `/done` in `~/.claude/commands`, then the service types `/clear` | `/done` as a prompt in `~/.codex/prompts` (`/prompts:done`); no clear: next start only | no verified command folder: rules text only; next start only |
 | deny rules, no push/curl | `permissions.deny` in `settings.json` | sandbox + `approval_policy` | `--sandbox` |
 | rules text (same wording) | `CLAUDE.md` + `--append-system-prompt-file` | `developer_instructions` | `GEMINI.md` |
 
@@ -169,6 +229,28 @@ passes; Codex runs a `-c` hook only with `--dangerously-bypass-hook-trust`
 (there is nobody to review a hook in a room), and that flag also lets a hook in
 a project folder the room opens run; agy has no flag for hooks, so the file sits
 in the room user's own home, where the agent could edit it.
+
+### Merged branches
+
+The forge deletes the source branch itself: GitHub repository setting
+"Automatically delete head branches"; GitLab "Delete source branch when merge
+request is accepted" (merge request setting, or project default). That is the
+first line, and the only one for a branch nobody here has seen.
+
+The service adds a safe local part, **off by default**, behind the admin's
+`deleteMergedBranches` in `policy.json` (or `POST /policy/delete-merged-branches
+{"enabled":true}`; there is no screen for it; a room's instance follows the
+host's switch). When a review's branch (`code.repo` + `code.branch`) is proven
+merged, it removes the room's local worktree and branch and, only if the forge
+API allows it with a vault token that fits the repo (the room's own vault in a
+room, the admin's otherwise), deletes the remote source branch. Proof: the
+forge says the MR/PR is merged and the remote tip is exactly the merged sha, or
+the tip is already contained in the default branch. Never `main`, `master`,
+`develop`, `release/*`, the default branch; never a branch with commits pushed
+after the merge; never forced (a dirty worktree, or one a live session works
+in, stays; the remote is deleted through the forge API, never `git push
+--delete`); no token means no remote call; every step and every refusal is
+audited (`aiagent.branchCleanup`).
 
 ## 9. What each CLI gets
 

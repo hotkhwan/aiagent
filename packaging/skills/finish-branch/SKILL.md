@@ -28,11 +28,19 @@ owner.
 ## After the owner decides
 
 - Merged or pushed by the owner: only then remove your worktree, if you made
-  one. Check first that nothing in it is uncommitted.
+  one. Check first that nothing in it is uncommitted. The remote branch goes by
+  the forge's own setting (GitHub "Automatically delete head branches", GitLab
+  "Delete source branch when merge request is accepted"), not by you.
 - Asked for changes: follow `receiving-review`.
 - Discard asked for: show what would be lost (branch, commits, files), and get a
   clear yes before you delete anything.
 - Keep for later: leave branch and worktree as they are.
+
+## Ending the job
+
+When the work is handed in and nothing else is asked, run `/done` (a room's
+slash command): it writes `HANDOFF.md`, files the review and runs
+`aiagent job-done`, after which the service clears the session when it rests.
 
 ## Report
 

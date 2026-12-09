@@ -103,6 +103,11 @@ type Service struct {
 	renames deferredRenames
 	// reverts returns raised models to their default (modelrevert.go).
 	reverts modelReverts
+	// forge is where merged branches are looked up and deleted (branchcleanup.go);
+	// the zero value is the real GitHub and GitLab.
+	forge forgeAPI
+	// cleanup remembers what branch clean-up has looked at.
+	cleanup branchCleanupState
 	// sentUnknownAt is when unknown sent messages were last read (sent.go),
 	// under sentMu.
 	sentUnknownAt time.Time
@@ -488,6 +493,7 @@ func (s *Service) Mount(app *fiber.App) {
 		s.StartUploadPrune(context.Background())
 		s.StartDeferredRenames(context.Background())
 		s.StartModelReverts(context.Background())
+		s.StartBranchCleanup(context.Background())
 	})
 	// The preview host serves rooms' pages on its own listener; nothing of
 	// this one is reachable by that name.
@@ -643,6 +649,7 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Post("/policy/tiers", s.handleSetModelTiers)
 	api.Post("/policy/model", s.handleSetMainModel)
 	api.Post("/policy/autoapprove", s.handleSetAutoApprove)
+	api.Post("/policy/delete-merged-branches", s.handleSetDeleteMergedBranches)
 	api.Post("/policy/idle", s.handleSetIdle)
 	api.Get("/usage", s.handleUsage)
 	api.Get("/dashboard", s.handleDashboard)
@@ -1638,6 +1645,26 @@ func (s *Service) handleSetAutoApprove(c fiber.Ctx) error {
 	on := *body.Enabled
 	return s.mutate(c, "aiagent.autoApproveStart", []string{fmt.Sprint(on)}, func() (any, error) {
 		p, err := s.SetAutoApproveStart(on)
+		return fiber.Map{"policy": p}, err
+	})
+}
+
+// handleSetDeleteMergedBranches switches the clean-up of merged review
+// branches (branchcleanup.go). Admin only; no screen has it, it is an API and
+// policy.json setting.
+func (s *Service) handleSetDeleteMergedBranches(c fiber.Ctx) error {
+	if identity(c).Role != RoleAdmin {
+		return c.Status(fiber.StatusForbidden).JSON(failEnv("AIAGENT_ADMIN_ONLY", "ต้องใช้ token ของ admin"))
+	}
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := c.Bind().Body(&body); err != nil || body.Enabled == nil {
+		return c.Status(fiber.StatusBadRequest).JSON(failEnv("AIAGENT_BAD_REQUEST", `expected {"enabled": true|false}`))
+	}
+	on := *body.Enabled
+	return s.mutate(c, "aiagent.deleteMergedBranches", []string{fmt.Sprint(on)}, func() (any, error) {
+		p, err := s.SetDeleteMergedBranches(on)
 		return fiber.Map{"policy": p}, err
 	})
 }
