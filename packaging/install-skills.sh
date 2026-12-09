@@ -20,3 +20,17 @@ for d in "$src"/*/ "$here"/skills/*/; do
 		echo "skill $n: installed"
 	fi
 done
+
+# The shared agent definitions (finder, runner): room-share.py shares
+# ~/.claude/agents with every room, like the skills. Kept if already there.
+mkdir -p "$HOME/.claude/agents"
+for f in "$here"/agents/*.md; do
+	[ -f "$f" ] || continue
+	n=$(basename "$f")
+	if [ -e "$HOME/.claude/agents/$n" ]; then
+		echo "agent $n: already there, kept"
+	else
+		cp "$f" "$HOME/.claude/agents/$n"
+		echo "agent $n: installed"
+	fi
+done

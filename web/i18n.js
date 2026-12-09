@@ -1037,6 +1037,7 @@ var EN = {
   'เข้า': 'in',
   'ออก': 'out',
   'แคช': 'cache',
+  'โมเดล': 'model',
   'ใช้ล่าสุด': 'last used',
   'รายวัน': 'Per day',
   'ยังไม่มีการใช้ token ในช่วงนี้': 'No token use in this period',

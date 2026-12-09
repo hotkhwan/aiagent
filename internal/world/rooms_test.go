@@ -188,3 +188,26 @@ func TestRoomUserSignsInOwnAIAccountsWhateverBusinessMode(t *testing.T) {
 		t.Fatalf("business on codex model = %d %s", code, raw)
 	}
 }
+
+// Every room's Claude is started with CLAUDE_CODE_SUBAGENT_MODEL = the small
+// tier; the file the launcher reads is published with the room model.
+func TestRoomPublishesSubagentModelFromSmallTier(t *testing.T) {
+	e, _, o := osUserEnv(t)
+	o.ModelDir = t.TempDir()
+	e.svc.StartRooms(context.Background())
+	read := func() string {
+		b, _ := os.ReadFile(filepath.Join(o.ModelDir, "subagent-model"))
+		return strings.TrimSpace(string(b))
+	}
+	if got := read(); got != DefaultClaudeSmallModel {
+		t.Fatalf("subagent-model = %q, want %q", got, DefaultClaudeSmallModel)
+	}
+	tiers := e.svc.LoadPolicy().Tiers
+	tiers.ClaudeSmall = "claude-haiku-5-6"
+	if _, err := e.svc.SetModelTiers(tiers); err != nil {
+		t.Skipf("tier not accepted here: %v", err)
+	}
+	if got := read(); got != "claude-haiku-5-6" {
+		t.Fatalf("after change subagent-model = %q", got)
+	}
+}

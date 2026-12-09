@@ -7,6 +7,8 @@
 #   BASE=/etc/aiagent/room-base.md   rules written for the agents
 #   RULES=/path/to/CLAUDE.md         a project's rules, appended
 #   SKILLS=/root/.claude/skills      every skill here is shared
+#   AGENTS=/root/.claude/agents     every agent definition (NAME.md) here is shared, linked into each
+#                                    room's ~/.claude/agents by agent-loop.sh
 #   MEMORY=/path/to/memory           only files whose frontmatter has "share: rooms"
 #   DUTIES=/etc/aiagent/room-duties.conf  each room's duty (room=frontend|backend|fullstack|tester|admin|external),
 #                                    written by aiagent when the admin sets one
@@ -17,7 +19,7 @@
 import grp, os, re, shutil, sys
 # AIAGENT_ROOM_DIR and AIAGENT_SHARE_CONF are for tests; the unit sets neither
 ROOM = os.environ.get("AIAGENT_ROOM_DIR", "/usr/local/share/aiagent/room")
-conf = {"BASE": "/etc/aiagent/room-base.md", "RULES": "", "SKILLS": os.path.expanduser("~/.claude/skills"), "MEMORY": "",
+conf = {"BASE": "/etc/aiagent/room-base.md", "RULES": "", "SKILLS": os.path.expanduser("~/.claude/skills"), "AGENTS": os.path.expanduser("~/.claude/agents"), "MEMORY": "",
         "CODE": "", "WORK": os.path.expanduser("~/ai-work"), "DUTIES": "/etc/aiagent/room-duties.conf",
         "ROOMRULES": "/etc/aiagent/room-rules"}
 confs = ("/etc/aiagent/agents.conf", "/etc/aiagent/share.conf")
@@ -69,6 +71,16 @@ for n in sorted(os.listdir(src)) if os.path.isdir(src) else []:
 if os.path.isdir(src):
     for n in os.listdir(ROOM + "/skills"):
         if n not in names: shutil.rmtree(ROOM + "/skills/" + n)
+# Agent definitions (sub-agents such as finder and runner): one NAME.md each,
+# copied read-only like the skills; one that vanished from the source goes too.
+asrc = conf["AGENTS"]; os.makedirs(ROOM + "/agents", exist_ok=True); anames = set()
+for f in sorted(os.listdir(asrc)) if os.path.isdir(asrc) else []:
+    p = os.path.join(asrc, f)
+    if not re.match(r"^[a-z0-9-]+\.md$", f) or os.path.islink(p) or not os.path.isfile(p) or not ok(p): continue
+    anames.add(f); put(ROOM + "/agents/" + f, open(p).read())
+if os.path.isdir(asrc):
+    for f in os.listdir(ROOM + "/agents"):
+        if f not in anames: os.remove(ROOM + "/agents/" + f)
 idx = []; keep = set()
 for f in sorted(os.listdir(MEM)) if os.path.isdir(MEM) else []:
     p = MEM + "/" + f
