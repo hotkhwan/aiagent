@@ -156,6 +156,9 @@ type Session struct {
 	LastCI        *Watch         `json:"lastCI,omitempty"`
 	// Model is the model id of the session's latest reply (e.g. claude-opus-5-5).
 	Model string `json:"model,omitempty"`
+	// ModelRevert is the latest automatic return of this session's model to
+	// its default (modelrevert.go), for a day.
+	ModelRevert *ModelRevert `json:"modelRevert,omitempty"`
 	// Doing is a background job's live one-line status ("what it is doing
 	// now"), from ~/.claude/jobs/<short>/timeline.jsonl. Progress notes the
 	// agent writes between tool calls are streamed, not saved, so this is the

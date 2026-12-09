@@ -157,7 +157,8 @@ func (s *Service) writeRoomModel(model string, defs ModelDefaults) {
 	if err := writeFileAtomic(s.OSUsers.modelPath(), []byte(model+"\n"), 0o644); err != nil {
 		log.Printf("room model: %v", err)
 	}
-	if raw, err := json.Marshal(defs); err != nil {
+	pol := s.LoadPolicy()
+	if raw, err := json.Marshal(roomDefaults{defs, &pol.Tiers}); err != nil {
 		log.Printf("room defaults: %v", err)
 	} else if err := writeFileAtomic(s.OSUsers.defaultsPath(), append(raw, '\n'), 0o644); err != nil {
 		log.Printf("room defaults: %v", err)
