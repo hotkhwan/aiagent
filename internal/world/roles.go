@@ -277,7 +277,7 @@ const apiPrefix = "/aiagent/api"
 var userRoutes = map[string][]*regexp.Regexp{
 	"GET": compileAll(
 		`/me`, `/guides/user-(manual|slides)`, `/snapshot`, `/events`, `/models`, `/reviews`,
-		`/sessions/[A-Za-z0-9-]+`, `/sessions/[A-Za-z0-9-]+/(messages|suggest)`,
+		`/sessions/[A-Za-z0-9-]+`, `/sessions/[A-Za-z0-9-]+/(messages|suggest|sent)`,
 		`/uploads/[A-Za-z0-9.-]+`,
 		`/faces`, `/faces/account`, `/faces/sessions/[A-Za-z0-9-]+`,
 		`/connect/devices`,
@@ -292,6 +292,10 @@ var userRoutes = map[string][]*regexp.Regexp{
 		// signing a browser in with this token's own scope (loginqr.go)
 		`/login-qr/[A-Za-z0-9_-]{22}/(info|approve)`,
 		`/sessions/[A-Za-z0-9-]+/(message|stop|name|look|answer|keys)`,
+		// a queued message: only its sender or the admin (sent.go)
+		`/sessions/[A-Za-z0-9-]+/sent/[mq][0-9-]+[0-9a-f]+/(edit|cancel)`,
+		// a queued message: only its sender or the admin (sent.go)
+		`/sessions/[A-Za-z0-9-]+/sent/[mq][0-9-]+[0-9a-f]+/(edit|cancel)`,
 		`/reviews/[A-Za-z0-9._-]+/(view|compose|decision)`,
 	),
 }
@@ -555,6 +559,13 @@ func (s *Service) forRole(id Identity, snap Snapshot) Snapshot {
 		}
 	}
 	snap.Pending = pend
+	sent := []SentStatus{}
+	for _, x := range snap.Sent {
+		if !p.covers(x.SessionID) {
+			sent = append(sent, x)
+		}
+	}
+	snap.Sent = sent
 	ws := []Workspace{}
 	for _, w := range snap.Workspaces {
 		if e, ok := s.Collector.lookupWorkspace(w.Name); !ok || !e.protected {

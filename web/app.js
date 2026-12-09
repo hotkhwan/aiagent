@@ -373,7 +373,7 @@ async function runEvents (ev) {
   if (!ticket) { down(); return }
   const es = new EventSource('/aiagent/api/events?ticket=' + encodeURIComponent(ticket))
   ev.es = es
-  for (const name of ['hello', 'snapshot', 'session', 'reviews', 'tasks', 'pm', 'policy']) {
+  for (const name of ['hello', 'snapshot', 'session', 'sent', 'reviews', 'tasks', 'pm', 'policy']) {
     es.addEventListener(name, e => {
       if (st.ev !== ev || ev.es !== es) return
       onEvent(ev, name, e.data)
@@ -406,6 +406,8 @@ function onEvent (ev, name, data) {
     soon('policy', refreshPolicy)
   } else if (name === 'session') {
     if (st.sel && st.sel.kind === 'session' && st.sel.id === d.id) updateChat()
+  } else if (name === 'sent') {
+    if (st.sel && st.sel.kind === 'session' && st.sel.id === d.id) soon('sent', loadSent)
   }
 }
 // soon coalesces a burst of events per topic without dropping another topic
@@ -2889,7 +2891,10 @@ function chatPanel (sess) {
   const parts = [log]
   // A held message the agent later refused is not "waiting": it is never
   // tried again, and saying "will type when free" hid that it never went.
-  const all = pendingOf(sess.sessionId)
+  // a message this page or the app sent has its own status and queue bar
+  // (drawOutgoing, drawQueueBar); this block is for what else was queued
+  const ledger = new Set(((st.snap && st.snap.sent) || []).map(x => x.id))
+  const all = pendingOf(sess.sessionId).filter(p => !ledger.has(p.id))
   const failed = all.filter(p => p.state === 'failed' || p.state === 'unknown')
   const waiting = all.filter(p => !failed.includes(p))
   if (waiting.length) {
@@ -2905,6 +2910,7 @@ function chatPanel (sess) {
       p.message ? h('button', { type: 'button', class: 'ghost', onclick: () => resendStuck(sess, { kind: 'pending', text: p.message, pending: p }) }, tr('ส่งซ้ำ')) : null,
       h('button', { type: 'button', class: 'ghost', onclick: () => cancelPending(sess) }, tr('ล้างรายการ'))))
   }
+  parts.push(h('div', { class: 'queueBar', 'data-sid': sess.sessionId }))
   return h('div', { class: 'chat' }, parts)
 }
 
@@ -2931,6 +2937,105 @@ function drawSending (follow) {
   else log.scrollTop = log.scrollHeight
 }
 
+// ----- what became of each sent message (sent.go) -----
+// GET /sessions/:id/sent lists the session's recent messages with a status:
+// queued (held here, position N) → sending → delivered (in the CLI's own
+// queue) → started (the agent picked it up); failed and cancelled end it.
+// Every text here is the user's own or the server's and goes in as a text
+// node (h), never as markup.
+function sentOf (sid) { return st.sent && st.sent.sid === sid ? st.sent.list : [] }
+async function loadSent () {
+  const sel = st.sel
+  if (!sel || sel.kind !== 'session') return
+  const id = sel.id
+  let r
+  try { r = await api('/sessions/' + encodeURIComponent(id) + '/sent') } catch (e) { return }
+  if (!st.sel || st.sel.id !== id) return
+  st.sent = { sid: id, list: (r && r.messages) || [] }
+  drawOutgoing()
+  drawQueueBar()
+}
+function sentChip (m) {
+  const label = {
+    queued: '🕓 ' + tr('อยู่ในคิว') + (m.position ? ' (' + tr('ลำดับที่ ') + m.position + ')' : ''),
+    sending: '🕓 ' + tr('กำลังส่ง'),
+    delivered: '✓ ' + tr('ถึง agent แล้ว'),
+    started: '✓✓ ' + tr('agent เริ่มทำแล้ว'),
+    failed: '⚠️ ' + tr('ส่งไม่สำเร็จ'),
+    cancelled: tr('ยกเลิกแล้ว')
+  }[m.status] || m.status
+  return h('span', { class: 'sentChip ' + m.status, title: m.error ? serverText(m.error) : undefined }, label)
+}
+const sentKey = t => (t || '').replace(/\s+/g, ' ').trim()
+// drawOutgoing shows, at the foot of the chat, each message not yet picked up
+// with its status, and marks the conversation's own copy of a started one ✓✓.
+function drawOutgoing () {
+  const log = $('insp').querySelector('.chatLog')
+  if (!log || !st.sel) return
+  log.querySelectorAll('.msg.outgoing, .msg .sentRow').forEach(el => el.remove())
+  const list = sentOf(st.sel.id)
+  const users = [...log.querySelectorAll('.msg.user')].filter(el => el._k)
+  for (const m of list.filter(x => x.status === 'started')) {
+    const el = [...users].reverse().find(u => sentKey(u._text) === sentKey(m.text))
+    if (el) el.append(h('div', { class: 'sentRow' }, sentChip(m)))
+  }
+  const sess = allSessions().find(x => x.sessionId === st.sel.id)
+  for (const m of list.filter(x => ['queued', 'sending', 'delivered', 'failed'].includes(x.status))) {
+    log.append(h('div', { class: 'msg user outgoing ' + m.status },
+      h('div', { class: 'who2' }, tr('ผู้ใช้') + ' · ' + fmtTime(m.sentAt)),
+      h('div', { class: 'body plain' }, m.text),
+      h('div', { class: 'sentRow' }, sentChip(m),
+        m.status === 'failed' && m.error ? h('small', null, serverText(m.error)) : null,
+        m.status === 'failed' && sess ? h('button', { type: 'button', class: 'ghost', onclick: () => resendSent(sess, m) }, tr('ส่งอีกครั้ง')) : null,
+        m.status === 'failed' && m.canCancel ? h('button', { type: 'button', class: 'ghost', onclick: () => cancelSent(m, true) }, tr('ล้างรายการ')) : null)))
+  }
+}
+// drawQueueBar is the "คิว N ข้อความ" bar above the composer; it opens the
+// list where a queued message can be edited or cancelled.
+function drawQueueBar () {
+  const bar = $('insp').querySelector('.queueBar')
+  if (!bar || !st.sel) return
+  const list = sentOf(st.sel.id).filter(m => ['queued', 'sending', 'delivered'].includes(m.status))
+  if (!list.length) { st.queueOpen = false; bar.replaceChildren(); return }
+  bar.replaceChildren(
+    h('button', { type: 'button', class: 'ghost queueHead', 'aria-expanded': String(!!st.queueOpen), onclick: () => { st.queueOpen = !st.queueOpen; drawQueueBar() } },
+      '🕓 ' + tr('คิว ') + list.length + tr(' ข้อความ')),
+    st.queueOpen ? h('ol', { class: 'queueList' }, list.map(queueItem)) : null)
+}
+function sentPath (m) { return '/sessions/' + encodeURIComponent(m.sessionId) + '/sent/' + encodeURIComponent(m.id) }
+function queueItem (m) {
+  if (st.editingSent === m.id && m.canEdit) {
+    const ta = h('textarea', { rows: 3, maxlength: 20000, 'aria-label': tr('แก้ข้อความ') })
+    ta.value = m.text
+    const save = async () => {
+      const text = ta.value.trim()
+      if (!text) return
+      if (await act(sentPath(m) + '/edit', { message: text }, () => tr('แก้ข้อความในคิวแล้ว'))) st.editingSent = null
+      loadSent()
+    }
+    return h('li', { class: 'editing' }, ta, h('div', { class: 'row' },
+      h('button', { type: 'button', onclick: save }, tr('บันทึก')),
+      h('button', { type: 'button', class: 'ghost', onclick: () => { st.editingSent = null; drawQueueBar() } }, tr('ไม่แก้แล้ว'))))
+  }
+  return h('li', null, h('span', { class: 'qText' }, m.text), sentChip(m),
+    m.canEdit ? h('button', { type: 'button', class: 'ghost', onclick: () => { st.editingSent = m.id; drawQueueBar() } }, tr('แก้')) : null,
+    m.canCancel ? h('button', { type: 'button', class: 'ghost', onclick: () => cancelSent(m) }, tr('ยกเลิก')) : null)
+}
+async function cancelSent (m, quiet) {
+  if (!quiet && !await confirmBox(tr('ยกเลิกข้อความที่รอส่ง'), tr('ข้อความนี้จะถูกทิ้ง ไม่ถูกส่งให้ agent'), m.text, tr('ทิ้งเลย'))) return
+  await act(sentPath(m) + '/cancel', {}, () => tr('ยกเลิกข้อความแล้ว'))
+  loadSent()
+}
+// resendSent sends a failed message's text again as a new message, then
+// clears the failed one so it is not shown twice.
+async function resendSent (sess, m) {
+  await onceFor('resend:' + m.id, async () => {
+    const ok = await act('/sessions/' + encodeURIComponent(sess.sessionId) + '/message', { message: m.text, sendId: newSendId(), resend: true }, () => tr('ส่งอีกครั้งแล้ว'))
+    if (ok && m.canCancel) await api(sentPath(m) + '/cancel', { method: 'POST', body: {} }).catch(() => {})
+    loadSent()
+  })
+}
+
 // drawMessages brings the log to msgs without rebuilding what it already
 // shows: new messages are appended, a changed tail is redrawn, and when the
 // oldest scroll out of the window the reader's place is kept.
@@ -2940,11 +3045,14 @@ function msgNode (m) {
     h('div', { class: 'who2' }, (m.role === 'user' ? tr('ผู้ใช้') : 'agent') + ' · ' + fmtTime(m.at)),
     mdBody(m.text, 'body'), msgImages(m.text))
   el._k = msgKey(m)
+  el._text = m.text
   return el
 }
 function drawMessages (log, msgs) {
   const sending = log.querySelector('.msg.sending')
   if (sending) sending.remove()
+  // drawn again by drawOutgoing; left in, they would force a full redraw
+  log.querySelectorAll('.msg.outgoing').forEach(el => el.remove())
   const shown = [...log.children].filter(el => el._k)
   const keys = msgs.map(msgKey)
   if (!msgs.length || shown.length !== log.children.length || !shown.length) {
@@ -2990,6 +3098,9 @@ async function updateChat (force) {
     if (!st.sel || st.sel.id !== id) return
     const msgs = res.messages || []
     settleSending(id, msgs)
+    // the queue bar is redrawn from what is known, then brought up to date
+    drawQueueBar()
+    loadSent()
     const sig = msgs.length + ':' + (msgs.length ? msgs[msgs.length - 1].at + msgs[msgs.length - 1].text.length : '')
     const log = $('insp').querySelector('.chatLog')
     if (!log || (!force && st.chatSig === sig)) return
@@ -2998,6 +3109,7 @@ async function updateChat (force) {
     drawMessages(log, msgs)
     if (force || nearBottom) log.scrollTop = log.scrollHeight
     drawSending(force || nearBottom)
+    drawOutgoing()
     const lastAgent = [...msgs].reverse().find(m => m.role === 'assistant')
     st.suggest = suggestFrom(lastAgent ? lastAgent.text : '')
     drawSuggest()
@@ -3173,14 +3285,19 @@ async function sendChat (sess, ta, thumbs) {
   const withPics = files.length ? tr(' พร้อมรูป ') + files.length + tr(' รูป') : ''
   const mine = st.sending = { sid: sess.sessionId, text, sent: false, at: Date.now() }
   drawSending()
-  const ok = await act('/sessions/' + encodeURIComponent(sess.sessionId) + '/message', { message: text, sendId: draftSendId(ta, sess.sessionId + '\n' + text) }, r => (r.queued
+  const ok = await act('/sessions/' + encodeURIComponent(sess.sessionId) + '/message', { message: text, sendId: draftSendId(ta, sess.sessionId + '\n' + text) }, r => { mine.messageId = r.messageId; return (r.queued
     ? sess.displayName + tr(' กำลังทำงานอยู่ — เก็บข้อความไว้ให้แล้ว จะส่งเองเมื่อว่าง') + withPics
     : (mine.delivery = r.delivery) === 'unknown'
       ? tr('พิมพ์ส่งให้ ') + sess.displayName + tr(' แล้ว') + withPics
       : r.delivery === 'held'
         ? sess.displayName + tr(' กำลังทำงานอยู่ — ข้อความอยู่ในคิวของ agent แล้ว จะอ่านเมื่อถึงคิว') + withPics
-        : tr('ส่ง agent แล้ว') + ': ' + sess.displayName + withPics) + clearedNote(r))
+        : tr('ส่ง agent แล้ว') + ': ' + sess.displayName + withPics) + clearedNote(r) })
   if (!ok && st.sending === mine) { st.sending = null; drawSending(); drawSuggest() }
+  if (ok && mine.messageId && st.sending === mine) {
+    // the message has an id now: its status chip takes over from here
+    st.sending = null
+    loadSent()
+  }
   if (ok) {
     mine.sent = true
     drawSending()

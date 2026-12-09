@@ -586,6 +586,9 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Post("/accounts/:provider/cancel", s.handleLoginCancel)
 	api.Post("/accounts/:provider/logout", s.handleLogout)
 	api.Post("/sessions/:id/pending/cancel", s.handleCancelPending)
+	api.Get("/sessions/:id/sent", s.handleSent)
+	api.Post("/sessions/:id/sent/:mid/edit", s.handleSentEdit)
+	api.Post("/sessions/:id/sent/:mid/cancel", s.handleSentCancel)
 	api.Get("/reviews", s.handleReviews)
 	api.Get("/models", s.handleModels)
 	api.Get("/clis", s.handleCLIs)
@@ -668,6 +671,7 @@ func (s *Service) snapshotFor(ctx context.Context, who Identity) Snapshot {
 	snap.Sessions = s.applyNames(snap.Sessions)
 	snap.nonNil() // applyNames can hand back nil for an empty list
 	snap.Pending = s.PendingFor("")
+	snap.Sent = s.sentStatuses(who, time.Now())
 	snap = s.forRole(who, snap)
 	if s.OSUsers != nil && who.Role == RoleAdmin {
 		// the rooms too, so the admin sees what each user sees
@@ -1126,7 +1130,9 @@ func (s *Service) handleSessionMessage(c fiber.Ctx) error {
 			if qerr != nil {
 				return nil, qerr
 			}
-			out := fiber.Map{"sessionId": id, "queued": true, "pendingId": p.ID, "woken": woken}
+			s.recordSent(sentRecord{ID: p.ID, SessionID: id, Text: body.Message, Sender: userKey(identity(c)), SentAt: sentAt, Status: SentQueued, Away: true}, sentAt)
+			out := fiber.Map{"sessionId": id, "queued": true, "pendingId": p.ID, "woken": woken,
+				"messageId": p.ID, "status": SentQueued, "position": queuePositions(s.PendingFor(id))[p.ID]}
 			s.commandSent(c, out, id)
 			return out, nil
 		}
@@ -1136,7 +1142,10 @@ func (s *Service) handleSessionMessage(c fiber.Ctx) error {
 		s.Collector.countOrigin(id, originHuman)
 		// tmux exiting 0 is not delivery; the transcript is the evidence.
 		delivery := s.Collector.AwaitDelivery(c.Context(), id, body.Message, sentAt)
-		out := fiber.Map{"sessionId": id, "via": how, "delivery": delivery, "woken": woken}
+		status := statusFromDelivery(delivery)
+		mid := sentID(sentAt)
+		s.recordSent(sentRecord{ID: mid, SessionID: id, Text: body.Message, Sender: userKey(identity(c)), SentAt: sentAt, Status: status, TypedAt: &sentAt, Away: status != SentStarted}, s.Collector.now())
+		out := fiber.Map{"sessionId": id, "via": how, "delivery": delivery, "woken": woken, "messageId": mid, "status": status}
 		// optional: other text cleared from the agent's input box first
 		if d := note.ClearedDraft(); d != "" {
 			out["clearedDraft"] = d

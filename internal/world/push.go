@@ -13,7 +13,7 @@
 // review page's id, the character's look, the session's name or the review
 // page's title, and a short text (at most 80 characters): the agent's question
 // for an answer, the chat's title for a waiting or finished turn, nothing for a
-// review. A name, title or text can be one an agent wrote (a session renamed by
+// review or for a message of yours the agent started ("started", sent.go). A name, title or text can be one an agent wrote (a session renamed by
 // its agent, a review page's <title>, a question). The relay sees it, and
 // Apple's or Google's push service shows it on the lock screen. A phone that
 // registered as quiet ({"quiet": true}) is sent an empty name and an empty text.
@@ -68,7 +68,7 @@ var pushHandleRE = regexp.MustCompile(`^aph_[A-Za-z0-9_-]{43}$`)
 
 // PushItem is one thing waiting for a person.
 type PushItem struct {
-	Kind string // answer | waiting | review
+	Kind string // answer | waiting | done | review | started
 	Key  string // stable while the same thing waits
 	Name string
 	// Text is a short line for the notification body (see pushText).
@@ -197,6 +197,19 @@ func pushItems(snap Snapshot, reviews []Review) []PushItem {
 			// so the next finished turn notifies again. A turn no person started
 			// (a sub-agent's or background task's report woke the agent) is not.
 			out = append(out, PushItem{Kind: "done", Key: "d|" + ss.SessionID + "|" + ss.LastEventAt.UTC().Format(time.RFC3339Nano), Name: ss.DisplayName, Text: chatTitleText(ss), Ref: ss.SessionID, Look: lookOf(ss)})
+		}
+	}
+	// a message the person sent while the agent was busy has been picked up
+	// (sent.go). The text is never sent: only the session's name.
+	names := map[string]string{}
+	for _, ss := range snap.Sessions {
+		names[ss.SessionID] = ss.DisplayName
+	}
+	for _, m := range snap.Sent {
+		if m.Status == SentStarted && m.Mine && m.Away {
+			if name, ok := names[m.SessionID]; ok {
+				out = append(out, PushItem{Kind: "started", Key: "s|" + m.ID, Name: name, Ref: m.SessionID, Look: looks[m.SessionID]})
+			}
 		}
 	}
 	for _, r := range reviews {
@@ -493,7 +506,9 @@ func (s *Service) pushDevice(ctx context.Context, handle string, quiet bool, ite
 		if status == http.StatusNotFound || status == http.StatusGone {
 			return true
 		}
-		if err != nil || status >= 300 {
+		// 400 is the relay refusing this item for good (a relay older than
+		// the "started" kind answers bad_kind): marked seen, not retried
+		if err != nil || (status >= 300 && status != http.StatusBadRequest) {
 			continue // not marked seen: tried again next tick
 		}
 		s.push.mu.Lock()
@@ -540,6 +555,7 @@ func (s *Service) defaultPushSource(ctx context.Context, id Identity) ([]PushIte
 	snap := s.Collector.Snapshot(ctx)
 	snap.Sessions = s.applyNames(snap.Sessions)
 	snap.nonNil()
+	snap.Sent = s.sentStatuses(id, time.Now())
 	snap = s.forRole(id, snap)
 	rs := s.Collector.Reviews()
 	if id.Role == RoleAdmin {
