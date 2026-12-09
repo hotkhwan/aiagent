@@ -40,6 +40,8 @@ const (
 type roomDefaults struct {
 	ModelDefaults
 	Tiers *ModelTiers `json:"tiers,omitempty"`
+	// DeleteMergedBranches is the admin's switch; a room cannot turn it on itself.
+	DeleteMergedBranches bool `json:"deleteMergedBranches,omitempty"`
 }
 
 // ModelDefaults holds the admin-configured default model IDs for new sessions.
@@ -88,6 +90,27 @@ type Policy struct {
 	// PMSession is the one session that is this machine's PM (pm_session.go).
 	// Empty means the built-in PM only. Admin only.
 	PMSession string `json:"pmSession,omitempty"`
+
+	// DeleteMergedBranches: when a review's branch is seen merged, remove the
+	// room's local worktree and branch and, if the forge's API allows it with
+	// the vault token, the remote source branch (branchcleanup.go). Off by
+	// default. Admin only; set it in policy.json or POST /policy/delete-merged-branches.
+	DeleteMergedBranches bool `json:"deleteMergedBranches"`
+}
+
+// SetDeleteMergedBranches stores the admin's deleteMergedBranches switch and
+// publishes it to the rooms' instances.
+func (s *Service) SetDeleteMergedBranches(on bool) (Policy, error) {
+	policyMu.Lock()
+	p := s.LoadPolicy()
+	now := time.Now().UTC()
+	p.DeleteMergedBranches, p.ChangedAt = on, &now
+	err := s.savePolicy(p)
+	policyMu.Unlock()
+	if err == nil && s.OSUsers != nil {
+		s.writeRoomModel(p.Defaults.ClaudeNew, p.Defaults)
+	}
+	return p, err
 }
 
 // SetAutoApproveStart stores the admin's autoApproveStart switch and publishes
@@ -183,6 +206,7 @@ func (s *Service) LoadPolicy() Policy {
 				if host.Tiers != nil {
 					p.Tiers = *host.Tiers
 				}
+				p.DeleteMergedBranches = host.DeleteMergedBranches
 				if p.Defaults.ClaudeAdmin == "" && modelIDRE.MatchString(hostDefs.ClaudeAdmin) {
 					p.Defaults.ClaudeAdmin = hostDefs.ClaudeAdmin
 				}
