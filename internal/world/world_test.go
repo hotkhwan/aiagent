@@ -524,6 +524,14 @@ func newEnv(t *testing.T) *env {
 	return e
 }
 
+// testRequestTimeout bounds one request through e.do. fiber's own default is
+// one second of real time, which a request that legitimately does a lot of
+// work (a wake rescans the sessions wakeRounds times; the clock is injected,
+// so that is CPU, not waiting) overran on a loaded machine and failed with
+// "i/o timeout". The bound only catches a handler that hangs; no test
+// measures speed through it.
+const testRequestTimeout = 30 * time.Second
+
 func (e *env) do(t *testing.T, method, path, token, body string) (int, map[string]any, string) {
 	t.Helper()
 	var r io.Reader
@@ -537,7 +545,7 @@ func (e *env) do(t *testing.T, method, path, token, body string) (int, map[strin
 	if token != "" {
 		req.Header.Set(TokenHeader, token)
 	}
-	resp, err := e.app.Test(req)
+	resp, err := e.app.Test(req, fiber.TestConfig{Timeout: testRequestTimeout, FailOnTimeout: true})
 	if err != nil {
 		t.Fatal(err)
 	}
