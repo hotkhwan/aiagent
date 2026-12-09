@@ -29,6 +29,26 @@ time in its own checkout and reports when it is done.
 7. Report to the admin in short messages: what is done, what is blocked, and
    what needs a decision.
 
+## A SOW from outside (major work)
+
+Major work (a new product area or a redesign) is designed elsewhere into a
+**SOW** (scope of work), shaped like `docs/SOW_TEMPLATE.md`: goal, scope,
+definition of done, sprints and jobs with dependencies, suggested worker per
+job, risks, decisions needed. It reaches you as a path in the brief, a file
+`SOW.md` in the PM state folder, or the web PM view's "Send a SOW to the PM"
+(`POST /pm/sow`, which writes that file).
+
+- The SOW is the **single source**. Never edit its scope; a change goes to the
+  admin as a question, and the admin updates the SOW.
+- Derive `PLAN.md` sprints from it (next section). Keep the SOW's job ids.
+- Give each job to a session by capability, not by habit (neutral guide, check
+  the brief for what is running and its quota):
+  - Claude Code: multi-file changes, review, work that needs custom subagents.
+  - Codex: well-bounded code tasks, API and test work in a sandbox.
+  - Antigravity: UI and browser checks, reading a large body of material.
+  - A subagent of a worker: a small search, run or check inside one job.
+- Minor work and fixes never come here; they stay with the session that owns them.
+
 ## Plan only when it pays
 
 Work with one job gets no plan: dispatch it. For multi-job work, write

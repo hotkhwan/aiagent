@@ -277,7 +277,7 @@ const apiPrefix = "/aiagent/api"
 // double-encoded id slips past the protected-session check below.
 var userRoutes = map[string][]*regexp.Regexp{
 	"GET": compileAll(
-		`/me`, `/guides/user-(manual|slides)`, `/snapshot`, `/events`, `/models`, `/reviews`,
+		`/me`, `/guides/user-(manual|slides)`, `/sow-template`, `/snapshot`, `/events`, `/models`, `/reviews`,
 		// their own rules, read-only (userrules.go)
 		`/rules/mine`,
 		`/sessions/[A-Za-z0-9-]+`, `/sessions/[A-Za-z0-9-]+/(messages|suggest|sent)`,
