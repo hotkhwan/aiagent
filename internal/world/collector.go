@@ -350,6 +350,7 @@ func (c *Collector) collectLocked(ctx context.Context) Snapshot {
 	for i := range snap.Sessions {
 		snap.Sessions[i].Commands = c.commandCounts(snap.Sessions[i].SessionID)
 	}
+	c.markModelReverts(snap.Sessions)
 	snap.Runs = c.readRuns(tm)
 	if _, err := os.Stat(c.AgcmdPath); err != nil {
 		snap.Warnings = append(snap.Warnings, "agcmd not found at "+c.AgcmdPath+" — sending work is unavailable")

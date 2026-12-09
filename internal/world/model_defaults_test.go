@@ -108,7 +108,7 @@ func TestModelDefaultsSeededAndLegacyPolicyLoads(t *testing.T) {
 	}
 	wantSeed := map[string]string{
 		"claudeAdmin": "claude-sonnet-5-5",
-		"claudeNew":   "claude-haiku-5-5",
+		"claudeNew":   "claude-sonnet-5-5",
 		"agy":         "gemini-4-hydrogen-medium",
 		"codex":       "gpt-6.1-terra",
 	}
@@ -142,7 +142,7 @@ func TestModelDefaultsSeededAndLegacyPolicyLoads(t *testing.T) {
 	}
 	pol = m["details"].(map[string]any)["policy"].(map[string]any)
 	defs = pol["defaults"].(map[string]any)
-	if defs["claudeAdmin"] != "opus" || defs["claudeNew"] != "claude-haiku-5-5" || defs["agy"] != "gemini-4-hydrogen-medium" || defs["codex"] != "gpt-6-luna" {
+	if defs["claudeAdmin"] != "opus" || defs["claudeNew"] != "claude-sonnet-5-5" || defs["agy"] != "gemini-4-hydrogen-medium" || defs["codex"] != "gpt-6-luna" {
 		t.Fatalf("migrated defaults = %+v", defs)
 	}
 	if pol["idleIdeas"] != true || pol["idleTarget"] != "docs" {
@@ -189,7 +189,7 @@ func TestModelDefaultsSpawnArgvByProviderAndRole(t *testing.T) {
 		t.Fatalf("codex argv = %q, want -m gpt-6.1-terra", got)
 	}
 
-	// User token's room -> claudeNew (claude-haiku-5-5)
+	// User token's room -> claudeNew (claude-sonnet-5-5)
 	roomEnv := newEnv(t)
 	roomEnv.col.ProcRoot = filepath.Join(t.TempDir(), "no-proc-room")
 	roomEnv.col.Runner = hybridRunner{roomEnv.runner}
@@ -207,8 +207,8 @@ func TestModelDefaultsSpawnArgvByProviderAndRole(t *testing.T) {
 			roomArgs = strings.Join(c, " ")
 		}
 	}
-	if !strings.Contains(roomArgs, "--model claude-haiku-5-5") {
-		t.Fatalf("user room claude argv = %q, want --model claude-haiku-5-5", roomArgs)
+	if !strings.Contains(roomArgs, "--model claude-sonnet-5-5") {
+		t.Fatalf("user room claude argv = %q, want --model claude-sonnet-5-5", roomArgs)
 	}
 }
 
