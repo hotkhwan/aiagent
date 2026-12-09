@@ -3,6 +3,13 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.31.0 (unreleased)
+
+- feat(rules): topic rules. A user token's rules take `topics: [{name, text}]` (at most 10; name `[a-z0-9-]`, 40 characters; counted in the same 8000-character cap as `text`, which still works alone). Delivered in the room rules file as `## name` sections; a change restarts the room as before. In `GET`/`POST /tokens/:id/rules`, approve and `GET /rules/mine`. Web: add and remove topics in Accounts, rules; My rules shows them. th/en/ja/ru. Contract in `docs/adr/0001-admin-duty-accounts.md`.
+- feat(flow): release-size rule in `choose-flow` (major goes through a SOW to the PM; minor and fixes go straight to the owning session). `pm-base` takes a SOW from outside as the single source, derives `PLAN.md`, assigns jobs by capability. New `docs/SOW_TEMPLATE.md`; `GET /sow-template` downloads it (any token, paired phones too); `POST /pm/sow` (admin) saves a SOW as `SOW.md` in the PM state folder and the brief names it; PM view buttons "Send a SOW to the PM" and "Download the SOW template".
+- docs: `docs/CONTEXT_STANDARD.md` section 8, "What each CLI gets", with the gaps left open.
+- packaging (hand-install on existing hosts): the binary; the skills `choose-flow` and `pm-base` (`packaging/install-skills.sh`).
+
 ## v1.30.1 (2026-12-09)
 
 - fix(clis): "CLIs on this machine" and "Update all CLIs" now cover every Codex install, not only the first on PATH. On a host with the system npm copy (`/usr/bin/codex`, the one rooms run) and root's standalone one (`~/.local/bin/codex`), the old list showed only the standalone one as "manual" and the system copy stayed at a version whose model catalog no longer matched (0.142.5 made every Codex session fail with `model_not_in_accessible_catalog`). Each install is listed with its path and method; the one rooms run (outside the service user's home) is marked, in `GET /clis` as `rooms: true`, and per result in `POST /clis/update` status. The npm copy is updated with `npm install -g --prefix <its prefix> @openai/codex@latest` (argv only, no shell); the standalone copy with Codex's own `codex update`. Each install reports its own before/after version. th/en/ja/ru.

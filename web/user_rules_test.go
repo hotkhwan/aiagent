@@ -1,6 +1,7 @@
 package web
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -140,6 +141,28 @@ func TestSavingRulesSaysTheRoomRestarts(t *testing.T) {
 	for _, f := range []string{"i18n.js", "i18n_ja.js", "i18n_ru.js"} {
 		if !strings.Contains(readWebFile(t, f), "' — ห้องกำลังเริ่มใหม่':") {
 			t.Errorf("%s has no translation for the restart note", f)
+		}
+	}
+}
+
+// The copy of the SOW template that ships inside the binary is the doc.
+func TestSOWTemplateCopyMatchesDoc(t *testing.T) {
+	doc, err := os.ReadFile("../docs/SOW_TEMPLATE.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if readWebFile(t, "docs/SOW_TEMPLATE.md") != string(doc) {
+		t.Fatal("web/docs/SOW_TEMPLATE.md differs from docs/SOW_TEMPLATE.md: cp docs/SOW_TEMPLATE.md web/docs/")
+	}
+}
+
+// The PM view lets a person download the template next to "send a SOW".
+func TestPMViewHasSOWTemplateDownload(t *testing.T) {
+	app := readWebFile(t, "app.js")
+	body := jsFunc(t, app, "sowPicker")
+	for _, want := range []string{"/sow-template", "ดาวน์โหลดแม่แบบ SOW", "SOW_TEMPLATE.md"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("sowPicker is missing %s", want)
 		}
 	}
 }

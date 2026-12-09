@@ -5147,13 +5147,30 @@ function rulesEditor (t, r, request) {
   const max = h('input', { type: 'number', min: '0', max: '32', value: String(r.maxSessions || 0), 'aria-label': tr('session พร้อมกันสูงสุด') })
   const text = h('textarea', { rows: '8', maxlength: '8000', placeholder: tr('บทบาท: ทำอะไร ห้ามอะไร ไปที่ไหนได้ (agent ทุกตัวของห้องอ่าน แก้ไม่ได้)') })
   text.value = r.text || ''
+  // topics: named sections of the rules (code-style, api, testing); same size cap in total
+  const topicRows = []
+  const topicBox = h('div', { class: 'ruleTopics' })
+  const addTopic = (t) => {
+    const name = h('input', { type: 'text', maxlength: '40', pattern: '[a-z0-9-]{1,40}', value: t.name || '', placeholder: tr('ชื่อหัวข้อ (a-z 0-9 -)'), 'aria-label': tr('ชื่อหัวข้อ (a-z 0-9 -)') })
+    const txt = h('textarea', { rows: '4', maxlength: '8000', 'aria-label': tr('ข้อความของหัวข้อ') })
+    txt.value = t.text || ''
+    const row = { name, txt, el: null }
+    row.el = h('div', { class: 'ruleTopic' }, name, txt,
+      h('button', { type: 'button', class: 'ghost', onclick: () => { topicRows.splice(topicRows.indexOf(row), 1); row.el.remove(); addBtn.disabled = false } }, tr('ลบหัวข้อ')))
+    topicRows.push(row)
+    topicBox.append(row.el)
+    addBtn.disabled = topicRows.length >= 10
+  }
+  const addBtn = h('button', { type: 'button', class: 'ghost', onclick: () => addTopic({}) }, tr('+ เพิ่มหัวข้อ'))
+  ;(r.topics || []).forEach(addTopic)
   const body = () => ({
     allowNewSessions: allow.checked,
     workspaces: textList(ws.value),
     providers: provs.filter(x => x.box.checked).map(x => x.p),
     models: textList(models.value),
     maxSessions: Number(max.value) || 0,
-    text: text.value
+    text: text.value,
+    topics: topicRows.map(x => ({ name: x.name.value.trim(), text: x.txt.value }))
   })
   const save = async () => {
     try {
@@ -5180,6 +5197,7 @@ function rulesEditor (t, r, request) {
     field(tr('model ที่ใช้ได้ (คั่นด้วย ,)'), models),
     field(tr('session พร้อมกันสูงสุด (0 = ไม่จำกัด)'), max),
     field(tr('กฎ (ข้อความ)'), text),
+    h('div', { class: 'dlgField' }, h('span', null, tr('หัวข้อกฎ (แยกเป็นหัวข้อ เช่น code-style, api, testing — ขนาดรวมกับข้อความด้านบนไม่เกิน 8000 ตัวอักษร)')), topicBox, addBtn),
     request ? note : null,
     h('p', { class: 'note' }, tr('เซิร์ฟเวอร์บังคับขอบเขตเอง · ข้อความกฎส่งให้ Claude, Codex และ Antigravity ของห้องเป็นไฟล์ที่ห้องแก้ไม่ได้ แต่ agent ยังอ่านไฟล์ในโปรเจกต์ที่ผู้ใช้เขียนได้ด้วย')),
     h('div', { class: 'accRow' },
@@ -5239,6 +5257,7 @@ async function drawMyRules () {
       h('li', null, 'model: ' + any(r.models)),
       r.maxSessions ? h('li', null, tr('session พร้อมกันสูงสุด: ') + r.maxSessions) : null),
     text,
+    ...(r.topics || []).map(t => h('div', null, h('b', null, tr('หัวข้อ: ') + t.name), h('pre', { class: 'rulesText' }, t.text))),
     h('b', null, tr('ขอเปลี่ยนกฎ')), msg,
     h('div', { class: 'accRow' }, h('button', { type: 'button', class: 'pri', onclick: send }, tr('ส่งคำขอ'))),
     (d.requests || []).length ? h('ul', { class: 'ruleReqs' }, ...d.requests.map(q => h('li', null,
@@ -7730,7 +7749,37 @@ function pmRail (pm) {
       h('b', null, tr('ต้องยืนยันก่อนส่ง worker')),
       h('span', null, tr('PM แค่เสนอ — งานถูกสร้างเมื่อคุณกด “ยืนยันสร้างงาน” และถูกส่งให้ agent เมื่อคุณกด “อนุมัติเริ่มงาน” ที่แท็บ งาน'))),
     h('p', { class: 'note' }, tr('PM อ่านรูปแนบและไฟล์ในเครื่องไม่ได้ — เห็นเฉพาะข้อความ รายชื่อโครงการ งานที่เปิดอยู่ และสถานะ agent')),
+    h('h3', null, 'SOW'),
+    h('p', { class: 'note' }, tr('SOW (ไฟล์ .md ไม่เกิน 64 KB) ที่ออกแบบจากที่อื่น: PM ใช้เป็นแหล่งเดียวแล้วแตกเป็น PLAN.md')),
+    sowPicker(),
     h('button', { type: 'button', class: 'ghost', disabled: pm.thinking || !(pm.messages || []).length, onclick: resetPM }, tr('เริ่มบทสนทนาใหม่')))
+}
+
+// Hands the PM a SOW (scope of work) file: saved as SOW.md in the PM state folder
+function sowPicker () {
+  const f = h('input', { type: 'file', accept: '.md,.txt,text/markdown,text/plain', hidden: true })
+  f.onchange = async () => {
+    const file = f.files && f.files[0]
+    f.value = ''
+    if (!file) return
+    if (file.size > 64 * 1024) { toast(tr('SOW ใหญ่เกิน 64 KB'), true); return }
+    let text
+    try { text = await file.text() } catch (e) { toast(tr('อ่านไฟล์ไม่ได้'), true); return }
+    await spaced(() => act('/pm/sow', { text }, () => tr('ส่ง SOW ให้ PM แล้ว')))
+  }
+  const template = async () => {
+    try {
+      const res = await fetch('/aiagent/api/sow-template', { headers: authHeaders(), cache: 'no-store' })
+      if (!res.ok) throw new Error(String(res.status))
+      const url = URL.createObjectURL(await res.blob())
+      const a = h('a', { href: url, download: 'SOW_TEMPLATE.md' })
+      document.body.append(a); a.click(); a.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 10000)
+    } catch (e) { toast(tr('ดาวน์โหลดไม่สำเร็จ: ') + e.message, true) }
+  }
+  return h('div', { class: 'accRow' }, f,
+    h('button', { type: 'button', class: 'ghost', onclick: () => f.click() }, tr('ส่ง SOW ให้ PM')),
+    h('button', { type: 'button', class: 'ghost', onclick: template }, tr('ดาวน์โหลดแม่แบบ SOW')))
 }
 
 async function resetPM () {

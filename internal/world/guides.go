@@ -13,6 +13,19 @@ import (
 
 var guideRE = regexp.MustCompile(`^(user|admin)-(manual|slides)$`)
 
+// handleSOWTemplate serves docs/SOW_TEMPLATE.md (the copy in web/docs, kept
+// equal by a test) to any signed-in token.
+func (s *Service) handleSOWTemplate(c fiber.Ctx) error {
+	b, err := fs.ReadFile(uiFS, "docs/SOW_TEMPLATE.md")
+	if err != nil {
+		return hidden(c)
+	}
+	c.Set("Content-Type", "text/markdown; charset=utf-8")
+	c.Set("Content-Disposition", `attachment; filename="SOW_TEMPLATE.md"`)
+	c.Set("Cache-Control", "no-store")
+	return c.Send(b)
+}
+
 func (s *Service) handleGuide(c fiber.Ctx) error {
 	m := guideRE.FindStringSubmatch(c.Params("name"))
 	if m == nil || (m[1] == "admin" && identity(c).Role != RoleAdmin) {

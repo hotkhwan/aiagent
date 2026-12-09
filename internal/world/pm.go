@@ -63,6 +63,7 @@ func (s *Service) mountPM(api fiber.Router) {
 	api.Post("/pm/proposals/:id/dismiss", s.handlePMDismiss)
 	api.Post("/pm/reset", s.handlePMReset)
 	api.Post("/pm/session", s.handlePMSession)
+	api.Post("/pm/sow", s.handlePMSOW)
 }
 
 // agentStates says, per provider, whether a task could be routed to it now:

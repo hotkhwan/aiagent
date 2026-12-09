@@ -1665,6 +1665,19 @@ var EN = {
   'ยังไม่มีบัญชี AI ที่ login ไว้ กด + เพิ่มบัญชี AI เพื่อเริ่ม': 'No AI account signed in yet. Press + Add AI account to start',
   'admin ไม่ได้อนุญาตให้เปิด session ใหม่ (ดูกฎของฉัน)': 'An admin has not allowed you to open new sessions (see My rules)',
   'มีคำขอเปลี่ยนกฎรอตอบ': 'Rule change requests are waiting',
+  // v1.31.0: rule topics, SOW for the PM
+  'ดาวน์โหลดแม่แบบ SOW': 'Download the SOW template',
+  'หัวข้อกฎ (แยกเป็นหัวข้อ เช่น code-style, api, testing — ขนาดรวมกับข้อความด้านบนไม่เกิน 8000 ตัวอักษร)': 'Rule topics (split into named sections, e.g. code-style, api, testing; with the text above at most 8000 characters in total)',
+  'ชื่อหัวข้อ (a-z 0-9 -)': 'Topic name (a-z 0-9 -)',
+  'ข้อความของหัวข้อ': 'Topic text',
+  '+ เพิ่มหัวข้อ': '+ Add topic',
+  'ลบหัวข้อ': 'Remove topic',
+  'หัวข้อ: ': 'Topic: ',
+  'SOW (ไฟล์ .md ไม่เกิน 64 KB) ที่ออกแบบจากที่อื่น: PM ใช้เป็นแหล่งเดียวแล้วแตกเป็น PLAN.md': 'A SOW (scope of work, .md file up to 64 KB) designed elsewhere: the PM keeps it as the single source and derives PLAN.md from it',
+  'SOW ใหญ่เกิน 64 KB': 'The SOW is over 64 KB',
+  'อ่านไฟล์ไม่ได้': 'Could not read the file',
+  'ส่ง SOW ให้ PM แล้ว': 'SOW sent to the PM',
+  'ส่ง SOW ให้ PM': 'Send a SOW to the PM',
 }
 
 // English first; a Thai, Japanese or Russian browser gets its own language. A

@@ -164,6 +164,7 @@ process what you send their agents under their own terms.
 | Document | What is in it |
 |---|---|
 | [docs/INSTALL.md](docs/INSTALL.md) | Install, Linux server with rooms, workspaces, review pages, cutting a release |
+| [docs/SOW_TEMPLATE.md](docs/SOW_TEMPLATE.md) | Scope-of-work template for major releases: designed elsewhere, handed to the PM (also downloadable in the PM view) |
 | [docs/CONTEXT_STANDARD.md](docs/CONTEXT_STANDARD.md) | The token-saving standard: rules, skills, memory, HANDOFF, model tiers, subagents |
 | [docs/EXTERNAL_USER_RUNBOOK.md](docs/EXTERNAL_USER_RUNBOOK.md) | Adding an external user (Thai) |
 | [docs/PUBLIC_URL.md](docs/PUBLIC_URL.md) | An https address for the phone |

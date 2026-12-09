@@ -523,3 +523,25 @@ used it). Never a value.
   `Cache-Control: no-store`. Show the value field as a password field, send it
   once, clear it; there is no route that reads it back.
 
+## Addendum (v1.31.0, 2026-12-10): topic rules; SOW for the PM
+
+Rules gain `topics`, so an admin splits a room's rules into named sections
+instead of one blob. `text` stays and works alone (backward compatible).
+
+    topics  []{name, text}   (at most 10; name 1..40 of [a-z0-9-], unique;
+                              text not empty; the text of all topics plus
+                              `text` is at most 8000 characters in total)
+
+- `GET /tokens/:id/rules` and `GET /rules/mine` return `rules.topics` (`[]`
+  when none). `POST /tokens/:id/rules` and the `rules` of
+  `POST /rules/requests/:id/approve` accept it; 400 for a bad or duplicate
+  name, an empty topic, more than 10 topics, or a total over the cap.
+  Saving replaces the whole list (send every topic you keep).
+- The room's rules file shows `text` first, then one `## <name>` section per
+  topic, then the enforced scope. A change restarts the room's main session as
+  before (`roomRestart`).
+- `GET /sow-template` (any token, also a paired phone) downloads
+  `docs/SOW_TEMPLATE.md` as `text/markdown`, `attachment`, `no-store`.
+- `POST /pm/sow {text}` (admin, web) saves a SOW (at most 64 KB) as `SOW.md`
+  in the PM state folder and names it in the PM brief. Not on the phone list.
+
