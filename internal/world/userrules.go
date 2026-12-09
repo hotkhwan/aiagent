@@ -330,30 +330,36 @@ func roomRulesText(r Rules) string {
 
 // publishRoomRules writes /etc/aiagent/room-rules/<room>.md (root, 0600) or
 // removes it for default rules, then starts room-share.py to hand it to the
-// room read-only.
-func (s *Service) publishRoomRules(room string, r Rules) error {
+// room read-only. changed: the room's text is new or gone, so room-share.py
+// rewrites the room's file and agent-loop.sh restarts the room's main
+// session on it (watch_rules); the same text again changes nothing.
+func (s *Service) publishRoomRules(room string, r Rules) (changed bool, err error) {
 	dir := s.roomRulesDir()
 	if dir == "" || !osUserRE.MatchString(room) {
-		return nil
+		return false, nil
 	}
 	p := filepath.Join(dir, room+".md")
+	old, rerr := os.ReadFile(p)
 	if r.isDefault() {
 		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+			return false, err
 		}
+		changed = rerr == nil
 	} else {
+		text := roomRulesText(r)
+		changed = rerr != nil || string(old) != text
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return err
+			return false, err
 		}
 		if err := os.Chmod(dir, 0o700); err != nil {
-			return err
+			return false, err
 		}
 		tmp := p + ".tmp"
-		if err := os.WriteFile(tmp, []byte(roomRulesText(r)), 0o600); err != nil {
-			return err
+		if err := os.WriteFile(tmp, []byte(text), 0o600); err != nil {
+			return false, err
 		}
 		if err := os.Rename(tmp, p); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if s.OSUsers.Runner != nil {
@@ -361,7 +367,7 @@ func (s *Service) publishRoomRules(room string, r Rules) error {
 		defer cancel()
 		_, _ = s.OSUsers.Runner.Run(ctx, "systemctl", "start", "--no-block", roomShareUnit)
 	}
-	return nil
+	return changed, nil
 }
 
 // ---- routes ----
@@ -392,10 +398,11 @@ func (s *Service) handleTokenRules(c fiber.Ctx) error {
 }
 
 // setRules stores and publishes a token's rules; the caller holds no lock.
-func (s *Service) setRules(u UserToken, r Rules, by string) (Rules, error) {
-	r, err := r.clean()
+// restart: the room's text changed, so its main session restarts on it.
+func (s *Service) setRules(u UserToken, r Rules, by string) (_ Rules, restart bool, err error) {
+	r, err = r.clean()
 	if err != nil {
-		return Rules{}, err
+		return Rules{}, false, err
 	}
 	r.UpdatedAt, r.UpdatedBy = time.Now().UTC().Format(time.RFC3339), by
 	rulesMu.Lock()
@@ -406,9 +413,10 @@ func (s *Service) setRules(u UserToken, r Rules, by string) (Rules, error) {
 	}
 	rulesMu.Unlock()
 	if err != nil {
-		return Rules{}, err
+		return Rules{}, false, err
 	}
-	return r, s.publishRoomRules(u.OSUser, r)
+	restart, err = s.publishRoomRules(u.OSUser, r)
+	return r, restart, err
 }
 
 func actorName(who Identity) string {
@@ -428,11 +436,11 @@ func (s *Service) handleSetTokenRules(c fiber.Ctx) error {
 		if err != nil {
 			return nil, err
 		}
-		r, err := s.setRules(u, body, actorName(who))
+		r, restart, err := s.setRules(u, body, actorName(who))
 		if err != nil {
 			return nil, err
 		}
-		return fiber.Map{"id": u.ID, "rules": r}, nil
+		return fiber.Map{"id": u.ID, "rules": r, "roomRestart": restart}, nil
 	})
 }
 
@@ -521,6 +529,17 @@ func pruneRequests(rs []RuleRequest) []RuleRequest {
 	return rs
 }
 
+// ruleRequestsNow is every kept request; none when the file cannot be read.
+func (s *Service) ruleRequestsNow() []RuleRequest {
+	rulesMu.Lock()
+	defer rulesMu.Unlock()
+	f, err := s.loadRulesFile()
+	if err != nil {
+		return nil
+	}
+	return f.Requests
+}
+
 // pendingRuleRequests is the admins' badge count.
 func (s *Service) pendingRuleRequests() int {
 	rulesMu.Lock()
@@ -602,16 +621,17 @@ func (s *Service) handleRuleDecision(approve bool) fiber.Handler {
 				return nil, ErrConflict("คำขอนี้ตอบไปแล้ว")
 			}
 			var applied *Rules
+			restart := false
 			if approve && body.Rules != nil {
 				u, err := s.tokenByID(f.Requests[idx].TokenID)
 				if err != nil {
 					return nil, err
 				}
-				r, err := s.setRules(u, *body.Rules, actorName(who))
+				r, changed, err := s.setRules(u, *body.Rules, actorName(who))
 				if err != nil {
 					return nil, err
 				}
-				applied = &r
+				applied, restart = &r, changed
 			}
 			rulesMu.Lock()
 			defer rulesMu.Unlock()
@@ -629,7 +649,7 @@ func (s *Service) handleRuleDecision(approve bool) fiber.Handler {
 				f.Requests[i].Note = note
 				f.Requests[i].DecidedAt = time.Now().UTC().Format(time.RFC3339)
 				f.Requests[i].DecidedBy = actorName(who)
-				out := fiber.Map{"request": f.Requests[i]}
+				out := fiber.Map{"request": f.Requests[i], "roomRestart": restart}
 				if applied != nil {
 					out["rules"] = *applied
 				}
@@ -651,7 +671,7 @@ func (s *Service) dropRules(u UserToken) {
 		}
 	}
 	rulesMu.Unlock()
-	_ = s.publishRoomRules(u.OSUser, defaultRules())
+	_, _ = s.publishRoomRules(u.OSUser, defaultRules())
 }
 
 func (s *Service) mountRules(api fiber.Router) {
