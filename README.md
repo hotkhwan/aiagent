@@ -98,6 +98,10 @@ for Claude Code, Codex and Antigravity:
 - **Push with tiers.** `urgent` (answers, waiting), `normal` (reviews),
   `passive` (done). Items for one session within 2 minutes arrive as one push.
 - **Queue status** for messages you sent, and the room's AI accounts page.
+- **In-app updates on Android.** A new Play build shows a banner; it downloads
+  in the background and installs with one tap.
+- **No screenshots of your work.** Android blocks them; on iOS a screenshot or
+  screen recording shows the joinanny cover instead of the app.
 - iOS is on [TestFlight](https://testflight.apple.com/join/DSd8z8qf). Android is
   in closed testing on Google Play; to help test it, say so in
   [Discussions](https://github.com/hotkhwan/aiagent/discussions).
