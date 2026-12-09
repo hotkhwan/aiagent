@@ -274,3 +274,96 @@ already did this for `install.sh`.
   and `inheritNote` (text, Thai).
 - Main service with rooms: codex `apiKey` (bool), present only there. Setting
   the key is web only (phones get 403).
+
+## Addendum (v1.29.0, 2026-12-09): room users open sessions; creator tags; rules per user token
+
+Owner decisions (2026-12-09), with what was chosen.
+
+### Room users open sessions in their own room
+
+`POST /sessions` joins `userRoutes`, only on an `--os-users` host and only for
+a token with a room: the gate sends it to the user's own instance (never
+another room, never the main service; `X-Aiagent-As` from a user is ignored as
+before). The room's instance opens it with the room's AI accounts (v1.25/
+v1.26). It is audited as `aiagent.forward` here and `aiagent.sessionCreate`
+in the room, and limited to one write a second by the room's instance. In
+shared mode (no rooms) a user still cannot open one: it would run in the
+admin's account.
+
+### Who opened a session
+
+The main service names the creator; a room trusts only what the main service
+sends it (`X-Aiagent-Creator`, set on the forwarded request; the browser's own
+headers are never passed on). A session opened from the web or app records
+`createdBy` (the user's name, the admin-duty account's name, or `admin` for
+the root admin token) and `createdByRole` (`user` / `duty` / `admin`) in
+`managed-sessions.json`; the List, `GET /sessions/:id`, `/snapshot` and the
+ended list carry both. A default name starts with the creator
+(`pattester · Claude · repo (slug)`); a name the user typed is kept as is.
+Sessions made before v1.29.0 have no creator and show none.
+
+### Rules per user token: one module, enforced in the gate
+
+`internal/world/userrules.go` keeps, per user token id, in the main service's
+`user-rules.json` (0600):
+
+    allowNewSessions bool      (default true)
+    workspaces       []string  (empty = every workspace of the room)
+    providers        []string  (claude | codex | agy; empty = all)
+    models           []string  (empty = any)
+    maxSessions      int       (0 = only the machine's own limit)
+    text             string    (the rules text, at most 8000 characters)
+
+Its interface is small: `Get`, `Set`, `Drop`, the change requests, and one
+pure decision, `Rules.allowSession(workspace, provider, model)`. The gate calls
+it for a user's `POST /sessions` before the request is forwarded, and for the
+model routes (`POST /sessions/:id/model`, `POST /codex/model`). The number of
+open sessions is decided where it can be counted without a race: the main
+service sends the room `X-Aiagent-Max-Sessions`, and the room checks it under
+the same lock as the machine's own limit, counting the sessions opened from
+the web that still run (the room's main session is not one of them).
+Admins (root and admin-duty accounts) are never held to rules: rules are for
+role `user`.
+
+Who may set them: admins, which includes admin-duty accounts. `self` (the
+root admin token) has no rules and `POST /tokens/self/rules` is refused for
+everyone (v1.24 root-only protections unchanged). A user cannot set their own:
+the routes are not in `userRoutes`.
+
+### How the rules text reaches every CLI
+
+Extending room-share (not a parallel mechanism): the main service writes the
+room's text to `/etc/aiagent/room-rules/<room>.md` (root, 0600, the
+directory 0700; rooms cannot read `/etc/aiagent` and Claude's room settings
+deny it), and starts `aiagent-room-share.service`. `room-share.py` (root)
+writes `/usr/local/share/aiagent/room/rules/<room>.md`, root-owned, mode 0640,
+group the room's own group, in a root-owned 0755 directory: the room's user
+can read it, not change, rename or remove it.
+
+- Claude Code: `--append-system-prompt-file <that file>` on every start by
+  `agent-loop.sh` (the room's main session) and on every session the room's
+  instance opens. It is part of the system prompt, above every CLAUDE.md.
+- Codex: `-c developer_instructions=<the text>` on every Codex the room opens
+  (a developer message, above AGENTS.md).
+- Antigravity (agy): no system-prompt flag is known (agy is not installed on
+  point-core to check); `agent-loop.sh` links `~/.gemini/GEMINI.md` to the
+  file on every start, replacing what is there.
+
+Limits, said plainly: the room user and its agents own their home and work
+folders. They can write a project `CLAUDE.md`, `AGENTS.md` or `GEMINI.md`
+that says the opposite, or unlink the GEMINI.md link between two starts; the
+CLIs read those too. The text is an instruction to a model, not a fence.
+What is enforced is the scope above (server side) and the room's OS user,
+settings and firewall. Codex's argv can be read by other local users in
+`/proc` while it runs; the text is not a secret.
+
+### Change requests
+
+A user (web or phone) sends `POST /rules/requests {"message"}` (at most 2000
+characters, at most 5 pending per token, one write a second, audited
+`aiagent.rulesRequest`). Admins list them (`GET /rules/requests`), approve
+(`POST /rules/requests/:id/approve {"note"?, "rules"?}`: `rules`, when sent,
+is applied in the same step) or reject (`.../reject {"note"}`), audited.
+`/snapshot` carries `ruleRequests` (pending count) for admins: the web shows a
+badge. The user reads their rules and their requests' status from
+`GET /rules/mine`. A push for a new request is not sent (open question).
