@@ -2070,3 +2070,13 @@ dialog.screenPop.devicesDlg { width: min(460px, calc(100vw - 32px)); max-width: 
 .briefRow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 6px 0 }
 .briefRow .note { flex-basis: 100% }
 .polRow input[type="text"] { flex: 1; min-width: 140px; background: var(--sky); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; color: inherit; font: inherit }
+
+/* v1.29.0: who opened a session, the list filtered by it, rules and requests */
+#accountsBtn { position: relative }
+.creatorChip { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: .75em; font-weight: 500; border: 1px solid var(--line); color: var(--muted); cursor: pointer; vertical-align: middle }
+.creatorChip.role-admin, .creatorChip.role-duty { border-color: var(--brand) }
+.creatorFilter { display: flex; gap: 8px; align-items: center; margin: 4px 0 8px }
+.rulesText { white-space: pre-wrap; max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 8px }
+.ruleReqs { list-style: none; padding: 0 }
+.ruleReqs li { border-top: 1px solid var(--line); padding: 8px 0 }
+.rulesCard textarea, .accCard textarea { width: 100%; box-sizing: border-box }

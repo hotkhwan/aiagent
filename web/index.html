@@ -48,7 +48,7 @@
   <button type="button" class="ghost" id="previewBtn" hidden title="หน้าที่ agent ของห้องกำลังสร้าง">🖥 พรีวิว</button>
   <button type="button" class="ghost" id="newSessBtn" hidden title="เปิด session ใหม่พร้อม git worktree">+ เปิด session</button>
   <button type="button" class="ghost bell" id="releaseBtn" hidden aria-label="เวอร์ชันใหม่ของ aiagent" title="เวอร์ชันใหม่ของ aiagent">🔔<span class="bellDot" id="releaseDot" hidden></span></button>
-  <button type="button" class="ghost" id="accountsBtn" hidden title="บัญชี Claude / Codex บนเครื่องนี้">👤 บัญชี</button>
+  <button type="button" class="ghost" id="accountsBtn" hidden title="บัญชี Claude / Codex บนเครื่องนี้">👤 บัญชี<span class="bellDot" id="rulesDot" hidden title="มีคำขอเปลี่ยนกฎรอตอบ"></span></button>
   <button type="button" class="ghost" id="connectBtn" title="เชื่อมต่อแอปมือถือ AI Agent World">📱 แอป</button>
 </header>
 
@@ -145,6 +145,7 @@
   <div class="spHead"><h2>บัญชี AI บนเครื่องนี้</h2><form method="dialog"><button class="ghost" aria-label="ปิด">✕</button></form></div>
   <nav class="accJump" id="accJump" aria-label="ไปที่หมวด">
     <button type="button" class="ghost" data-jump="accountsBody">บัญชี AI</button>
+    <button type="button" class="ghost" data-jump="rulesBody">กฎ</button>
     <button type="button" class="ghost" data-jump="updateBody">อัปเดต</button>
     <button type="button" class="ghost" data-jump="tokenBody">Token ผู้ใช้</button>
     <button type="button" class="ghost" data-jump="vaultBody">บริการภายนอก</button>
@@ -157,6 +158,7 @@
     </span>
   </nav>
   <div class="spBody" id="accountsBody"></div>
+  <div class="spBody" id="rulesBody"></div>
   <div class="spBody" id="updateBody"></div>
   <div class="spBody" id="cliBody"></div>
   <div class="spBody" id="tokenBody"></div>
@@ -186,6 +188,7 @@
         <option value="agy">Antigravity (--mode auto)</option>
       </select>
     </label>
+    <label class="dlgField" id="nsModelRow" hidden><span>Model</span><select id="nsModel"></select></label>
     <label class="remember"><input type="checkbox" id="nsWt" checked> สร้าง git worktree และ branch ใหม่แยกให้</label>
     <label class="dlgField"><span>ชื่อ session / branch (ไม่บังคับ)</span><input id="nsName" maxlength="40" autocomplete="off" placeholder="เช่น fix-login"></label>
     <label class="dlgField"><span>คำสั่งเริ่มต้น (ไม่บังคับ)</span><textarea id="nsPrompt" rows="3" maxlength="4000" placeholder="พิมพ์งานที่อยากให้เริ่มทำทันที หรือเว้นว่างเพื่อเปิดรอ…"></textarea></label>
