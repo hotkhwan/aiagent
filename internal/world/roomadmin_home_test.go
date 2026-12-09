@@ -96,8 +96,9 @@ func TestAdminDutyHomeIsItsOwnRoomWithEverySessionInReach(t *testing.T) {
 		t.Fatalf("policy = %d, boss saw %v", code, log.saw("boss"))
 	}
 	// the root admin is unchanged: the machine's own workspaces
-	if _, _, body := e.do(t, "GET", apiPrefix+"/snapshot", root, ""); !strings.Contains(body, `"api"`) || strings.Contains(body, `"boss-ws"`) {
-		t.Fatalf("root's snapshot: %s", body)
+	// (the rooms' are offered beside them, roomWorkspaces)
+	if own, _ := snapRoomWorkspaces(t, e, root); !contains(own, "api") || contains(own, "boss-ws") {
+		t.Fatalf("root's own workspaces: %v", own)
 	}
 	// a plain user still cannot cross rooms
 	next(e)
