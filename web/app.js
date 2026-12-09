@@ -495,11 +495,14 @@ function renderConn () {
 function renderBanner () {
   const b = $('banner')
   const q = (st.snap.quotas || []).filter(x => x.confidence === 'actual')
-  const worst = q.find(x => x.mode === 'reserve') || q.find(x => x.mode === 'critical') || q.find(x => x.mode === 'eco')
+  // From critical (30% or less left) only, and as a slim pill: a full-width bar
+  // at eco (69% used) cost the conversation a row. Below that the top bar's
+  // Quota badge carries the number (owner, 2026-12-09).
+  const worst = q.find(x => x.mode === 'reserve') || q.find(x => x.mode === 'critical')
   const warn = (st.snap.warnings || [])[0]
   if (worst) {
     b.hidden = false
-    b.className = 'banner'
+    b.className = 'banner quotaPill ' + worst.mode
     b.textContent = providerName[worst.providerId] + tr(' ใช้ไป ') + Math.round(worst.usedPercent) + '%' + (worst.windowMinutes ? ' (' + windowName(worst.windowMinutes) + ')' : '') + (worst.resetsAt ? tr(' · รีเซ็ต ') + new Date(worst.resetsAt).toLocaleString(localeTag(), { dateStyle: 'short', timeStyle: 'short' }) : '')
   } else if (warn) {
     b.hidden = false
@@ -2498,8 +2501,10 @@ function sessionHeader (sess) {
   const stateDot = h('i')
   stateDot.style.background = !sess.live ? 'var(--line)' : sess.status === 'running' ? 'var(--brand)' : sess.status === 'needsInput' ? 'var(--amber)' : 'var(--muted)'
   return [
+    // one row (owner, 2026-12-09): the back arrow, the session, its chips,
+    // the model and mode controls and the bell; a narrow pane wraps it
     h('div', { class: 'sessTop' },
-      h('div', { class: 'sessBar' }, h('button', { type: 'button', class: 'ghost', onclick: back }, tr('← ภาพรวม')), noticesCtl(sess)),
+      h('button', { type: 'button', class: 'ghost backBtn', title: tr('← ภาพรวม'), 'aria-label': tr('← ภาพรวม'), onclick: back }, '←'),
       h('div', { class: 'who' }, ava, h('div', null,
         h('h2', { class: 'nameRow' }, h('span', null, nameOf(sess)), pmBadge(sess),
           sess.readOnly || sess.protected && isUser() ? null : h('button', { type: 'button', class: 'ghost renameBtn', title: tr('เปลี่ยนชื่อที่แสดงในเว็บ'), 'aria-label': tr('เปลี่ยนชื่อ'), onclick: () => renameSession(sess) }, '✎')),
@@ -2515,7 +2520,7 @@ function sessionHeader (sess) {
         (sess.childSessions || []).length
           ? h('button', { type: 'button', class: 'pill work subToggle' + (st.kidsOpen ? ' on' : ''), 'aria-expanded': String(!!st.kidsOpen), onclick: () => { st.kidsOpen = !st.kidsOpen; st.inspKey = ''; renderInspector() } }, childTallyText(sess) + ' ' + (st.kidsOpen ? '▴' : '▾'))
           : null),
-      modelRow(sess), modeSwitch(sess)),
+      modelRow(sess), modeSwitch(sess), noticesCtl(sess)),
     st.subsOpen ? subCards(sess) : null,
     st.kidsOpen ? childCards(sess) : null,
     promptBox(sess)
@@ -2581,7 +2586,7 @@ function closeNotices (focusBtn) {
 // Swaps the bell for a fresh one when what it shows changed, without
 // rebuilding the pane (the conversation keeps its place).
 function refreshNotices (sess) {
-  const bar = $('insp').querySelector('.sessBar')
+  const bar = $('insp').querySelector('.sessTop')
   if (!bar) return
   const old = bar.querySelector('.notices')
   const now = noticesCtl(sess)
@@ -3649,11 +3654,12 @@ function modelName (id) {
 // through tmux), and never for a protected session, which the service refuses.
 function modeSwitch (sess) {
   if (isUser() || !sess.live || !sess.messageVia || sess.readOnly || sess.protected) return null
-  const btn = h('button', { type: 'button', class: 'ghost', title: tr('ส่ง Shift+Tab เข้า session นี้ครั้งเดียว'), onclick: () => switchMode(sess, btn) }, tr('สลับโหมด (Shift+Tab)'))
   const note = sess.runtimeType === 'agyCli' ? tr('Antigravity: กดแล้วสลับ accept-edits → auto → plan')
     : sess.runtimeType === 'codexCli' ? tr('Codex: ปุ่มนี้สลับ plan mode ไม่ใช่โหมดการอนุมัติ')
       : tr('Claude Code: สลับโหมดสิทธิ์ของ Claude Code ตามที่ CLI กำหนด')
-  return h('div', { class: 'modelRow' }, btn, h('small', { class: 'note' }, note))
+  // the hint is the tooltip: as a line of its own it took the header's width
+  const btn = h('button', { type: 'button', class: 'ghost modeBtn', title: tr('ส่ง Shift+Tab เข้า session นี้ครั้งเดียว') + ' · ' + note, onclick: () => switchMode(sess, btn) }, tr('สลับโหมด (Shift+Tab)'))
+  return btn
 }
 
 // one press; the button is off while the request runs, and the result is the toast

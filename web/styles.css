@@ -242,10 +242,33 @@ dialog::backdrop { background: rgba(5,8,18,.7) }
 .sessTop { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px }
 .sessTop .who { min-width: 0 }
 .sessTop .modelRow { margin: 0 }
-/* the back button and, at the right, the session's notices (one bell) */
-.sessBar { position: relative; flex: 1 0 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0 }
+/* One row (owner, 2026-12-09): the back arrow, the session, its chips, the
+   model and mode controls and, at the right, the session's notices (one bell).
+   A narrow pane wraps it. The row holds the bell's list, so it is the box the
+   list hangs from. */
+.sessTop { position: relative }
+.sessTop .backBtn { flex: none; padding: 4px 9px; font-size: 16px; line-height: 1 }
 /* room for the badge that sits over the corner: the pane clips what overflows */
-.notices { flex: none; margin: 8px 8px 0 0 }
+.notices { flex: none; margin: 8px 8px 0 auto }
+@media (min-width: 701px) {
+  .sessTop { gap: 6px 10px }
+  .sessTop .ava { width: 36px; height: 36px; border-radius: 10px }
+  .sessTop .who { gap: 8px }
+  .sessTop .who > div { display: flex; align-items: baseline; gap: 8px; min-width: 0 }
+  .sessTop .who h2 { font-size: 16px; white-space: nowrap }
+  .sessTop .who p { font-size: 12px; white-space: nowrap }
+  .sessTop .state { font-size: 13px; gap: 6px }
+  .sessTop .state .pill { margin-left: 2px; padding: 2px 9px; font-size: 12px }
+  .sessTop .modelChip { padding: 2px 9px; font-size: 12px }
+  .sessTop .modeBtn { padding: 4px 9px; font-size: 13px }
+  .sessTop .notices { margin: 4px 4px 0 auto }
+  .sessTop .noticesBtn { height: 32px; min-width: 36px }
+  /* typing mode's fixed ✕ sits over the row's right end */
+  body.typing .sessTop { padding-right: 44px }
+}
+/* a quota that is running out: a slim pill, not a bar across the page */
+.banner.quotaPill { align-self: center; margin: 4px auto; padding: 2px 14px; border: 1px solid currentColor; border-radius: 999px; font-size: 13px; line-height: 20px }
+.banner.quotaPill.reserve { background: rgba(242,114,127,.12); color: var(--rose) }
 .noticesBtn { position: relative; display: inline-flex; align-items: center; justify-content: center; min-width: 40px; height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid #A08BEA; background: rgba(160,139,234,.18); color: var(--ink); font: inherit; font-size: 16px; cursor: pointer }
 .noticesBtn:hover, .noticesBtn[aria-expanded="true"] { background: rgba(160,139,234,.32) }
 .noticesBtn:focus-visible { outline: 2px solid #CDBEFF; outline-offset: 2px }

@@ -16,8 +16,9 @@ func TestSessionNoticesAreOneBell(t *testing.T) {
 	if strings.Contains(head, "revAlert") || strings.Contains(head, "class: 'doing'") || strings.Contains(head, "openReviewsOf") {
 		t.Errorf("sessionHeader must not stack review or live-line rows above the conversation")
 	}
-	if !strings.Contains(head, "noticesCtl(sess)") || !strings.Contains(head, "class: 'sessBar'") {
-		t.Errorf("sessionHeader must put noticesCtl in the header bar beside the back button")
+	// one header row since 2026-12-09 (session_header_test.go): the bell is its last item
+	if !strings.Contains(head, "modeSwitch(sess), noticesCtl(sess))") {
+		t.Errorf("sessionHeader must put noticesCtl at the end of the header row")
 	}
 	ctl := jsFunc(t, app, "noticesCtl")
 	for _, want := range []string{"if (!items.length) return null", "noticesBadge", "'aria-expanded'", "'aria-haspopup'", "openReview(x.id)", "'Escape'", "tr('เปิดตรวจ →')"} {
