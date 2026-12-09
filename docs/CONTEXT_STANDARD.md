@@ -130,3 +130,38 @@ Three tiers per CLI. The admin sets them in settings ("Model tiers"); `GET
 
 Review these when a rules file is edited, a skill is added, or the ledger
 shows a room spending more for the same work.
+
+## 8. What each CLI gets
+
+Audited for v1.31.0 against `internal/world/sessions_spawn.go`,
+`internal/world/userrules.go`, `packaging/room-share.py` and
+`packaging/agent-loop.sh`. "Room" is a user token's own room; "root" is the
+admin's own session.
+
+| | Claude Code | Codex | Antigravity |
+|---|---|---|---|
+| Always-loaded rules, room | room rules file via `--append-system-prompt-file`, plus `~/.claude/CLAUDE.md` linked to the shared base (rules, skills index, memory index) | room rules, then the shared `AGENTS.md`, as `developer_instructions` (cut at 12 KB, tail first) | `~/.gemini/GEMINI.md` written by `agent-loop.sh` from the room rules and the shared text, rewritten when skills change |
+| Always-loaded rules, root | the host's own `~/.claude/CLAUDE.md` | the host's own `~/.codex/AGENTS.md` | the host's own `~/.gemini/GEMINI.md` |
+| Skills index | native, from `~/.claude/skills` (shipped skills are copied in by `install-skills.sh`, shared to rooms by `room-share.py`) | a list of path and description inside the shared text; the agent reads the file | the same list, inside GEMINI.md |
+| Skills index, root | native | none from aiagent | none from aiagent |
+| Agents (subagent definitions `finder`, `runner`) | `~/.claude/agents`, shared to rooms | none: Codex has no shipped definitions | none |
+| Model tiers | mid is the default; top and small seeded | mid seeded; top and small set by the admin | mid seeded; top and small set by the admin |
+| Subagent default model | small tier through `CLAUDE_CODE_SUBAGENT_MODEL`, set at each room start | not set: the brief names it (section 6) | not set: the brief names it |
+| Memory | shared notes marked `share: rooms` are indexed in the shared text; the CLI's own memory stays its own | the same index, inside the shared text | the same index, inside GEMINI.md |
+| Hooks | added in v1.31.0 by the hooks work (`packaging/hooks`); see its docs | see the hooks docs | see the hooks docs |
+
+Gaps left open, and why:
+
+- **Agent definitions for Codex and Antigravity.** Their CLIs have no shared
+  folder of subagent definitions that aiagent can fill; the brief of a
+  subagent carries the same content instead (section 6).
+- **Subagent default model for Codex and Antigravity.** Neither CLI has a
+  setting like `CLAUDE_CODE_SUBAGENT_MODEL` we can rely on; model tiers apply
+  to the session only.
+- **Skills index at root for Codex and Antigravity.** Root runs on the host's
+  own files; writing into them would change a person's own setup. The skills
+  are in `~/.claude/skills`, and `AGENTS.md` can point to them (admin's choice).
+- **Top and small tiers for Codex and Antigravity** stay unset until the admin
+  picks a model; aiagent does not guess a model id.
+- **Codex cut at 12 KB.** The rules go in argv, so the shared text is cut at its
+  end; the cut text names the full file.
