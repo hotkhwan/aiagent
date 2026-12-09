@@ -277,6 +277,8 @@ const apiPrefix = "/aiagent/api"
 var userRoutes = map[string][]*regexp.Regexp{
 	"GET": compileAll(
 		`/me`, `/guides/user-(manual|slides)`, `/snapshot`, `/events`, `/models`, `/reviews`,
+		// their own rules, read-only (userrules.go)
+		`/rules/mine`,
 		`/sessions/[A-Za-z0-9-]+`, `/sessions/[A-Za-z0-9-]+/(messages|suggest|sent)`,
 		`/uploads/[A-Za-z0-9.-]+`,
 		`/faces`, `/faces/account`, `/faces/sessions/[A-Za-z0-9-]+`,
@@ -288,6 +290,9 @@ var userRoutes = map[string][]*regexp.Regexp{
 	"PUT":    compileAll(`/faces/(account|settings)`, `/faces/sessions/[A-Za-z0-9-]+`),
 	"DELETE": compileAll(`/faces/account`, `/faces/sessions/[A-Za-z0-9-]+`),
 	"POST": compileAll(
+		// a new session in their own room, held to their rules (userMay,
+		// userRulesGate); a change request to their rules
+		`/sessions`, `/rules/requests`,
 		`/events/ticket`, `/messages`, `/uploads`, `/preview/ticket`, `/push/devices`, `/push/devices/remove`, `/connect/pair`, `/connect/pair/cancel`, `/connect/devices/[0-9a-f]{12}/revoke`,
 		// signing a browser in with this token's own scope (loginqr.go)
 		`/login-qr/[A-Za-z0-9_-]{22}/(info|approve)`,
@@ -340,6 +345,11 @@ func (s *Service) userMay(c fiber.Ctx) bool {
 				return biz.Allows("codex")
 			}
 		}
+	}
+	// a new session runs in the user's own room: never without rooms, where
+	// it would run in the admin's own account
+	if c.Method() == "POST" && path == "/sessions" && (s.OSUsers == nil || who.OSUser == "") {
+		return false
 	}
 	if c.Method() == "POST" {
 		if m := sessionModelPathRE.FindStringSubmatch(path); m != nil {
@@ -695,6 +705,9 @@ func (s *Service) handleTokenCreate(c fiber.Ctx) error {
 			if err := s.Duties.Set(osUser, body.Duty); err != nil {
 				return nil, err
 			}
+			if err := s.externalOwnAccounts(osUser, body.Duty); err != nil {
+				return nil, err
+			}
 		}
 		return fiber.Map{"id": u.ID, "name": u.Name, "token": token, "duty": body.Duty}, nil
 	})
@@ -732,6 +745,14 @@ func (s *Service) handleTokenRevoke(c fiber.Ctx) error {
 				_ = s.Duties.Set(u.OSUser, "")
 			}
 		}
+		// its rules and its room's rules text go with it (userrules.go)
+		if st, err := s.Store.Load(); err == nil {
+			for _, u := range st.Users {
+				if u.ID == id {
+					s.dropRules(u)
+				}
+			}
+		}
 		if err := s.Store.RevokeUser(id); err != nil {
 			return fiber.Map{"id": id}, err
 		}
@@ -765,6 +786,9 @@ func (s *Service) handleTokenDuty(c fiber.Ctx) error {
 		for _, u := range st.Users {
 			if u.ID == id && u.OSUser != "" {
 				if err := s.Duties.Set(u.OSUser, body.Duty); err != nil {
+					return nil, err
+				}
+				if err := s.externalOwnAccounts(u.OSUser, body.Duty); err != nil {
 					return nil, err
 				}
 				s.syncAdminList(context.Background())
