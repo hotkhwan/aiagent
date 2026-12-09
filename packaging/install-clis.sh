@@ -60,10 +60,14 @@ install_claude() {
 }
 
 # Only the binary, checked against the vendor's manifest; its own installer also
-# edits shell profiles.
+# edits shell profiles. As root on Linux it goes to /usr/local/bin/agy, where
+# the rooms (OS users of their own) find it too, and ~/.local/bin/agy links
+# to it (as `aiagent install-agy` does).
 install_agy() {
 	command -v python3 >/dev/null 2>&1 || { echo "python3 is needed to install agy" >&2; return 1; }
-	mkdir -p "$bindir" && python3 - "$bindir/agy" <<'EOF_AGY'
+	dest="$bindir/agy"
+	if [ "$(id -u)" = 0 ] && [ "$(uname -s)" = Linux ]; then dest=/usr/local/bin/agy; fi
+	mkdir -p "$bindir" && python3 - "$dest" <<'EOF_AGY'
 import hashlib, io, json, os, platform, sys, tarfile, urllib.request
 plat = {"Linux": "linux", "Darwin": "darwin"}[platform.system()]
 arch = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}[platform.machine()]
@@ -79,6 +83,11 @@ with open(sys.argv[1] + ".new", "wb") as f:
 os.chmod(sys.argv[1] + ".new", 0o755)
 os.replace(sys.argv[1] + ".new", sys.argv[1])
 EOF_AGY
+	rc=$?
+	if [ $rc = 0 ] && [ "$dest" != "$bindir/agy" ] && [ -f "$bindir/agy" ] && [ ! -L "$bindir/agy" ]; then
+		ln -sfn "$dest" "$bindir/agy.aiagent-link" && mv -f "$bindir/agy.aiagent-link" "$bindir/agy"
+	fi
+	return $rc
 }
 
 # npm_cli PACKAGE: per-user prefix, so nothing needs root

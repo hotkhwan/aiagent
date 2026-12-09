@@ -48,12 +48,14 @@
 package world
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"html"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -366,7 +368,7 @@ func (s *Service) gate(c fiber.Ctx) error {
 	if who.Role != RoleAdmin && !s.userMay(c) {
 		return c.Status(fiber.StatusForbidden).JSON(failEnv("AIAGENT_ADMIN_ONLY", "ต้องใช้ token ของ admin"))
 	}
-	if who.DeviceID != "" && !deviceMay(c) && !s.deviceRoomAccounts(c, who) {
+	if who.DeviceID != "" && !deviceMay(c) && !s.deviceRoomAccounts(c, who) && !s.deviceRoomVault(c, who) {
 		return c.Status(fiber.StatusForbidden).JSON(failEnv("AIAGENT_DEVICE_FORBIDDEN", "ทำจากโทรศัพท์ไม่ได้ ใช้หน้าเว็บด้วย token ของ admin"))
 	}
 	if who.Role != RoleAdmin && !userTextAllowed(c) {
@@ -426,6 +428,24 @@ func (s *Service) route(c fiber.Ctx, who Identity) error {
 	return c.Next()
 }
 
+// indexPage is index.html with the version serving it, which app.js keeps as
+// the version of the page it is: a tab loaded before an upgrade then knows,
+// even when it signs in afterwards, that it is old (v1.29.1).
+func (s *Service) indexPage(c fiber.Ctx) error {
+	if !s.Store.Enabled() {
+		return hidden(c)
+	}
+	b, err := fs.ReadFile(uiFS, "index.html")
+	if err != nil {
+		return hidden(c)
+	}
+	b = bytes.Replace(b, []byte(`<meta name="aiagent-version" content="">`), []byte(`<meta name="aiagent-version" content="`+html.EscapeString(s.version())+`">`), 1)
+	s.pageHeaders(c)
+	c.Set("Cache-Control", "no-cache, no-store, must-revalidate, no-transform")
+	c.Status(fiber.StatusOK).Type("html")
+	return c.Send(b)
+}
+
 func (s *Service) pageHeaders(c fiber.Ctx) {
 	c.Set("Content-Security-Policy", securityHeader)
 	c.Set("X-Content-Type-Options", "nosniff")
@@ -474,7 +494,7 @@ func (s *Service) Mount(app *fiber.App) {
 		}
 		return c.Next()
 	})
-	page := s.asset("index.html", "html")
+	page := s.indexPage
 	// On its own hostname — behind a tunnel or a reverse proxy — the /aiagent
 	// prefix is redundant, so the root serves the page itself rather than
 	// bouncing through a redirect the operator then sees in the address bar.

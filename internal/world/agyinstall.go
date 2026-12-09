@@ -9,6 +9,11 @@
 //
 // The web's "Update all CLIs" runs `aiagent install-agy` through tmux
 // (clis.go), because the service sees its home read-only.
+//
+// As root on Linux the binary goes to /usr/local/bin/agy (root-owned, 0755)
+// instead, so the rooms — OS users of their own under ProtectSystem=strict,
+// some with ProtectHome=tmpfs — find it on their PATH; root's old
+// ~/.local/bin/agy becomes a link to it (v1.29.1).
 package world
 
 import (
@@ -28,6 +33,41 @@ import (
 	"runtime"
 	"strings"
 )
+
+// SystemAgyPath is where root installs agy for every room.
+const SystemAgyPath = "/usr/local/bin/agy"
+
+// AgyTarget is where install-agy puts the binary for this user, and the path
+// of root's own earlier copy to turn into a link to it ("" for none).
+func AgyTarget(euid int, goos, home string) (dest, link string) {
+	own := filepath.Join(home, ".local", "bin", "agy")
+	if euid == 0 && goos == "linux" {
+		return SystemAgyPath, own
+	}
+	return own, ""
+}
+
+// LinkAgy replaces a regular file at link (root's own earlier copy) with a
+// symlink to dest, so the old path keeps working and runs the same version.
+// No file there, or a symlink already, is left as it is.
+func LinkAgy(link, dest string) error {
+	fi, err := os.Lstat(link)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil
+	}
+	tmp := link + ".aiagent-link"
+	_ = os.Remove(tmp)
+	if err := os.Symlink(dest, tmp); err != nil {
+		return err
+	}
+	return os.Rename(tmp, link)
+}
 
 // AgyManifestBase is Google's updater, the one its install.sh uses.
 const AgyManifestBase = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/"

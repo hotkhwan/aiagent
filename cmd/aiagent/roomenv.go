@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -280,8 +281,8 @@ func roomCodexWrite(args []string) {
 	}
 }
 
-// installAgyCmd puts the Antigravity CLI in ~/.local/bin/agy
-// (world.InstallAgy). The web's "Update all CLIs" runs it through tmux.
+// installAgyCmd puts the Antigravity CLI in ~/.local/bin/agy, or as root on
+// Linux in /usr/local/bin/agy for every room (world.InstallAgy, AgyTarget). The web's "Update all CLIs" runs it through tmux.
 //
 //	aiagent install-agy
 func installAgyCmd(args []string) {
@@ -299,11 +300,17 @@ func installAgyCmd(args []string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	dest := filepath.Join(home, ".local", "bin", "agy")
+	// root on Linux: /usr/local/bin/agy, for every room too (world.AgyTarget)
+	dest, link := world.AgyTarget(os.Geteuid(), runtime.GOOS, home)
 	v, err := world.InstallAgy(ctx, &http.Client{}, world.AgyManifestBase, plat, dest)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "aiagent install-agy:", err)
 		os.Exit(1)
+	}
+	if link != "" {
+		if err := world.LinkAgy(link, dest); err != nil {
+			fmt.Fprintln(os.Stderr, "aiagent install-agy: could not link", link, "to", dest+":", err)
+		}
 	}
 	fmt.Printf("agy %s installed at %s\n", v, dest)
 }
