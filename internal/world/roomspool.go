@@ -8,6 +8,7 @@
 //
 //	~/work/.aiagent/in/<32 hex>.review    a review page to file
 //	~/work/.aiagent/in/<32 hex>.capture   a screenshot of the room's page
+//	~/work/.aiagent/in/<32 hex>.jobdone   the job is done: clear the session (jobdone.go)
 //	~/work/.aiagent/out/<32 hex>.json     the instance's answer
 //	~/work/.aiagent/captures/*.jpg        the screenshots
 //
@@ -63,7 +64,7 @@ const (
 
 var (
 	spoolIDRE      = regexp.MustCompile(`^[0-9a-f]{32}$`)
-	spoolNameRE    = regexp.MustCompile(`^([0-9a-f]{32})\.(review|capture)$`)
+	spoolNameRE    = regexp.MustCompile(`^([0-9a-f]{32})\.(review|capture|jobdone)$`)
 	spoolTmpRE     = regexp.MustCompile(`^\.[0-9a-f]{32}\.[a-z]+\.[0-9a-f]{8}\.tmp$`)
 	spoolSessionRE = regexp.MustCompile(`^[A-Za-z0-9-]{0,80}$`)
 	reviewTagRE    = regexp.MustCompile(`<[A-Za-z!]`)
@@ -407,6 +408,8 @@ func (s *Service) collectSpool(now time.Time) {
 		switch e.kind {
 		case "review":
 			s.spoolReview(sp, in, home, name, e.id, now)
+		case "jobdone":
+			s.spoolJobDone(sp, in, name, e, now)
 		case "capture":
 			if now.Sub(e.fi.ModTime()) > spoolCaptureTTL {
 				_ = spoolAnswer(sp, in, name, SpoolReply{ID: e.id, Error: "no capture was made in time; try again"})

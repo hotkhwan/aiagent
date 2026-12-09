@@ -80,6 +80,9 @@ type revertState struct {
 	// HandedIn is when each session last handed work in and has not been
 	// looked at since.
 	HandedIn map[string]time.Time `json:"handedIn,omitempty"`
+	// JobDone are the sessions whose agent said the job is done (jobdone.go)
+	// and that have not been dealt with yet; the time is the marker's.
+	JobDone map[string]time.Time `json:"jobDone,omitempty"`
 	// Reviews are the reviews already counted as a hand-in. nil on a first
 	// run: the reviews found then are old news and lower nothing.
 	Reviews map[string]bool `json:"reviews"`
@@ -288,6 +291,7 @@ func (s *Service) applyModelReverts(ctx context.Context) {
 	sessions := c.Snapshot(ctx).Sessions
 	st := s.noteHandIns(sessions)
 	live := map[string]bool{}
+	defer s.applyJobDones(ctx, sessions, now)
 	for i := range sessions {
 		ss := &sessions[i]
 		if !ss.Live || ss.Room != "" {
