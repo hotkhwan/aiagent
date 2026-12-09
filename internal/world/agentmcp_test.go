@@ -45,6 +45,13 @@ func (f *fakeTools) Report(context.Context, string, string, []string) (Delegatio
 	return Delegation{}, errors.New("that task was not handed to this session")
 }
 
+func (f *fakeTools) HandbackAdd(context.Context, string, string) (HandbackFile, error) {
+	return HandbackFile{}, errors.New("not handed to this session")
+}
+func (f *fakeTools) HandbackList(context.Context, string) (HandbackList, error) {
+	return HandbackList{}, nil
+}
+
 // mcpSession runs the server over a pipe and returns one call per request.
 func mcpSession(t *testing.T, tools AgentTools) (func(string) map[string]any, func()) {
 	t.Helper()
@@ -110,7 +117,7 @@ func TestAgentMCPHandshakeOffersToolsOnly(t *testing.T) {
 			t.Errorf("%s: schema is not an object", tool["name"])
 		}
 	}
-	if strings.Join(names, ",") != "list_sessions,delegate,file_review,get_result,report_result" {
+	if strings.Join(names, ",") != "list_sessions,delegate,handback_add,handback_list,file_review,get_result,report_result" {
 		t.Fatalf("tools: %v", names)
 	}
 	if m := call(`{"jsonrpc":"2.0","id":3,"method":"ping"}`); m["error"] != nil {

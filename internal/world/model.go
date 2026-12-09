@@ -75,6 +75,9 @@ type Session struct {
 	// main service's own). Set on the admin's list only; the web sends a room's
 	// Codex model change there (X-Aiagent-As).
 	Room string `json:"room,omitempty"`
+	// Capabilities is what this session can do (shell, files, vision, image,
+	// handback): its CLI kind adjusted by the admin per room (capabilities.go).
+	Capabilities []string `json:"capabilities,omitempty"`
 	// Role is what the admin sees on the card: "admin" for a session on the
 	// guard's admin list (protected.json), else its room's duty. Admin only.
 	Role string `json:"role,omitempty"`

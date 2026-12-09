@@ -410,8 +410,10 @@ func (s *Service) markRoles(sessions []Session) {
 		own = s.ownRoom()
 		home = filepath.Clean(s.Collector.serviceHome())
 	}
+	caps := s.capOverrides()
 	for i := range sessions {
 		ss := &sessions[i]
+		ss.Capabilities = s.capsFor(ss, caps)
 		// Room: the OS-user room whose own instance serves this session. The
 		// main collector also reads every /home/<user>, so such a session can
 		// arrive here with RepoID = its project; the web must not guess the

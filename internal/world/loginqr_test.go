@@ -349,12 +349,14 @@ func TestOnlyTheListedRoutesAnswerWithoutAToken(t *testing.T) {
 		// a session's own `aiagent mcp`: the MCP key from the state dir, a
 		// direct loopback caller and a live session's process, else 404
 		// (delegations_test.go pins the gate)
-		"POST /aiagent/mcp/whoami":   true,
-		"POST /aiagent/mcp/sessions": true,
-		"POST /aiagent/mcp/delegate": true,
-		"POST /aiagent/mcp/review":   true,
-		"POST /aiagent/mcp/result":   true,
-		"POST /aiagent/mcp/report":   true,
+		"POST /aiagent/mcp/whoami":        true,
+		"POST /aiagent/mcp/sessions":      true,
+		"POST /aiagent/mcp/delegate":      true,
+		"POST /aiagent/mcp/review":        true,
+		"POST /aiagent/mcp/result":        true,
+		"POST /aiagent/mcp/report":        true,
+		"POST /aiagent/mcp/handback/add":  true,
+		"POST /aiagent/mcp/handback/list": true,
 		// the test env's own SPA fallback and the 404 catch-all
 		"GET /*": true,
 	}
