@@ -1601,6 +1601,7 @@ var EN = {
   'session พร้อมกันสูงสุด': 'Most sessions at once',
   'บทบาท: ทำอะไร ห้ามอะไร ไปที่ไหนได้ (agent ทุกตัวของห้องอ่าน แก้ไม่ได้)': 'Role: what to do, what is forbidden, where they may go (every agent of the room reads it and cannot change it)',
   'อนุมัติและบันทึกกฎของ ': 'Approved and saved the rules of ',
+  ' — ห้องกำลังเริ่มใหม่': ' — the room is restarting',
   'บันทึกกฎของ ': 'Saved the rules of ',
   'หมายเหตุถึงผู้ใช้ (ไม่บังคับ)': 'Note to the user (optional)',
   'กฎของ ': 'Rules of ',

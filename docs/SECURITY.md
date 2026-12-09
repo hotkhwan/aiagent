@@ -214,7 +214,11 @@ codes and other secrets out of the report; describe how to obtain them instead. 
   items of one session within 2 minutes sent as one push, `count` and the
   text "N อัปเดต" in place of the item's text: no further agent text. The root
   admin and admin-duty accounts are pushed every room's sessions, as their List
-  shows them; a user token only its own room's.
+  shows them; a user token only its own room's. Since v1.29.0 the root admin
+  and admin-duty accounts (never a user) are also pushed each pending rule-change
+  request: kind `rules`, `page: "rules"`, the request's id, the requesting
+  user's name and the first 80 characters of their message (user-written text,
+  under the same quiet rule).
 - A phone is registered with the token it presents (`POST /push/devices`) and
   bound to that token's SHA-256 in `push.json` (`0600`). Revoking, reissuing or
   rotating the token stops its pushes at the next tick and drops the device.
