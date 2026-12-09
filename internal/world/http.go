@@ -983,19 +983,22 @@ func (s *Service) handleMessage(c fiber.Ctx) error {
 		}
 	}
 	return s.mutate(c, "aiagent.message", []string{body.Workspace, body.Message}, func() (any, error) {
-		sentAt := s.Collector.now()
-		if err := s.Collector.Message(c.Context(), body.Workspace, body.Message); err != nil {
+		// The web's workspace chat posts here (web/app.js). agcmd dispatch
+		// never calls this route, so a send here is counted as human.
+		res, err := s.sendTracked(c.Context(), outgoing{Text: body.Message, Sender: userKey(identity(c)), Origin: originHuman, Source: SourceWorkspace, Await: true},
+			func(ctx context.Context) (string, string, error) {
+				err := s.Collector.Message(ctx, body.Workspace, body.Message)
+				return s.Collector.workspaceSession(ctx, body.Workspace), "agcmd dispatch " + body.Workspace, err
+			})
+		if err != nil {
 			return fiber.Map{"workspace": body.Workspace}, err
 		}
-		delivery := DeliveryUnknown
-		if id := s.Collector.workspaceSession(c.Context(), body.Workspace); id != "" {
-			// The web's workspace chat posts here (web/app.js). agcmd dispatch
-			// never calls this route, so a send here is counted as human.
-			s.Collector.countOrigin(id, originHuman)
-			delivery = s.Collector.AwaitDelivery(c.Context(), id, body.Message, sentAt)
+		delivery := res.Delivery
+		if delivery == "" {
+			delivery = DeliveryUnknown
 		}
-		out := fiber.Map{"workspace": body.Workspace, "delivery": delivery, "sessionId": s.Collector.workspaceSession(c.Context(), body.Workspace)}
-		s.commandSent(c, out, s.Collector.workspaceSession(c.Context(), body.Workspace))
+		out := res.fields(fiber.Map{"workspace": body.Workspace, "delivery": delivery, "sessionId": res.SessionID})
+		s.commandSent(c, out, res.SessionID)
 		return out, nil
 	})
 }
@@ -1122,35 +1125,24 @@ func (s *Service) handleSessionMessage(c fiber.Ctx) error {
 		if err != nil {
 			return fiber.Map{"sessionId": id}, err
 		}
-		sentAt := s.Collector.now()
 		ctx, note := withSendNote(c.Context())
-		how, err := s.Collector.SendToSession(ctx, id, body.Message)
 		// An agent that is mid-task cannot be typed into. Rather than lose
-		// the message — the picture it refers to is already uploaded — hold
-		// it and let the outbox deliver it when the session is free.
-		if ae, ok := err.(*APIError); ok && ae.Code == "AIAGENT_RELAY_NOT_READY" {
-			p, qerr := s.enqueue(id, body.Message, "", originHuman, time.Now())
-			if qerr != nil {
-				return nil, qerr
-			}
-			s.recordSent(sentRecord{ID: p.ID, SessionID: id, Text: body.Message, Sender: userKey(identity(c)), SentAt: sentAt, Status: SentQueued, Away: true}, sentAt)
-			out := fiber.Map{"sessionId": id, "queued": true, "pendingId": p.ID, "woken": woken,
-				"messageId": p.ID, "status": SentQueued, "position": queuePositions(s.PendingFor(id))[p.ID]}
-			s.commandSent(c, out, id)
-			return out, nil
-		}
+		// the message — the picture it refers to is already uploaded — the
+		// outbox holds it and delivers it when the session is free.
+		res, err := s.sendTracked(ctx, outgoing{SessionID: id, Text: body.Message, Sender: userKey(identity(c)), Origin: originHuman, Source: SourceMessage, Await: true},
+			func(ctx context.Context) (string, string, error) {
+				how, err := s.Collector.SendToSession(ctx, id, body.Message)
+				return id, how, err
+			})
 		if err != nil {
-			return fiber.Map{"sessionId": id, "via": how}, err
+			return fiber.Map{"sessionId": id, "via": res.Via}, err
 		}
-		s.Collector.countOrigin(id, originHuman)
-		// tmux exiting 0 is not delivery; the transcript is the evidence.
-		delivery := s.Collector.AwaitDelivery(c.Context(), id, body.Message, sentAt)
-		status := statusFromDelivery(delivery)
-		mid := sentID(sentAt)
-		s.recordSent(sentRecord{ID: mid, SessionID: id, Text: body.Message, Sender: userKey(identity(c)), SentAt: sentAt, Status: status, TypedAt: &sentAt, Away: status != SentStarted}, s.Collector.now())
-		out := fiber.Map{"sessionId": id, "via": how, "delivery": delivery, "woken": woken, "messageId": mid, "status": status}
+		out := res.fields(fiber.Map{"sessionId": id, "woken": woken})
+		if !res.Queued {
+			out["via"], out["delivery"] = res.Via, res.Delivery
+		}
 		// optional: other text cleared from the agent's input box first
-		if d := note.ClearedDraft(); d != "" {
+		if d := note.ClearedDraft(); d != "" && !res.Queued {
 			out["clearedDraft"] = d
 		}
 		s.commandSent(c, out, id)
@@ -1449,7 +1441,7 @@ func (s *Service) handleReviewDecision(c fiber.Ctx) error {
 	return s.mutate(c, "aiagent.reviewDecision", []string{id, body.Decision, body.Note, fmt.Sprint(body.Items), fmt.Sprint(body.Send)}, func() (any, error) {
 		var deliver ReviewDeliver
 		if body.Send {
-			deliver = s.deliverReview
+			deliver = s.deliverReviewAs(userKey(identity(c)))
 		}
 		var reply string
 		var sent *ReviewSent
@@ -1466,6 +1458,12 @@ func (s *Service) handleReviewDecision(c fiber.Ctx) error {
 		}
 		if sent != nil {
 			out["via"], out["delivery"], out["queued"] = sent.Via, sent.Delivery, sent.Queued
+			if sent.MessageID != "" {
+				out["messageId"], out["status"] = sent.MessageID, sent.Status
+				if sent.Queued {
+					out["position"] = sent.Position
+				}
+			}
 			if err == nil {
 				s.commandSent(c, out, sent.SessionID)
 			}
@@ -1478,21 +1476,27 @@ func (s *Service) handleReviewDecision(c fiber.Ctx) error {
 // agent gets it from the outbox when it is free, like any web message, and
 // a sent one is checked against the session's transcript.
 func (s *Service) deliverReview(ctx context.Context, r *Review, reply string) (ReviewSent, error) {
+	return s.deliverReviewAs("")(ctx, r, reply)
+}
+
+// deliverReviewAs is deliverReview for the person who answered (userKey),
+// who may then edit or cancel it while it is queued.
+func (s *Service) deliverReviewAs(sender string) ReviewDeliver {
+	return func(ctx context.Context, r *Review, reply string) (ReviewSent, error) {
+		return s.sendReviewAnswer(ctx, r, reply, sender)
+	}
+}
+
+func (s *Service) sendReviewAnswer(ctx context.Context, r *Review, reply, sender string) (ReviewSent, error) {
 	if t := s.reviewTask(r.ID); t != "" {
 		reply += "\n(task_id " + t + ": file the next round with the aiagent tool file_review and this task_id)"
 	}
-	sentAt := s.Collector.now()
-	sid, via, err := s.Collector.SendReview(ctx, r, reply)
-	if ae, ok := err.(*APIError); ok && ae.Code == "AIAGENT_RELAY_NOT_READY" && sid != "" {
-		if _, qerr := s.enqueue(sid, reply, r.ID, "", time.Now()); qerr != nil {
-			return ReviewSent{}, qerr
-		}
-		return ReviewSent{Via: "queued", Queued: true, SessionID: sid}, nil
-	}
+	res, err := s.sendTracked(ctx, outgoing{Text: reply, Sender: sender, Source: SourceReview, ReviewID: r.ID, Await: true},
+		func(ctx context.Context) (string, string, error) { return s.Collector.SendReview(ctx, r, reply) })
 	if err != nil {
 		return ReviewSent{}, err
 	}
-	return ReviewSent{Via: via, Delivery: s.Collector.AwaitDelivery(ctx, sid, reply, sentAt), SessionID: sid}, nil
+	return ReviewSent{Via: res.Via, Delivery: res.Delivery, Queued: res.Queued, SessionID: res.SessionID, MessageID: res.MessageID, Status: res.Status, Position: res.Position}, nil
 }
 
 func (s *Service) handleModels(c fiber.Ctx) error {

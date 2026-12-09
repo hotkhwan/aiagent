@@ -60,3 +60,33 @@ func TestChatShowsAnUnknownSentMessage(t *testing.T) {
 		}
 	}
 }
+
+// A message that reached the session by another route (a review answer, a
+// delegation, the PM's brief, a workspace message) is listed in the same
+// chat with the same chip, and says where it came from (owner, 2026-12-09).
+// The review page and the workspace send say the status they got.
+func TestEveryRouteShowsItsSentStatus(t *testing.T) {
+	app := readWebFile(t, "app.js")
+	from := jsFunc(t, app, "sentFrom")
+	for _, src := range []string{"review:", "delegation:", "pm:", "workspace:"} {
+		if !strings.Contains(from, src) {
+			t.Errorf("sentFrom does not name source %s", src)
+		}
+	}
+	if !strings.Contains(jsFunc(t, app, "drawOutgoing"), "sentFrom(m)") || !strings.Contains(jsFunc(t, app, "queueItem"), "sentFrom(m)") {
+		t.Error("the chat and the queue list must say where each message came from")
+	}
+	if !strings.Contains(app, "res.status ? ' · ' + sentChip(res).textContent") {
+		t.Error("the review page must show the answer's status")
+	}
+	if !strings.Contains(app, "r.status ? ' · ' + sentChip(r).textContent") {
+		t.Error("a workspace send must show its status")
+	}
+	for _, f := range []string{"i18n.js", "i18n_ja.js", "i18n_ru.js"} {
+		for _, k := range []string{"'คำตอบรีวิว':", "'งานจาก agent อื่น':", "'ข้อความถึง workspace':"} {
+			if !strings.Contains(readWebFile(t, f), k) {
+				t.Errorf("%s has no translation for %s", f, k)
+			}
+		}
+	}
+}

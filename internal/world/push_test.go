@@ -173,11 +173,16 @@ func TestPushSendsEachNewItemOnceToTheDevicesThatMaySeeIt(t *testing.T) {
 	if got := relay.take(); len(got) != 0 {
 		t.Fatalf("an item is pushed once: %v", got)
 	}
-	// answered, then asked again: a new push
+	// answered, then asked again: a new push, once the session's two-minute
+	// window is over (push_tiers_test.go)
 	items[RoleAdmin] = items[RoleAdmin][:1]
 	e.svc.PushTick(ctx)
 	items[RoleAdmin] = append(items[RoleAdmin], PushItem{Kind: "answer", Key: "a|s1|q", Name: "job", Ref: "s1"})
 	e.svc.PushTick(ctx)
+	if got := relay.take(); len(got) != 0 {
+		t.Fatalf("held in the session's window: %v", got)
+	}
+	e.svc.pushTickAt(ctx, time.Now().Add(pushCoalesce))
 	if got := relay.take(); len(got) != 1 || got[0]["handle"] != handleA {
 		t.Fatalf("a question asked again is pushed again: %v", got)
 	}

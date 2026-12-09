@@ -86,8 +86,14 @@ type Delegation struct {
 	Files       []string           `json:"files,omitempty"`
 	Result      string             `json:"result,omitempty"`
 	Note        string             `json:"note,omitempty"`
-	CreatedAt   time.Time          `json:"createdAt"`
-	UpdatedAt   time.Time          `json:"updatedAt"`
+	// MessageID is the task's message to the worker (sent.go), followed with
+	// GET /sessions/:to/sent; MessageStatus and Position are as it was sent.
+	// Set in delegate's answer only, not kept in delegations.json.
+	MessageID     string    `json:"messageId,omitempty"`
+	MessageStatus string    `json:"messageStatus,omitempty"`
+	Position      int       `json:"position,omitempty"`
+	CreatedAt     time.Time `json:"createdAt"`
+	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
 // DelegationReview is one review round of a task.
@@ -397,20 +403,21 @@ func mcpSubject(sid string) string { return "session:" + shortID(sid) }
 // agentSend types text into sid as a message from another session. A
 // finished session is woken first, never a protected one; a busy one gets it
 // from the outbox. The wake is audited like the web's.
-func (s *Service) agentSend(ctx context.Context, by, sid, text, origin string) (string, error) {
+func (s *Service) agentSend(ctx context.Context, by, sid, text, origin string) (sendOutcome, error) {
 	if s.agentSendFn != nil {
-		return s.agentSendFn(ctx, sid, text, origin)
+		via, err := s.agentSendFn(ctx, sid, text, origin)
+		return sendOutcome{SessionID: sid, Via: via, Queued: via == "queued"}, err
 	}
 	if s.Collector.wakeNeeded(ctx, sid) {
 		if s.protections(ctx).covers(sid) {
-			return "", ErrConflict("that session is pinned to the admin and is not running; it is never woken by another session")
+			return sendOutcome{}, ErrConflict("that session is pinned to the admin and is not running; it is never woken by another session")
 		}
 		if !s.allowWake(mcpIdentity(by), time.Now()) {
-			return "", &APIError{429, "AIAGENT_SLOW_DOWN", "3 wakes a minute at most; try again shortly"}
+			return sendOutcome{}, &APIError{429, "AIAGENT_SLOW_DOWN", "3 wakes a minute at most; try again shortly"}
 		}
 		sub, ph := mcpSubject(by), paramsHash(sid)
 		if err := s.Auditor.Write(audit.Record{Event: "intent", RPC: "aiagent.sessionWake", AdminSub: sub, ParamsHash: ph}); err != nil {
-			return "", &APIError{500, "AIAGENT_AUDIT_FAILED", "could not write the audit log, so nothing was sent"}
+			return sendOutcome{}, &APIError{500, "AIAGENT_AUDIT_FAILED", "could not write the audit log, so nothing was sent"}
 		}
 		_, err := s.Collector.WakeSession(ctx, sid)
 		rec := audit.Record{Event: "result", RPC: "aiagent.sessionWake", AdminSub: sub, ParamsHash: ph, Result: "ok"}
@@ -419,21 +426,16 @@ func (s *Service) agentSend(ctx context.Context, by, sid, text, origin string) (
 		}
 		_ = s.Auditor.Write(rec)
 		if err != nil {
-			return "", err
+			return sendOutcome{}, err
 		}
 	}
-	via, err := s.Collector.SendToSession(ctx, sid, text)
-	var ae *APIError
-	if errors.As(err, &ae) && ae.Code == "AIAGENT_RELAY_NOT_READY" {
-		if _, qerr := s.enqueue(sid, text, "", origin, time.Now()); qerr != nil {
-			return "", qerr
-		}
-		return "queued", nil
-	}
-	if err == nil && origin != "" {
-		s.Collector.countOrigin(sid, origin)
-	}
-	return via, err
+	// not awaited: the delegating agent's call answers at once, and the
+	// sent tick follows the message from there
+	return s.sendTracked(ctx, outgoing{SessionID: sid, Text: text, Sender: "mcp:" + by, Origin: origin, Source: SourceDelegation},
+		func(ctx context.Context) (string, string, error) {
+			via, err := s.Collector.SendToSession(ctx, sid, text)
+			return sid, via, err
+		})
 }
 
 // mcpAudited runs one write of a session's, with its audit records and the
@@ -565,7 +567,7 @@ func (s *Service) handleMCPDelegate(c fiber.Ctx, caller *Session) error {
 		if err := s.addDelegation(d); err != nil {
 			return err
 		}
-		via, err := s.agentSend(c.Context(), caller.SessionID, target.SessionID, delegateMessage(d), originPM)
+		sent, err := s.agentSend(c.Context(), caller.SessionID, target.SessionID, delegateMessage(d), originPM)
 		if err != nil {
 			_, _ = s.updateDelegation(func(x *Delegation) bool { return x.ID == d.ID }, func(x *Delegation) error {
 				x.Status, x.Note = "failed", "not sent: "+err.Error()
@@ -573,9 +575,10 @@ func (s *Service) handleMCPDelegate(c fiber.Ctx, caller *Session) error {
 			})
 			return err
 		}
-		if via == "queued" {
+		if sent.Queued {
 			d.Note = "queued: the session is busy and gets it when it is free"
 		}
+		d.MessageID, d.MessageStatus, d.Position = sent.MessageID, sent.Status, sent.Position
 		return nil
 	})
 	if err != nil {

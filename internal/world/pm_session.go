@@ -18,7 +18,6 @@ package world
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -258,10 +257,10 @@ func (s *Service) deliverPM(ctx context.Context, id, text string) error {
 	if s.pmDeliver != nil {
 		return s.pmDeliver(ctx, id, text)
 	}
-	_, err := s.Collector.SendToSession(ctx, id, text)
-	var ae *APIError
-	if errors.As(err, &ae) && ae.Code == "AIAGENT_RELAY_NOT_READY" {
-		_, err = s.Enqueue(id, text, time.Now())
-	}
+	_, err := s.sendTracked(ctx, outgoing{SessionID: id, Text: text, Sender: senderPM, Source: SourcePM},
+		func(ctx context.Context) (string, string, error) {
+			via, err := s.Collector.SendToSession(ctx, id, text)
+			return id, via, err
+		})
 	return err
 }
