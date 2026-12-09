@@ -3,8 +3,11 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
-## v1.30.1
+## v1.30.1 (2026-12-09)
 
+- fix(clis): "CLIs on this machine" and "Update all CLIs" now cover every Codex install, not only the first on PATH. On a host with the system npm copy (`/usr/bin/codex`, the one rooms run) and root's standalone one (`~/.local/bin/codex`), the old list showed only the standalone one as "manual" and the system copy stayed at a version whose model catalog no longer matched (0.142.5 made every Codex session fail with `model_not_in_accessible_catalog`). Each install is listed with its path and method; the one rooms run (outside the service user's home) is marked, in `GET /clis` as `rooms: true`, and per result in `POST /clis/update` status. The npm copy is updated with `npm install -g --prefix <its prefix> @openai/codex@latest` (argv only, no shell); the standalone copy with Codex's own `codex update`. Each install reports its own before/after version. th/en/ja/ru.
+- fix(packaging): `install-clis.sh update` updates the standalone Codex with `codex update` instead of failing "was not installed with npm".
+- packaging (hand-install on existing hosts): the binary; `packaging/install-clis.sh` if the host runs it by hand.
 - feat(skills): six more shipped default skills in `packaging/skills`, all short, on demand and CLI-neutral (Claude Code, Codex, Antigravity): `tdd-loop` and `diagnose-bug` (adapted from mattpocock/skills v1.3.1, MIT; `NOTICE` kept in each folder), and original `self-review`, `security-check`, `safe-git`, `check-frontend`. `docs/CONTEXT_STANDARD.md` lists them and states the license rule for copying a skill. packaging (hand-install on existing hosts): run `install-skills.sh` (installs the missing ones), then `aiagent-room-share.service` once.
 
 ## v1.30.0 (2026-12-09)
