@@ -5321,6 +5321,17 @@ function openNewSession () {
     seen.add(w.dir)
     opts.push(h('option', { value: w.name }, w.name + ' (' + w.dir + ')'))
   }
+  // an admin may open one in any room's workspace: it goes to that room
+  // (X-Aiagent-As); the root admin's own service may have none at all
+  if (!isUser() && !st.as) {
+    const rooms = new Map()
+    for (const w of ((st.snap && st.snap.roomWorkspaces) || [])) {
+      if (!w.dirExists) continue
+      if (!rooms.has(w.room)) rooms.set(w.room, [])
+      rooms.get(w.room).push(h('option', { value: w.name, 'data-room': w.room }, w.name + ' (' + w.dir + ')'))
+    }
+    for (const [room, list] of rooms) opts.push(h('optgroup', { label: tr('ห้อง ') + room }, ...list))
+  }
   wsSel.replaceChildren(...(opts.length ? opts : [h('option', { value: '' }, tr('ยังไม่มี workspace'))]))
   $('nsErr').textContent = ''
   $('nsName').value = ''
@@ -5337,8 +5348,10 @@ async function submitNewSession (e) {
   err.textContent = ''
   btn.disabled = true
   try {
+    const pick = $('nsWs').selectedOptions[0]
     const res = await api('/sessions', {
       method: 'POST',
+      as: (pick && pick.dataset.room) || undefined,
       body: {
         workspace: $('nsWs').value,
         provider: $('nsProv').value,

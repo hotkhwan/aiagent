@@ -680,6 +680,8 @@ func (s *Service) snapshotFor(ctx context.Context, who Identity) Snapshot {
 		// the rooms too, so the admin sees what each user sees
 		rooms, _ := s.teammates(ctx, "")
 		snap.Sessions = append(snap.Sessions, rooms...)
+		// and their workspaces, to open a new session in (X-Aiagent-As)
+		snap.RoomWorkspaces = s.roomWorkspaces(ctx, "")
 	}
 	if who.Role == RoleAdmin {
 		s.markRoles(snap.Sessions)
