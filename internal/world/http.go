@@ -101,6 +101,8 @@ type Service struct {
 	Auditor   *audit.Logger
 	// renames types waiting web renames into the CLI (names_deferred.go).
 	renames deferredRenames
+	// reverts returns raised models to their default (modelrevert.go).
+	reverts modelReverts
 	// sentUnknownAt is when unknown sent messages were last read (sent.go),
 	// under sentMu.
 	sentUnknownAt time.Time
@@ -482,6 +484,7 @@ func (s *Service) Mount(app *fiber.App) {
 		s.StartDispatchCount(context.Background())
 		s.StartUploadPrune(context.Background())
 		s.StartDeferredRenames(context.Background())
+		s.StartModelReverts(context.Background())
 	})
 	// The preview host serves rooms' pages on its own listener; nothing of
 	// this one is reachable by that name.
@@ -632,6 +635,7 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Get("/policy", s.handlePolicy)
 	api.Post("/policy", s.handleSetPolicy)
 	api.Post("/policy/defaults", s.handleSetModelDefaults)
+	api.Post("/policy/tiers", s.handleSetModelTiers)
 	api.Post("/policy/model", s.handleSetMainModel)
 	api.Post("/policy/autoapprove", s.handleSetAutoApprove)
 	api.Post("/policy/idle", s.handleSetIdle)
@@ -1152,6 +1156,9 @@ func (s *Service) handleSessionModel(c fiber.Ctx) error {
 	id := c.Params("id")
 	return s.mutate(c, "aiagent.sessionModel", []string{id, body.Model}, func() (any, error) {
 		how, err := s.Collector.SetModel(c.Context(), id, body.Model)
+		if err == nil {
+			s.modelSetOnWeb(id)
+		}
 		return fiber.Map{"sessionId": id, "model": body.Model, "via": how}, err
 	})
 }
@@ -1554,7 +1561,7 @@ func (s *Service) handleModels(c fiber.Ctx) error {
 	for _, m := range s.Collector.ClaudeModelMenu() {
 		cl = append(cl, opt{m[0], m[1]})
 	}
-	return c.JSON(okEnv(fiber.Map{"claude": cl, "agy": s.Collector.AgyModels(), "codex": s.Collector.CodexModels(), "codexDefault": s.Collector.CodexDefaultModel()}))
+	return c.JSON(okEnv(fiber.Map{"claude": cl, "agy": s.Collector.AgyModels(), "codex": s.Collector.CodexModels(), "codexDefault": s.Collector.CodexDefaultModel(), "tiers": tierTable(s.LoadPolicy(), s.Collector.IsUserRoom)}))
 }
 
 func (s *Service) handleCLIs(c fiber.Ctx) error {

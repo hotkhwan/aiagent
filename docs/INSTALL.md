@@ -178,6 +178,9 @@ as `AGENTS.md`, to Codex and Antigravity:
 | Skills | `SKILLS=~/.claude/skills`, all of them |
 | Memory | `MEMORY=/path/to/memory`, only files whose frontmatter says `share: rooms` |
 
+What goes in the rules file, a skill or memory, the size budgets, the model
+tiers and how to measure all of it: [CONTEXT_STANDARD.md](CONTEXT_STANDARD.md).
+
 A file that looks like it holds a secret is skipped. `room/settings.json` keeps
 a room's agent from reading secret files and from `git push`, `curl`, `scp` and
 `ssh`.

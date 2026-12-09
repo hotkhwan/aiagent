@@ -3,12 +3,15 @@
 // Operator policy stored in policy.json:
 //   - Admin-configured default models per provider/role (Defaults):
 //     claudeAdmin, claudeNew, agy, codex.
+//   - The top and small model of each provider (Tiers, modeltiers.go).
 //   - Optional idle-ideas proposal prompt when an agent has been idle long
 //     enough and plan quota has room (never switches models).
 //   - Trusted folder roots for Claude Code (trust.go).
 //
-// Automatic model downgrade on quota usage has been removed: aiagent never
-// switches or restores any session's model on its own.
+// Automatic model downgrade on quota usage has been removed, and no timer
+// changes a model. A model raised above the session's default goes back only
+// when the task is really finished (context cleared, or work handed in for
+// review): modelrevert.go.
 package world
 
 import (
@@ -26,10 +29,18 @@ import (
 
 const (
 	DefaultClaudeAdminModel = "claude-sonnet-5-5"
-	DefaultClaudeNewModel   = "claude-haiku-5-5"
+	DefaultClaudeNewModel   = "claude-sonnet-5-5"
 	DefaultAgyModel         = "gemini-4-hydrogen-medium"
 	DefaultCodexModel       = "gpt-6.1-terra"
 )
+
+// roomDefaults is /run/aiagent-room/defaults.json: what the host admin's
+// policy publishes to the rooms' own instances. Tiers is absent in a file
+// written before v1.30.0.
+type roomDefaults struct {
+	ModelDefaults
+	Tiers *ModelTiers `json:"tiers,omitempty"`
+}
 
 // ModelDefaults holds the admin-configured default model IDs for new sessions.
 type ModelDefaults struct {
@@ -49,7 +60,10 @@ type Policy struct {
 	// via POST /codex/model or POST /policy/defaults; migrated on read.
 	CodexDefaultModel string        `json:"codexDefaultModel,omitempty"`
 	Defaults          ModelDefaults `json:"defaults"`
-	ChangedAt         *time.Time    `json:"changedAt,omitempty"`
+	// Tiers are the top and small model of each provider (modeltiers.go);
+	// Defaults hold the mid one.
+	Tiers     ModelTiers `json:"tiers"`
+	ChangedAt *time.Time `json:"changedAt,omitempty"`
 
 	// Idle ideas: when the target agent has been idle long enough and both
 	// plans have room, ask it (once per cooldown) to PROPOSE improvements to
@@ -162,8 +176,13 @@ func (s *Service) LoadPolicy() Policy {
 	// defaults before seeding built-in values.
 	if s.Collector != nil && s.Collector.IsUserRoom {
 		if b, err := os.ReadFile("/run/aiagent-room/defaults.json"); err == nil {
-			var hostDefs ModelDefaults
-			if json.Unmarshal(b, &hostDefs) == nil {
+			var host roomDefaults
+			if json.Unmarshal(b, &host) == nil {
+				hostDefs := host.ModelDefaults
+				// the tiers are the host admin's
+				if host.Tiers != nil {
+					p.Tiers = *host.Tiers
+				}
 				if p.Defaults.ClaudeAdmin == "" && modelIDRE.MatchString(hostDefs.ClaudeAdmin) {
 					p.Defaults.ClaudeAdmin = hostDefs.ClaudeAdmin
 				}
@@ -180,6 +199,7 @@ func (s *Service) LoadPolicy() Policy {
 		}
 	}
 	seedModelDefaults(&p.Defaults)
+	p.Tiers.clean()
 	return p
 }
 

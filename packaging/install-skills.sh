@@ -4,7 +4,7 @@
 # transcripts, so one project's context never reaches another machine. A skill
 # already there is kept. Only DIR's direct children are considered, which leaves
 # out skills/synced, the ones Claude Code syncs per account. The base skills this
-# repository ships in packaging/skills (pm-base, lean-work) are installed the same way.
+# repository ships in packaging/skills (pm-base, lean-work, right-model) are installed the same way.
 set -eu
 src="${1:?usage: install-skills.sh DIR}"
 here=$(cd "$(dirname "$0")" && pwd)

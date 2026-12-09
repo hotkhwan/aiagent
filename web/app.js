@@ -3786,6 +3786,9 @@ function userMayPickModel (sess) {
 
 function modelRow (sess) {
   const row = h('div', { class: 'modelRow' }, h('span', { class: 'modelChip', title: sess.model || '' }, '🧠 ' + modelName(sess.model)))
+  // the model was returned to the session's default (cleared, or work handed in)
+  const mr = sess.modelRevert
+  if (mr) row.append(h('small', { class: 'note', title: mr.at || '' }, tr('ปรับ model กลับเป็นค่าเริ่มต้น') + ' (' + modelName(mr.from) + ' → ' + modelName(mr.to) + ')' + (mr.applied === 'nextStart' ? ' · ' + tr('มีผลเมื่อเริ่ม session ครั้งถัดไป') : '')))
   if (isUser() && !userMayPickModel(sess)) { row.append(h('small', { class: 'note' }, tr('admin เป็นผู้กำหนด model'))); return row }
   const codex = sess.runtimeType === 'codexCli'
   // Antigravity: never the Claude list, and nothing is typed into its pane
@@ -3848,7 +3851,7 @@ async function policyBox () {
   const agyDl = makeDl('agyModelOpts', ms.agy)
   const codexDl = makeDl('codexModelOpts', ms.codex)
   const ca = h('input', { type: 'text', list: 'mainModelOpts', maxlength: 64, value: defs.claudeAdmin || 'claude-sonnet-5-5' })
-  const cn = h('input', { type: 'text', list: 'mainModelOpts', maxlength: 64, value: defs.claudeNew || 'claude-haiku-5-5' })
+  const cn = h('input', { type: 'text', list: 'mainModelOpts', maxlength: 64, value: defs.claudeNew || 'claude-sonnet-5-5' })
   const ag = h('input', { type: 'text', list: 'agyModelOpts', maxlength: 64, value: defs.agy || 'gemini-4-hydrogen-medium' })
   const cx = h('input', { type: 'text', list: 'codexModelOpts', maxlength: 64, value: defs.codex || 'gpt-6.1-terra' })
   const saveDefaults = async () => {
@@ -3881,6 +3884,25 @@ async function policyBox () {
     h('label', { class: 'polRow' }, h('span', null, 'Codex →'), cx),
     h('p', { class: 'note' }, tr('ใช้เมื่อเปิด session ใหม่ตามผู้ให้บริการและบทบาท · ระบบไม่สลับหรือลด model อัตโนมัติเมื่อ quota เต็ม')),
     h('button', { type: 'button', class: 'pri', onclick: saveDefaults }, tr('บันทึก')))
+  const tiers = p.tiers || {}
+  const tierIn = (key, list) => h('input', { type: 'text', list, maxlength: 64, value: tiers[key] || '', 'data-tier': key })
+  const tierIns = [tierIn('claudeTop', 'mainModelOpts'), tierIn('claudeSmall', 'mainModelOpts'), tierIn('codexTop', 'codexModelOpts'), tierIn('codexSmall', 'codexModelOpts'), tierIn('agyTop', 'agyModelOpts'), tierIn('agySmall', 'agyModelOpts')]
+  const saveTiers = async () => {
+    try {
+      const body = {}
+      tierIns.forEach(i => { body[i.getAttribute('data-tier')] = i.value.trim() })
+      const res = await api('/policy/tiers', { method: 'POST', body })
+      if (st.policy && res && res.policy) st.policy = Object.assign({}, st.policy, { policy: res.policy })
+      st.models = null
+      toast(tr('บันทึกระดับ model แล้ว'))
+    } catch (e) { toast(tr('บันทึกไม่ได้: ') + e.message, true) }
+  }
+  boxEl.append(h('hr'), h('b', null, tr('🪜 ระดับ model (งานยาก / งานย่อย)')),
+    h('label', { class: 'polRow' }, h('span', null, tr('Claude: ตัวบน / ตัวเล็ก →')), tierIns[0], tierIns[1]),
+    h('label', { class: 'polRow' }, h('span', null, tr('Codex: ตัวบน / ตัวเล็ก →')), tierIns[2], tierIns[3]),
+    h('label', { class: 'polRow' }, h('span', null, tr('Antigravity: ตัวบน / ตัวเล็ก →')), tierIns[4], tierIns[5]),
+    h('p', { class: 'note' }, tr('ตัวกลางคือ model เริ่มต้นด้านบน · session ที่ถูกยกขึ้นเกินค่าเริ่มต้นจะกลับค่าเริ่มต้นเมื่อล้าง context หรือส่งงานเข้ารีวิวเท่านั้น ไม่มีการจับเวลา · ช่องที่เว้นว่างคือยังไม่กำหนด')),
+    h('button', { type: 'button', class: 'pri', onclick: saveTiers }, tr('บันทึก')))
   const aa = h('input', { type: 'checkbox' })
   aa.checked = p.autoApproveStart !== false
   const saveAutoApprove = async () => {

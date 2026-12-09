@@ -438,6 +438,22 @@ codes and other secrets out of the report; describe how to obtain them instead. 
   without a token can make the service hold up to that much for a moment.
 - Model names are checked against a regex or the provider's real list.
   `~/.codex/config.toml` is edited only on its top-level `model` line.
+- **Returning a raised model (v1.30.0).** The service itself types
+  `/model <default>` into a Claude Code session whose model ranks above its
+  default, at two points only: the session's context was cleared, or a review
+  was filed for it. No timer does it. The id typed is the admin's stored
+  default, re-checked against the same regex and list at that moment, and it
+  goes down the same pane route as the web's model switch (argv to tmux, no
+  shell string). It is typed only into a resting session in a pane the service
+  owns; Codex, Antigravity and terminal sessions are never typed into. A model
+  is only lowered, and only between models the admin's tiers name (`POST
+  /policy/tiers`, admin only, same validation). Each return is audited as
+  `aiagent.modelRevert` (intent, then result; session id and model ids hashed)
+  and shown on the session (`modelRevert`: two model ids, a time, how).
+  A room agent can cause a return by filing a review, which names a session
+  id: that reaches sessions of its own room's instance only, and all it can
+  do there is lower a raised model to the default. It cannot name the model
+  or raise one.
 
 ## Accounts
 
