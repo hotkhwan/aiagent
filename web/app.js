@@ -2457,7 +2457,8 @@ function subPanel (parent, sa) {
       h('dt', null, tr('สถานะ')), h('dd', null, sa.status === 'running' ? tr('กำลังทำ · ') + (activityLabel[sa.activityType] || sa.activityType) : subStatusText(sa)),
       h('dt', null, tr('เริ่ม')), h('dd', null, fmtTime(sa.startedAt)),
       h('dt', null, tr('เสร็จ')), h('dd', null, fmtTime(sa.finishedAt)),
-      h('dt', null, 'Tokens'), h('dd', null, 'Input ' + tokenText(sa.in) + ' · Output ' + tokenText(sa.out)),
+      h('dt', null, 'Tokens'), h('dd', null, 'Input ' + tokenText(sa.in) + ' · Output ' + tokenText(sa.out) + ' · ' + tr('แคช') + ' ' + tokenText(sa.cache)),
+      h('dt', null, tr('โมเดล')), h('dd', null, sa.model || '—'),
       h('dt', null, tr('เครื่องมือล่าสุด')), h('dd', null, sa.lastTool || '—'),
       h('dt', null, tr('อัปเดต')), h('dd', null, ago(sa.lastEventAt)),
       h('dt', null, tr('agent แม่')), h('dd', null, parent.displayName)
@@ -2517,7 +2518,7 @@ function subStatusText (sa) {
 // subWhenText: started and finished times, and tokens (input · output)
 function subWhenText (sa) {
   return tr('เริ่ม') + ' ' + fmtTime(sa.startedAt) + (sa.finishedAt ? ' · ' + tr('เสร็จ') + ' ' + fmtTime(sa.finishedAt) : '') +
-    ' · ' + tokenText(sa.in) + ' / ' + tokenText(sa.out) + ' tokens'
+    (sa.model ? ' · ' + sa.model : '') + ' · ' + tokenText(sa.in) + ' / ' + tokenText(sa.out) + ' / ' + tokenText(sa.cache) + ' tokens'
 }
 
 function subCards (sess) {

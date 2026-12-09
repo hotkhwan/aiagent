@@ -37,6 +37,10 @@ type SubAgent struct {
 	// read from its own transcript; the parent's usage holds none of them.
 	In  int64 `json:"in"`
 	Out int64 `json:"out"`
+	// Cache is the cache-read tokens; Model is the model of its latest
+	// assistant line (what it really ran on, "" before its first reply).
+	Cache int64  `json:"cache"`
+	Model string `json:"model,omitempty"`
 	// Task is the brief the parent gave it; Latest its most recent reply.
 	Task   string `json:"task,omitempty"`
 	Latest string `json:"latest,omitempty"`
@@ -63,6 +67,8 @@ type subAgentFile struct {
 	started *time.Time
 	usage   subUsageFile
 	in, out int64
+	cache   int64
+	model   string
 	sa      SubAgent
 }
 
@@ -199,8 +205,12 @@ func (c *Collector) subAgentDetail(jp string, fi os.FileInfo) SubAgent {
 		u := ln.Message.Usage
 		f.in += u.InputTokens + u.CacheCreation
 		f.out += u.OutputTokens
+		f.cache += u.CacheRead
+		if ln.Message.Model != "" {
+			f.model = ln.Message.Model
+		}
 	})
-	sa.In, sa.Out = f.in, f.out
+	sa.In, sa.Out, sa.Cache, sa.Model = f.in, f.out, f.cache, f.model
 	f.sa = sa
 	return sa
 }
