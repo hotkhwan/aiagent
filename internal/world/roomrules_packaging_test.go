@@ -28,7 +28,7 @@ func TestRoomLoopHandsTheRulesToClaudeAndAgy(t *testing.T) {
 	run := func() string {
 		t.Helper()
 		cmd := exec.Command("bash", "-c", m[1]+"\nroom_rules; echo \"${rules[*]}\"; readlink \"$HOME/.gemini/GEMINI.md\" || echo nolink")
-		cmd.Env = append(os.Environ(), "HOME="+home, "AIAGENT_ROOM_RULES="+rules)
+		cmd.Env = append(os.Environ(), "HOME="+home, "AIAGENT_ROOM_RULES="+rules, "AIAGENT_ROOM_AGENTS="+rules+".none", "AIAGENT_ROOM_GEMINI="+rules+".none")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("%v %s", err, out)
