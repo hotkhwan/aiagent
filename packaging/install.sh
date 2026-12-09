@@ -247,6 +247,9 @@ if [ "$with_service" = yes ]; then
 			install -m 0755 "$root/packaging/agent-loop.sh" /usr/local/lib/aiagent/agent-loop.sh
 			# what every agent knows: the admin's rules, skills and marked memories
 			install -m 0755 "$root/packaging/room-share.py" /usr/local/lib/aiagent/room-share.py
+			# hook scripts: room-share.py copies them read-only to the rooms (docs/CONTEXT_STANDARD.md)
+			install -d -m 0755 /usr/local/lib/aiagent/hooks
+			install -m 0755 "$root/packaging/hooks/trim-output" "$root/packaging/hooks/guard-secrets" /usr/local/lib/aiagent/hooks/
 			install -m 0644 "$root/packaging/aiagent-room-share.service" "$root/packaging/aiagent-room-share.timer" "$unitdir/"
 			# the rooms' dev/uat environment files (docs/ENVIRONMENTS.md)
 			install -m 0644 "$root/packaging/aiagent-room-env.service" "$root/packaging/aiagent-room-env.timer" "$unitdir/"
