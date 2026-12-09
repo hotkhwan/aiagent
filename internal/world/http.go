@@ -143,6 +143,9 @@ type Service struct {
 	UpdateRepo string
 	// mcp is the sessions' MCP tools (delegations.go); nil turns them off.
 	mcp *agentMCP
+	// hb is the hand-back exchange (handback.go), made on first use.
+	hb     *Exchange
+	hbOnce sync.Once
 	// mcpCallerFor and agentSendFn replace the process lookup and the typing
 	// into sessions in tests.
 	mcpCallerFor func(ctx context.Context, pid int) (*Session, error)
@@ -571,6 +574,7 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Post("/tokens/:id/revoke", s.handleTokenRevoke)
 	api.Post("/tokens/:id/reissue", s.handleTokenReissue)
 	api.Post("/tokens/:id/duty", s.handleTokenDuty)
+	api.Post("/rooms/:room/capabilities", s.handleRoomCapabilities)
 	api.Post("/tokens/:id/pair", s.handleTokenPair)
 	s.mountRules(api)
 	api.Post("/preview/ticket", s.handlePreviewTicket)
