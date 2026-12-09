@@ -572,8 +572,9 @@ func (c *Collector) spawnArgvForRole(provider, name, prompt, model, role string)
 		if m != "" && modelIDRE.MatchString(m) {
 			args = append(args, "-m", m)
 		}
-		// the room's rules as developer instructions, above any AGENTS.md
-		if text := c.roomRulesText(); text != "" {
+		// the room's rules, then the shared skills index and base rules, as
+		// developer instructions, above any AGENTS.md
+		if text := c.roomInstructions(); text != "" {
 			args = append(args, "-c", "developer_instructions="+tomlString(text))
 		}
 		if prompt != "" {
