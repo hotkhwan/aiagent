@@ -3,6 +3,11 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.28.1 (2026-12-09)
+
+- fix(web): "+ Open session" offered only "No workspace configured" to an admin on an `--os-users` host (owner, 2026-12-09, point-core): the form listed only the main service's own workspaces, and root's service there has none (`0 workspace(s)`); every room's workspaces were reachable only after "Enter room". The form now lists every room's workspaces too, grouped by room, and opens the session in the chosen room (`X-Aiagent-As`). An admin-duty account sees its own room's first (as before), then the other rooms'. A plain user is unchanged (opening sessions stays admin-only).
+- API: an admin's `GET /snapshot` carries `roomWorkspaces` (`[{room, name, dir, dirExists}]`, read from each room's own instance; the rooms are the token store's). An admin-duty account's home snapshot lists the other rooms' there (its own are its `workspaces`). Never in a user's snapshot or a room's own.
+
 ## v1.28.0 (2026-12-09)
 
 - feat(send): every other way a message reaches an agent has the same delivery status as a chat message (owner, 2026-12-09): a review answer ("ส่งให้ agent"), work one session hands another (aiagent MCP `delegate`, and a worker's answer passed back), a message to a workspace (`POST /messages`) and the brief the service types into the PM session. All go through one send path (`sendTracked`, sent.go): a busy session gets it from the outbox as `queued` (with its place), otherwise `sending` → `delivered` → `started` from the transcript; `failed`, `unknown`, `cancelled` as before. Each is a record of the session it reached, so `GET /sessions/:id/sent`, `/snapshot` `sent`, the `sent` event, edit and cancel while queued, and "send again" work for it as for a chat message.

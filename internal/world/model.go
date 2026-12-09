@@ -266,6 +266,15 @@ type Summary struct {
 }
 
 // Snapshot is the whole monitored state at one instant.
+// RoomWorkspace is a workspace of a room's own instance, as the admin's
+// new-session form lists it.
+type RoomWorkspace struct {
+	Room      string `json:"room"`
+	Name      string `json:"name"`
+	Dir       string `json:"dir"`
+	DirExists bool   `json:"dirExists"`
+}
+
 type Snapshot struct {
 	GeneratedAt time.Time `json:"generatedAt"`
 	Host        string    `json:"host"`
@@ -278,6 +287,9 @@ type Snapshot struct {
 	FoldedSessions []Session   `json:"foldedSessions,omitempty"`
 	Runs           []Run       `json:"runs"`
 	Workspaces     []Workspace `json:"workspaces"`
+	// RoomWorkspaces are the rooms' workspaces an admin may open a new
+	// session in (X-Aiagent-As: room), on an --os-users host; never a user's.
+	RoomWorkspaces []RoomWorkspace `json:"roomWorkspaces,omitempty"`
 	// EndedSessions are spawned sessions whose agent has stopped.
 	EndedSessions []EndedSession `json:"endedSessions"`
 	Quotas        []Quota        `json:"quotas"`
