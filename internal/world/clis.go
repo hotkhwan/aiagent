@@ -17,11 +17,14 @@ import (
 type cliSpec struct {
 	name string
 	npm  string
+	// every: list each install on PATH, not only the first. Codex has two on
+	// one host (the system npm copy the rooms run, root's standalone one).
+	every bool
 }
 
 var agentCLIs = []cliSpec{
 	{name: "claude", npm: "@anthropic-ai/claude-code"},
-	{name: "codex", npm: "@openai/codex"},
+	{name: "codex", npm: "@openai/codex", every: true},
 	{name: "gemini", npm: "@google/gemini-cli"},
 	{name: "agy"},
 	{name: "amp", npm: "@sourcegraph/amp"},
@@ -33,7 +36,9 @@ type cliPlan struct {
 	Name   string
 	Path   string
 	Method string
-	argv   []string
+	// Rooms: the install the rooms run (outside the service user's home).
+	Rooms bool
+	argv  []string
 }
 
 // CLIInfo is one installed CLI as the web lists it.
@@ -42,6 +47,7 @@ type CLIInfo struct {
 	Path    string `json:"path"`
 	Method  string `json:"method"`
 	Version string `json:"version"`
+	Rooms   bool   `json:"rooms,omitempty"`
 }
 
 // CLIUpdate is what one CLI did during an update run.
@@ -49,6 +55,7 @@ type CLIUpdate struct {
 	Name   string `json:"name"`
 	Path   string `json:"path"`
 	Method string `json:"method"`
+	Rooms  bool   `json:"rooms,omitempty"`
 	Before string `json:"before"`
 	After  string `json:"after"`
 	Error  string `json:"error,omitempty"`
@@ -96,19 +103,75 @@ func (c *Collector) cliPath(name string) (string, error) {
 	return lookBin(name)
 }
 
+// cliPaths is where spec's CLI is installed: the first on PATH, or for a
+// spec with every set, each distinct install (by real path) on PATH and in
+// the home's .local/bin.
+func (c *Collector) cliPaths(spec cliSpec) []string {
+	first, err := c.cliPath(spec.name)
+	if err != nil {
+		return nil
+	}
+	if !spec.every {
+		return []string{first}
+	}
+	dirs := filepath.SplitList(os.Getenv("PATH"))
+	if h, err := os.UserHomeDir(); err == nil {
+		dirs = append(dirs, filepath.Join(h, ".local", "bin"))
+	}
+	paths, seen := []string{first}, map[string]bool{}
+	if r, err := filepath.EvalSymlinks(first); err == nil {
+		seen[r] = true
+	}
+	for _, d := range dirs {
+		if d == "" {
+			continue
+		}
+		p := filepath.Join(d, spec.name)
+		fi, err := os.Stat(p)
+		if err != nil || fi.IsDir() || fi.Mode()&0o111 == 0 {
+			continue
+		}
+		r, err := filepath.EvalSymlinks(p)
+		if err != nil || seen[r] {
+			continue
+		}
+		seen[r] = true
+		paths = append(paths, p)
+	}
+	return paths
+}
+
+// underHome: path is inside the service user's home, so a room (an OS user
+// of its own) does not see it.
+func underHome(path string) bool {
+	h, err := os.UserHomeDir()
+	if err != nil || h == "" {
+		return false
+	}
+	return strings.HasPrefix(path, strings.TrimSuffix(h, "/")+"/")
+}
+
 func (c *Collector) planCLIUpdates() []cliPlan {
 	var plan []cliPlan
 	for _, spec := range agentCLIs {
-		path, err := c.cliPath(spec.name)
-		if err != nil {
-			continue
+		for _, path := range c.cliPaths(spec) {
+			plan = append(plan, c.planOne(spec, path))
 		}
+	}
+	return plan
+}
+
+func (c *Collector) planOne(spec cliSpec, path string) cliPlan {
+	{
 		real, err := filepath.EvalSymlinks(path)
 		if err != nil {
 			real = path
 		}
-		p := cliPlan{Name: spec.name, Path: path, Method: "manual"}
+		p := cliPlan{Name: spec.name, Path: path, Method: "manual", Rooms: spec.every && !underHome(path)}
 		switch {
+		case spec.name == "codex" && strings.Contains(real, "/.codex/packages/standalone/"):
+			// root's standalone install: Codex's own `codex update`
+			p.Method, p.argv = "native", []string{path, "update"}
 		case strings.Contains(real, "/claude/versions/"):
 			p.Method, p.argv = "native", []string{path, "update"}
 		case strings.Contains(real, "/node_modules/") && spec.npm != "":
@@ -117,9 +180,8 @@ func (c *Collector) planCLIUpdates() []cliPlan {
 			// the rooms' copy: updated by the same checked install
 			p.Method, p.argv = "install", c.installAgyArgv()
 		}
-		plan = append(plan, p)
+		return p
 	}
-	return plan
 }
 
 // npmUpdateArgv keeps the CLI in the npm prefix it was installed under; the
@@ -144,7 +206,7 @@ func (c *Collector) cliVersion(ctx context.Context, path string) string {
 func (c *Collector) InstalledCLIs(ctx context.Context) []CLIInfo {
 	var out []CLIInfo
 	for _, p := range c.planCLIUpdates() {
-		out = append(out, CLIInfo{Name: p.Name, Path: p.Path, Method: p.Method, Version: c.cliVersion(ctx, p.Path)})
+		out = append(out, CLIInfo{Name: p.Name, Path: p.Path, Method: p.Method, Rooms: p.Rooms, Version: c.cliVersion(ctx, p.Path)})
 	}
 	return out
 }
@@ -180,7 +242,7 @@ func (c *Collector) CLIUpdateStatus() CLIUpdateStatus {
 
 func (c *Collector) runCLIUpdates(ctx context.Context) {
 	for _, p := range c.planCLIUpdates() {
-		r := CLIUpdate{Name: p.Name, Path: p.Path, Method: p.Method, Before: c.cliVersion(ctx, p.Path)}
+		r := CLIUpdate{Name: p.Name, Path: p.Path, Method: p.Method, Rooms: p.Rooms, Before: c.cliVersion(ctx, p.Path)}
 		if p.Method == "manual" {
 			r.Error = "no known update command for this CLI; update it by hand"
 		} else {

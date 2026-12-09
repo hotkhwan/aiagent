@@ -5369,8 +5369,8 @@ async function drawCLIs () {
   const line = (name, text, note) => h('li', null, h('b', null, name), ' ' + text, note ? h('span', { class: 'note' }, ' · ' + note) : null)
   $('cliBody').replaceChildren(h('div', { class: 'accCard' },
     h('div', { class: 'accTop' }, h('b', null, tr('CLI บนเครื่องนี้')), h('button', { type: 'button', class: 'pri', disabled: busy, onclick: run }, busy ? tr('กำลังอัปเดต…') : tr('อัปเดตทุก CLI'))),
-    clis.length ? h('ul', null, ...clis.map(c => line(c.name, c.version || '?', c.method))) : h('p', { class: 'note' }, tr('ไม่พบ CLI ที่รู้จักบนเครื่องนี้')),
-    update.results.length ? h('ul', null, ...update.results.map(r => line(r.name, (r.before || '?') + ' → ' + (r.after || '?'), r.error || tr('เสร็จ')))) : null,
+    clis.length ? h('ul', null, ...clis.map(c => line(c.name, c.version || '?', c.method + ' · ' + c.path + (c.rooms ? ' · ' + tr('ห้องใช้ตัวนี้') : '')))) : h('p', { class: 'note' }, tr('ไม่พบ CLI ที่รู้จักบนเครื่องนี้')),
+    update.results.length ? h('ul', null, ...update.results.map(r => line(r.name, (r.before || '?') + ' → ' + (r.after || '?'), (r.path ? r.path + ' · ' : '') + (r.error || tr('เสร็จ'))))) : null,
     h('p', { class: 'note' }, tr('เมื่ออัปเดตเสร็จ รายการ model จะตามเวอร์ชันใหม่ของ CLI โดยไม่ต้องแก้โค้ด'))))
   if (st.cliBusy && !busy) st.models = null
   st.cliBusy = busy
