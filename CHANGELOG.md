@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.26.2 (2026-12-09)
+
+- fix(accounts): on macOS a Claude sign-in from the web Accounts page now ends with Claude Code using the new account. Claude Code reads the login Keychain item first; from the LaunchAgent its update of that item could be refused (`CSSMERR_CSP_NO_USER_INTERACTION`, 2026-12-08), so the new login went to `~/.claude/.credentials.json` and sessions kept the old account (v1.23.0 only said so and pointed at Keychain Access). Measured on the Mac from a LaunchAgent and from a tmux server it started, on throwaway items: deleting an item and creating a new one need no prompt, even for an item whose read does. At the clean end of a web sign-in whose login landed in the file, the service keeps the old item as `Claude Code-credentials.aiagent-backup`, deletes it, creates a new item with the web login (secret on `security -i` stdin, never argv), reads it back and removes the plaintext file; if the Keychain takes no new item, Claude Code reads the file. The Accounts page's "two logins" note gets a "ใช้ login จากหน้าเว็บ" button (`POST /accounts/claude/keychain {"key"}`, admin only, audited as `aiagent.claudeKeychain`) for a mismatch left from before. Linux is unchanged.
+
 ## v1.26.1 (2026-12-09)
 
 - fix(ask): answering a multi-question AskUserQuestion from the web or the app stopped on the Submit tab with "หน้าสรุปแสดงคำตอบข้อ "Encryption" ไม่ตรงกับที่เลือก" although the summary showed exactly the options picked (Global PM, 2026-12-09). Claude Code 2.1.325 drew a dim `│` before the summary's first `●` line, so that question was not read from the summary at all and its answer could not be checked. The summary reader now skips that bar, as the question reader already did (`testdata/ask/tabs_review_bar.ansi`, captured from the session). Every answer is still compared with what was picked before Submit is pressed; a summary that differs still stops, and now says what the screen showed.

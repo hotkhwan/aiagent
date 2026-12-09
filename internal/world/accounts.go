@@ -308,6 +308,9 @@ func (c *Collector) loginFlow(ctx context.Context, provider string) *LoginFlow {
 		// is shown once so the operator can read why
 		_, _ = c.tmux(ctx, "kill-session", "-t", "="+name)
 		if len(dead) > 1 && dead[1] == "0" {
+			if provider == "claude" {
+				c.claudeSignedIn(ctx)
+			}
 			return nil
 		}
 	}
@@ -362,6 +365,11 @@ func (c *Collector) startLoginPane(ctx context.Context, provider, bin string, ar
 	// remain-on-exit in the same tmux call: a CLI that ends at once (not
 	// installed, a bad flag) takes a new session away before a second call
 	// could set it, and the sign-in then had nothing to show
+	if provider == "claude" {
+		c.claudeMu.Lock()
+		c.claudeLoginAt = time.Now()
+		c.claudeMu.Unlock()
+	}
 	argv := append([]string{"new-session", "-d", "-s", name, "-x", width, "-y", "50", bin}, args...)
 	argv = append(argv, ";", "set-option", "-w", "-t", "="+name+":", "remain-on-exit", "on")
 	if out, err := c.tmux(ctx, argv...); err != nil {
