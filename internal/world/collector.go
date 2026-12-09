@@ -95,6 +95,9 @@ type Collector struct {
 	// RoomName and OwnAccountsPath (a room): this room's name and the list
 	// of rooms using their own AI accounts (ownaccounts.go).
 	RoomName, OwnAccountsPath string
+	// RoomRulesDir holds the rooms' rules files room-share.py writes
+	// (userrules.go); empty is DefaultRoomRulesDir.
+	RoomRulesDir string
 	// Channels reaches terminal and VS Code sessions that run `aiagent
 	// channel` (channels.go); nil, the default, leaves them read-only.
 	Channels *ChannelHub

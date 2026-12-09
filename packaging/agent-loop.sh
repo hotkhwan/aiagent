@@ -22,6 +22,32 @@ if [ -f "$room/CLAUDE.md" ] && { [ ! -e "$HOME/.claude/CLAUDE.md" ] || [ -L "$HO
 	ln -sfn "$room/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
 fi
 
+# roomrules:begin
+# The admin's rules for this room (an admin sets them per user token in
+# aiagent; room-share.py writes the file, owned by root, 0640, group the
+# room's: this room reads it and cannot change it). Claude gets it in its
+# system prompt on every start; Antigravity reads ~/.gemini/GEMINI.md, which
+# is linked to it, replacing a file of the user's (kept as GEMINI.md.user).
+# Read again at every start, so a change reaches the next start.
+rules_file=${AIAGENT_ROOM_RULES:-/usr/local/share/aiagent/room/rules/$(id -un).md}
+room_rules() {
+	local g="$HOME/.gemini/GEMINI.md"
+	rules=()
+	if [ -f "$rules_file" ] && [ -r "$rules_file" ]; then
+		# snapshot off: a continued conversation would otherwise keep the
+		# system prompt it recorded first, without these rules or with old ones
+		rules=(--append-system-prompt-file "$rules_file" --system-prompt-snapshot off)
+		[ "$(readlink "$g" 2>/dev/null)" = "$rules_file" ] && return 0
+		mkdir -p "$HOME/.gemini"
+		[ -e "$g" ] && [ ! -L "$g" ] && mv -f "$g" "$g.user"
+		ln -sfn "$rules_file" "$g"
+	elif [ "$(readlink "$g" 2>/dev/null)" = "$rules_file" ]; then
+		rm -f "$g"
+	fi
+	return 0
+}
+# roomrules:end
+
 # owntoken:begin
 # The room's Claude runs on what ~/.claude/.credentials.json holds: the
 # room's own sign-in, or the root admin's handed down to it while the room's
@@ -129,6 +155,7 @@ boxtext() {
 }
 while :; do
 	claude_env
+	room_rules
 	mode=()
 	autoapprove_on && mode=(--permission-mode auto)
 	if signed_in; then
@@ -140,15 +167,15 @@ while :; do
 		if compgen -G "$HOME/.claude/projects/*/*.jsonl" >/dev/null; then
 			# a continue ended by that restart is not a failed continue: the
 			# loop starts it again on the new account, not a new conversation
-			claude "$@" "${mode[@]}" --model "$(model)" --continue || { [ "$(claude_state)" = "$st" ] && claude "$@" "${mode[@]}" --model "$(model)" -n "$name"; }
+			claude "$@" "${rules[@]}" "${mode[@]}" --model "$(model)" --continue || { [ "$(claude_state)" = "$st" ] && claude "$@" "${rules[@]}" "${mode[@]}" --model "$(model)" -n "$name"; }
 		else
-			claude "$@" "${mode[@]}" --model "$(model)" -n "$name"
+			claude "$@" "${rules[@]}" "${mode[@]}" --model "$(model)" -n "$name"
 		fi
 		kill -- -"$lwatch" 2>/dev/null || kill "$lwatch" 2>/dev/null
 	else
 		(until signed_in; do sleep 3; done; sleep 1; pkill -TERM -x -P $$ claude) </dev/null >/dev/null 2>&1 &
 		watcher=$!
-		claude "$@" "${mode[@]}" --model "$(model)" -n "$name"
+		claude "$@" "${rules[@]}" "${mode[@]}" --model "$(model)" -n "$name"
 		kill -- -"$watcher" 2>/dev/null || kill "$watcher" 2>/dev/null
 	fi
 	sleep 2

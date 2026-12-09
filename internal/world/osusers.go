@@ -81,6 +81,11 @@ const maxForwardBody = 32 << 20
 
 // do sends one request to a user's instance.
 func (o *OSUsers) do(ctx context.Context, name, method, uri, contentType string, body []byte) (int, http.Header, []byte, error) {
+	return o.doWith(ctx, name, method, uri, contentType, body, nil)
+}
+
+// doWith is do with headers the main service adds (never a browser's own).
+func (o *OSUsers) doWith(ctx context.Context, name, method, uri, contentType string, body []byte, extra map[string]string) (int, http.Header, []byte, error) {
 	if !osUserRE.MatchString(name) {
 		return 0, nil, nil, ErrBadRequest("ชื่อผู้ใช้ไม่ถูกต้อง")
 	}
@@ -97,6 +102,9 @@ func (o *OSUsers) do(ctx context.Context, name, method, uri, contentType string,
 	req.Header.Set(forwardedHeader, "1")
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
+	}
+	for k, v := range extra {
+		req.Header.Set(k, v)
 	}
 	resp, err := o.client(name).Do(req)
 	if err != nil {
@@ -122,7 +130,11 @@ func (s *Service) forward(c fiber.Ctx, name string) error {
 			name = mate
 		}
 	}
-	status, hdr, b, err := s.OSUsers.do(c.Context(), name, c.Method(), c.OriginalURL(), c.Get("Content-Type"), c.Body())
+	var extra map[string]string
+	if c.Method() == "POST" && strings.TrimPrefix(c.Path(), apiPrefix) == "/sessions" {
+		extra = s.newSessionHeaders(identity(c)) // who opens it, and the user's limit
+	}
+	status, hdr, b, err := s.OSUsers.doWith(c.Context(), name, c.Method(), c.OriginalURL(), c.Get("Content-Type"), c.Body(), extra)
 	if err != nil {
 		return s.fail(c, err)
 	}
@@ -141,6 +153,9 @@ func (s *Service) forward(c fiber.Ctx, name string) error {
 	path := strings.TrimPrefix(c.Path(), apiPrefix)
 	if status == 200 && path == "/snapshot" && identity(c).Role == RoleUser {
 		b = s.withOthers(c, name, b)
+	}
+	if status == 200 && c.Method() == "GET" && path == "/accounts" && s.externalRoom(name) {
+		b = lockedOwnAccounts(b)
 	}
 	if status == 200 && path == "/snapshot" && identity(c).RoomAdmin() && c.Get(AsHeader) == "" {
 		b = s.withMachine(c.Context(), identity(c), name, b)
@@ -455,6 +470,8 @@ func (s *Service) withOthersFor(ctx context.Context, who Identity, name string, 
 // localPaths are answered here even while a request is for a user's instance.
 func localPath(path string) bool {
 	return path == "/me" || path == "/accounts/own" || path == "/accounts/codex/api-key" || path == "/events" || path == "/events/ticket" || path == "/push/devices" || path == "/push/devices/remove" || path == "/connect/pair" || path == "/connect/pair/cancel" || path == "/connect/devices" || strings.HasPrefix(path, "/connect/devices/") || strings.HasPrefix(path, "/login-qr/") || path == "/preview/ticket" || path == "/vault" || strings.HasPrefix(path, "/vault/") || path == "/environments" || strings.HasPrefix(path, "/environments/") || strings.HasPrefix(path, "/guides/") || path == "/task-records" || strings.HasPrefix(path, "/task-records/") || path == "/brief" || path == "/dashboard" || path == "/rooms" || path == "/tokens" || strings.HasPrefix(path, "/tokens/") ||
+		// rules and change requests are the main service's (userrules.go)
+		strings.HasPrefix(path, "/rules/") ||
 		// photo faces are per token, the same whichever room the phone is in
 		path == "/faces" || strings.HasPrefix(path, "/faces/") ||
 		// the guard's admin list is the main service's: a room never answers this
@@ -521,6 +538,9 @@ func (s *Service) withMachine(ctx context.Context, who Identity, home string, b 
 		return b
 	}
 	env.Details["sessions"] = j
+	if n, err := json.Marshal(machine.RuleRequests); err == nil {
+		env.Details["ruleRequests"] = n
+	}
 	// the other rooms' workspaces, for its new-session form; its own room's
 	// are its workspaces already
 	others := []RoomWorkspace{}

@@ -52,6 +52,12 @@ type CreateSessionRequest struct {
 	// the new session is folded under it (childsessions.go). Never read
 	// from JSON.
 	Parent string `json:"-"`
+	// CreatedBy and CreatedByRole name who opens it (creatorOf); MaxRunning
+	// is the user's limit of sessions opened from the web (0 = none). Set
+	// by the service, never read from JSON.
+	CreatedBy     string `json:"-"`
+	CreatedByRole string `json:"-"`
+	MaxRunning    int    `json:"-"`
 }
 
 // CreateSessionResult is returned to the caller once the tmux agent is up.
@@ -64,6 +70,9 @@ type CreateSessionResult struct {
 	Branch      string `json:"branch,omitempty"`
 	TmuxSession string `json:"tmuxSession"`
 	DisplayName string `json:"displayName"`
+	// who opened it (userrules.go); absent when not known
+	CreatedBy     string `json:"createdBy,omitempty"`
+	CreatedByRole string `json:"createdByRole,omitempty"`
 }
 
 // createSessionAnswer is POST /sessions' answer: CommandSID names the session
@@ -85,6 +94,9 @@ type managedSession struct {
 	Branch      string    `json:"branch,omitempty"`
 	DisplayName string    `json:"displayName"`
 	CreatedAt   time.Time `json:"createdAt"`
+	// who opened it; empty for one made before v1.29.0
+	CreatedBy     string `json:"createdBy,omitempty"`
+	CreatedByRole string `json:"createdByRole,omitempty"`
 }
 
 func normalizeSpawnProvider(p string) (string, bool) {
@@ -370,6 +382,10 @@ func (c *Collector) createSession(ctx context.Context, req CreateSessionRequest)
 	if running >= maxManagedSessions {
 		return CreateSessionResult{}, ErrConflict("เปิด session ค้างไว้เต็มจำนวนแล้ว กรุณาปิดบางอันก่อน")
 	}
+	// the user's own limit (userrules.go), counted under the same lock
+	if req.MaxRunning > 0 && running >= req.MaxRunning {
+		return CreateSessionResult{}, &APIError{403, "AIAGENT_RULES_MAX_SESSIONS", "เปิด session จากเว็บค้างไว้ได้สูงสุด " + strconv.Itoa(req.MaxRunning) + " อันตามกฎของ admin ปิดบางอันก่อน"}
+	}
 
 	slug := makeSlug(display, prov)
 	workDir := w.dir
@@ -414,6 +430,10 @@ func (c *Collector) createSession(ctx context.Context, req CreateSessionRequest)
 
 	if display == "" {
 		display = defaultManagedName(prov, repoID(w.dir), slug)
+		// lists of many people's sessions stay readable: who opened it first
+		if req.CreatedBy != "" {
+			display = req.CreatedBy + " · " + display
+		}
 	}
 	rec := managedSession{
 		ID:          managedIDPrefix + slug,
@@ -426,6 +446,9 @@ func (c *Collector) createSession(ctx context.Context, req CreateSessionRequest)
 		Branch:      branch,
 		DisplayName: display,
 		CreatedAt:   c.now().UTC(),
+
+		CreatedBy:     req.CreatedBy,
+		CreatedByRole: req.CreatedByRole,
 	}
 	all = append(all, rec)
 	_ = c.saveManaged(all)
@@ -442,6 +465,9 @@ func (c *Collector) createSession(ctx context.Context, req CreateSessionRequest)
 		Branch:      rec.Branch,
 		TmuxSession: rec.TmuxSession,
 		DisplayName: rec.DisplayName,
+
+		CreatedBy:     rec.CreatedBy,
+		CreatedByRole: rec.CreatedByRole,
 	}, nil
 }
 
@@ -510,6 +536,10 @@ func (c *Collector) spawnArgvForRole(provider, name, prompt, model, role string)
 		if name != "" && !strings.HasPrefix(name, "-") {
 			args = append(args, "--name", name)
 		}
+		// the room's rules, in the system prompt from a file the room cannot change
+		if f := c.roomRulesFile(); f != "" {
+			args = append(args, "--append-system-prompt-file", f)
+		}
 		if prompt != "" {
 			args = append(args, prompt)
 		}
@@ -541,6 +571,10 @@ func (c *Collector) spawnArgvForRole(provider, name, prompt, model, role string)
 		}
 		if m != "" && modelIDRE.MatchString(m) {
 			args = append(args, "-m", m)
+		}
+		// the room's rules as developer instructions, above any AGENTS.md
+		if text := c.roomRulesText(); text != "" {
+			args = append(args, "-c", "developer_instructions="+tomlString(text))
 		}
 		if prompt != "" {
 			args = append(args, prompt)
@@ -640,6 +674,7 @@ func managedAlive(tm tmuxState, name string) bool {
 // endedManaged describes a spawned session that no longer runs its agent.
 func (c *Collector) endedManaged(ctx context.Context, tm tmuxState, m managedSession) EndedSession {
 	e := EndedSession{
+		CreatedBy: m.CreatedBy, CreatedByRole: m.CreatedByRole,
 		SessionID: m.ID, DisplayName: m.DisplayName, Provider: m.Provider, Model: m.Model,
 		Workspace: m.Workspace, WorkDir: m.WorkDir, Branch: m.Branch, TmuxSession: m.TmuxSession,
 	}
@@ -747,6 +782,7 @@ func (c *Collector) mergeManaged(ctx context.Context, sessions []Session, tm tmu
 			}
 			matched = true
 			ss.managedTmux = m.TmuxSession
+			ss.CreatedBy, ss.CreatedByRole = m.CreatedBy, m.CreatedByRole
 			if ss.Workspace == "" {
 				ss.Workspace = m.Workspace
 			}
@@ -785,6 +821,9 @@ func (c *Collector) mergeManaged(ctx context.Context, sessions []Session, tm tmu
 			Kind:         "interactive",
 			Usage:        Usage{Source: "notCounted"},
 			managedTmux:  m.TmuxSession,
+
+			CreatedBy:     m.CreatedBy,
+			CreatedByRole: m.CreatedByRole,
 		}
 		if !m.CreatedAt.IsZero() {
 			t := m.CreatedAt

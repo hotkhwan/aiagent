@@ -274,3 +274,174 @@ already did this for `install.sh`.
   and `inheritNote` (text, Thai).
 - Main service with rooms: codex `apiKey` (bool), present only there. Setting
   the key is web only (phones get 403).
+
+## Addendum (v1.29.0, 2026-12-09): room users open sessions; creator tags; rules per user token
+
+Owner decisions (2026-12-09), with what was chosen.
+
+### Room users open sessions in their own room
+
+`POST /sessions` joins `userRoutes`, only on an `--os-users` host and only for
+a token with a room: the gate sends it to the user's own instance (never
+another room, never the main service; `X-Aiagent-As` from a user is ignored as
+before). The room's instance opens it with the room's AI accounts (v1.25/
+v1.26). It is audited as `aiagent.forward` here and `aiagent.sessionCreate`
+in the room, and limited to one write a second by the room's instance. In
+shared mode (no rooms) a user still cannot open one: it would run in the
+admin's account.
+
+### Who opened a session
+
+The main service names the creator; a room trusts only what the main service
+sends it (`X-Aiagent-Creator`, set on the forwarded request; the browser's own
+headers are never passed on). A session opened from the web or app records
+`createdBy` (the user's name, the admin-duty account's name, or `admin` for
+the root admin token) and `createdByRole` (`user` / `duty` / `admin`) in
+`managed-sessions.json`; the List, `GET /sessions/:id`, `/snapshot` and the
+ended list carry both. A default name starts with the creator
+(`pattester · Claude · repo (slug)`); a name the user typed is kept as is.
+Sessions made before v1.29.0 have no creator and show none.
+
+### Rules per user token: one module, enforced in the gate
+
+`internal/world/userrules.go` keeps, per user token id, in the main service's
+`user-rules.json` (0600):
+
+    allowNewSessions bool      (default true)
+    workspaces       []string  (empty = every workspace of the room)
+    providers        []string  (claude | codex | agy; empty = all)
+    models           []string  (empty = any)
+    maxSessions      int       (0 = only the machine's own limit)
+    text             string    (the rules text, at most 8000 characters)
+
+Its interface is small: `Get`, `Set`, `Drop`, the change requests, and one
+pure decision, `Rules.allowSession(workspace, provider, model)`. The gate calls
+it for a user's `POST /sessions` before the request is forwarded, and for the
+model routes (`POST /sessions/:id/model`, `POST /codex/model`). The number of
+open sessions is decided where it can be counted without a race: the main
+service sends the room `X-Aiagent-Max-Sessions`, and the room checks it under
+the same lock as the machine's own limit, counting the sessions opened from
+the web that still run (the room's main session is not one of them).
+Admins (root and admin-duty accounts) are never held to rules: rules are for
+role `user`.
+
+Who may set them: admins, which includes admin-duty accounts. `self` (the
+root admin token) has no rules and `POST /tokens/self/rules` is refused for
+everyone (v1.24 root-only protections unchanged). A user cannot set their own:
+the routes are not in `userRoutes`.
+
+### How the rules text reaches every CLI
+
+Extending room-share (not a parallel mechanism): the main service writes the
+room's text to `/etc/aiagent/room-rules/<room>.md` (root, 0600, the
+directory 0700; rooms cannot read `/etc/aiagent` and Claude's room settings
+deny it), and starts `aiagent-room-share.service`. `room-share.py` (root)
+writes `/usr/local/share/aiagent/room/rules/<room>.md`, root-owned, mode 0640,
+group the room's own group, in a root-owned 0755 directory: the room's user
+can read it, not change, rename or remove it.
+
+- Claude Code: `--append-system-prompt-file <that file>` (a hidden flag of
+  Claude Code 2.1.334, checked in its binary on point-core) on every start by
+  `agent-loop.sh` (the room's main session) and on every session the room's
+  instance opens. It is part of the system prompt, above every CLAUDE.md. The
+  loop adds `--system-prompt-snapshot off`: by default a continued
+  conversation reuses the system prompt it recorded first, which would leave
+  the rules out of the room's long-running main conversation.
+- Codex: `-c developer_instructions=<the text>` on every Codex the room opens
+  (a developer message, above AGENTS.md).
+- Antigravity (agy): no system-prompt flag is known (agy is not installed on
+  point-core to check); `agent-loop.sh` links `~/.gemini/GEMINI.md` to the
+  file on every start, replacing what is there.
+
+Limits, said plainly: the room user and its agents own their home and work
+folders. They can write a project `CLAUDE.md`, `AGENTS.md` or `GEMINI.md`
+that says the opposite, or unlink the GEMINI.md link between two starts; the
+CLIs read those too. The text is an instruction to a model, not a fence.
+What is enforced is the scope above (server side) and the room's OS user,
+settings and firewall. Codex's argv can be read by other local users in
+`/proc` while it runs; the text is not a secret.
+
+### Change requests
+
+A user (web or phone) sends `POST /rules/requests {"message"}` (at most 2000
+characters, at most 5 pending per token, one write a second, audited
+`aiagent.rulesRequest`). Admins list them (`GET /rules/requests`), approve
+(`POST /rules/requests/:id/approve {"note"?, "rules"?}`: `rules`, when sent,
+is applied in the same step) or reject (`.../reject {"note"}`), audited.
+`/snapshot` carries `ruleRequests` (pending count) for admins: the web shows a
+badge. The user reads their rules and their requests' status from
+`GET /rules/mine`. A push for a new request is not sent (open question).
+
+### External rooms (owner, 2026-12-09)
+
+A new duty, `external`: someone from outside. The room never inherits root's
+AI accounts. `ownAccountRooms()` is the switch record plus every room whose
+duty (root-owned duties file) is `external`, so `room-env-sync` gives such a
+room nothing of root's and puts its own login back at once (the v1.25 switch
+path: the mark goes, `agent-loop.sh` restarts the main session). Making a
+room external also turns its switch on in the record; the switch is answered
+`ownAccountsLocked: true` and cannot be turned off (409
+`AIAGENT_EXTERNAL_OWN_ACCOUNTS`) by the user or an admin until an admin
+changes the duty. Then the switch stays on; an admin turns it off on purpose.
+An external room gets no environment files (`deliverTo`).
+
+### The AI account list (owner, 2026-12-09)
+
+The Accounts page shows one "AI Account" list: only providers signed in or
+inherited (labelled), each with its details and switch / logout, and
+"+ เพิ่มบัญชี AI" to pick another supported provider to sign in. Same on
+root's page and in every room. The rooms' Codex API key (root, with rooms) is
+its own card. The API is unchanged: `GET /accounts` still lists every
+provider; the app filters the same way (`loggedIn || shared || inherit ==
+"root"`). The stray "null" above the list came from
+`replaceChildren(ownAccountsCard(d), ...)`: outside a room the card is `null`,
+which the DOM writes as text.
+
+### App contract (v1.29.0)
+
+All under `/aiagent/api`, the usual envelope (`{"code":"SUCCESS","details":…}`
+or `{"code":"AIAGENT_…","message":…}`).
+
+Rules object (`Rules`): `allowNewSessions` (bool), `workspaces`,
+`providers` (`claude`|`codex`|`agy`), `models` (string arrays; empty = any),
+`maxSessions` (int, 0 = no own limit, at most 32), `text` (string, at most
+8000 characters), `updatedAt`, `updatedBy` (read only). A token with none set
+answers the default (`allowNewSessions: true`, empty lists).
+
+Request object: `id` (`rq-` + 12 hex), `tokenId`, `name`, `room`, `message`,
+`status` (`pending`|`approved`|`rejected`), `note`, `createdAt`, `decidedAt`,
+`decidedBy`.
+
+User (and its phone):
+
+- `POST /sessions {workspace, provider, model?, name?, worktree?, prompt?}` →
+  as for an admin (`sessionId`, `displayName`, `createdBy`, `createdByRole`, …).
+  403 `AIAGENT_ADMIN_ONLY` without a room; 403 `AIAGENT_RULES_NO_NEW_SESSIONS`,
+  `AIAGENT_RULES_WORKSPACE` (a restricted list needs a workspace named),
+  `AIAGENT_RULES_PROVIDER`, `AIAGENT_RULES_MODEL` (a restricted list needs a
+  model named), `AIAGENT_RULES_MAX_SESSIONS`; 429 `AIAGENT_SLOW_DOWN`.
+- `GET /rules/mine` → `rules`, `requests` (own, newest first).
+- `POST /rules/requests {message}` → `request`. 400 empty or too long, 429
+  `AIAGENT_RULES_TOO_MANY_REQUESTS` (5 pending).
+
+Admin and admin-duty (web and admin phone):
+
+- `GET /tokens/:id/rules` → `id`, `name`, `room`, `rules`.
+- `POST /tokens/:id/rules` (a `Rules` body) → `id`, `rules`. 403
+  `AIAGENT_ROOT_ONLY` for `self`, 404 unknown token, 400 invalid.
+- `GET /rules/requests` → `requests` (pending first), `pending`.
+- `POST /rules/requests/:id/approve {note?, rules?}` → `request`, `rules`
+  (when applied); `POST /rules/requests/:id/reject {note?}` → `request`. 404,
+  409 already decided.
+- `GET /snapshot` → `ruleRequests` (pending count; admins only, omitted at 0).
+
+Everyone: sessions and ended sessions in `/snapshot` and `GET /sessions/:id`
+carry `createdBy` and `createdByRole` (`user`|`duty`|`admin`) when known.
+`POST /tokens` and `POST /tokens/:id/duty` accept `external`. A room's
+`GET /accounts` adds `ownAccountsLocked: true` for an external room;
+`POST /accounts/own {"on":false}` there is 409
+`AIAGENT_EXTERNAL_OWN_ACCOUNTS`.
+
+Open: no push is sent for a new change request (the web shows a dot on
+👤 Accounts); a `review`-tier push needs a new push kind the relay does not
+know yet.

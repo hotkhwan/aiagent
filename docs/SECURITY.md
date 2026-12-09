@@ -56,6 +56,43 @@ codes and other secrets out of the report; describe how to obtain them instead. 
   commanding the admin's agents (root on a `--os-users` host). A new token
   always writes its duty, so a stale `admin` line is never inherited.
   Decision record: [adr/0001-admin-duty-accounts.md](adr/0001-admin-duty-accounts.md).
+- **Room users open sessions; rules per user token** (v1.29.0,
+  `internal/world/userrules.go`). A user token with a room may `POST /sessions`;
+  the gate sends it only to its own room (never another room, never the main
+  service; refused without `--os-users`). An admin's rules for the token are
+  checked in the gate before anything is forwarded: whether it may open new
+  sessions, which workspaces, CLIs (`claude`/`codex`/`agy`) and models, and
+  (in the room, under the spawn lock) how many sessions opened from the web
+  may run at once; the same model list holds `POST /sessions/:id/model` and
+  `POST /codex/model`. Refusals are 403 `AIAGENT_RULES_*`. Admins (root and
+  admin-duty accounts) set them; a user cannot (`userRoutes`), and nobody sets
+  rules on the root admin's own token (`self`). The room is told who opened a
+  session (`X-Aiagent-Creator`) and the limit (`X-Aiagent-Max-Sessions`) only
+  by the main service, on a request it builds itself: a browser's headers are
+  never passed on, and the main service ignores that header from a browser.
+  The rules text is written root-only (`/etc/aiagent/room-rules/<room>.md`,
+  0600) and copied by `room-share.py` to
+  `/usr/local/share/aiagent/room/rules/<room>.md` (root, 0640, the room's
+  group): the room reads it and cannot change it. It reaches Claude as
+  `--append-system-prompt-file`, Codex as `developer_instructions`, and
+  Antigravity through a `~/.gemini/GEMINI.md` link. **It is an instruction to a
+  model, not a fence**: the room's agents also read project files the user can
+  write and can be told otherwise there; the GEMINI.md link lives in the
+  user's home. What binds is the scope above (server side), the room's OS
+  user, settings and firewall. Codex's argv (with the text) is visible to local
+  users in `/proc` while it runs. Change requests (`POST /rules/requests`, at
+  most 2000 characters, 5 pending per token) are decided by admins; every set,
+  request and decision is audited (`aiagent.rulesSet`, `rulesRequest`,
+  `rulesApprove`, `rulesReject`, parameters hashed).
+- **External rooms** (duty `external`, v1.29.0). Such a room never inherits
+  root's AI accounts: `ownAccountRooms` counts it as "own accounts" from the
+  root-owned duties file whatever the switch record says, so `room-env-sync`
+  never hands it root's Claude token or the Codex API key and gives back its
+  own at once (its main session restarts, as with the switch). Its switch is
+  answered locked (`ownAccountsLocked`) and `POST /accounts/own {"on":false}`
+  is refused (409 `AIAGENT_EXTERNAL_OWN_ACCOUNTS`) for everyone until an admin
+  changes the duty; the switch then stays on until an admin turns it off. It
+  gets no environment files.
 - **Audit.** An append-only JSONL log records the *intent* before an action and
   the *result* after it, so a crash in between still leaves evidence that
   someone asked. Parameters are stored as a digest, never verbatim.
