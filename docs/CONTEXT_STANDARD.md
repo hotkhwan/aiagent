@@ -38,6 +38,17 @@ A skill is a procedure for one kind of task, read **on demand**.
   model ids: name the tier and point to the model list in aiagent.
 - Shipped skills live in `packaging/skills/`; a host's own in
   `~/.claude/skills`. Rooms get them through the room share.
+- Shipped list. Context: `lean-work`, `right-model`, `send-review`, `pm-base`.
+  Software work: `tdd-loop`, `diagnose-bug`, `self-review`, `security-check`,
+  `safe-git`, `check-frontend`. `tdd-loop` and `diagnose-bug` are adapted from
+  mattpocock/skills (MIT); their folder keeps a `NOTICE` with the license and
+  source. The others are written for this product.
+- A skill is copied into `packaging/skills` only if its license allows
+  redistribution (MIT, Apache-2.0, BSD, CC-BY) and its `NOTICE` stays with it.
+  Unclear or source-available licenses (for example anthropics/skills): write an
+  original skill instead. Never ship a bundled script that installs from the
+  network. Names must not collide with skills in rooms (`diagram-design`,
+  `find-skills`, `oil-ui`, `netra-*`).
 
 ## 3. Memory
 
