@@ -580,6 +580,7 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Get("/accounts", s.handleAccounts)
 	api.Post("/accounts/own", s.handleOwnAccounts)
 	api.Post("/accounts/codex/api-key", s.handleCodexAPIKey)
+	api.Post("/accounts/claude/keychain", s.handleClaudeKeychain)
 	api.Post("/accounts/:provider/login", s.handleLogin)
 	api.Post("/accounts/:provider/code", s.handleLoginCode)
 	api.Post("/accounts/:provider/cancel", s.handleLoginCancel)
@@ -1271,6 +1272,24 @@ func (s *Service) handleLogin(c fiber.Ctx) error {
 	return s.mutate(c, "aiagent.accountLogin", []string{p, body.Email}, func() (any, error) {
 		f, err := s.Collector.StartLogin(c.Context(), p, strings.TrimSpace(body.Email))
 		return fiber.Map{"provider": p, "login": f}, err
+	})
+}
+
+// handleClaudeKeychain: POST /accounts/claude/keychain {"key": "<file login
+// key>"}, the Accounts page's "use the web sign-in" on macOS (admin only).
+func (s *Service) handleClaudeKeychain(c fiber.Ctx) error {
+	if identity(c).Role != RoleAdmin {
+		return c.Status(fiber.StatusForbidden).JSON(failEnv("AIAGENT_ADMIN_ONLY", "เฉพาะ admin"))
+	}
+	var body struct {
+		Key string `json:"key"`
+	}
+	if err := c.Bind().Body(&body); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(failEnv("AIAGENT_BAD_REQUEST", "ข้อมูลที่ส่งมาไม่ใช่ JSON ที่ถูกต้อง"))
+	}
+	return s.mutate(c, "aiagent.claudeKeychain", []string{"claude"}, func() (any, error) {
+		l, err := s.Collector.UseClaudeFileLogin(c.Context(), strings.TrimSpace(body.Key))
+		return fiber.Map{"provider": "claude", "login": l}, err
 	})
 }
 

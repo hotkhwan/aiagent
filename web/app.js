@@ -5045,7 +5045,8 @@ function setAccOut (a) {
   if (failed) el.box.open = true
 }
 // two Claude sign-ins on this Mac: the keychain one, which Claude Code uses,
-// and the file one a web login wrote when it could not write the keychain
+// and the file one a web login wrote when it could not write the keychain;
+// the button puts the file one in the keychain (claude_keychain.go)
 function claudeLoginsNote (logins) {
   const name = l => (l.where === 'keychain' ? 'Keychain' : '~/.claude/.credentials.json') + (l.plan ? ' · ' + l.plan : '') + ' · #' + l.key.slice(0, 6)
   const used = logins.find(l => l.inUse)
@@ -5055,7 +5056,11 @@ function claudeLoginsNote (logins) {
     used ? h('p', null, tr('session ของ Claude Code ใช้: ') + name(used)) : null,
     other ? h('p', null, tr('อีกชุดที่ยังไม่ถูกใช้ (มักเป็น login จากหน้าเว็บ): ') + name(other)) : null,
     h('p', null, tr('อีเมลด้านบนมาจากการ login ครั้งล่าสุด อาจไม่ใช่บัญชีที่ session ใช้อยู่')),
-    h('p', null, tr('ให้ Claude Code ใช้ login จากหน้าเว็บโดยไม่ใช้เทอร์มินัล: บน Mac เครื่องนี้ เปิดแอป Keychain Access ค้นหา "Claude Code-credentials" แล้วลบรายการนั้น (บัญชีเดิมจะถูกเอาออกจากเครื่องนี้) Claude Code จะใช้ login ในไฟล์แทน')))
+    h('p', null, tr('กดปุ่มด้านล่างเพื่อให้ Claude Code ใช้ login จากหน้าเว็บ: login เดิมใน Keychain จะถูกเก็บสำรองเป็น "Claude Code-credentials.aiagent-backup" แล้วแทนที่ด้วย login จากหน้าเว็บ')),
+    other ? h('button', { type: 'button', class: 'pri', onclick: async () => {
+      try { await api('/accounts/claude/keychain', { method: 'POST', body: { key: other.key } }); toast(tr('สลับเป็น login จากหน้าเว็บแล้ว')) } catch (e) { toast(tr('ไม่สำเร็จ: ') + e.message, true) }
+      drawAccounts()
+    } }, tr('ใช้ login จากหน้าเว็บ')) : null)
 }
 function accountCard (a) {
   const p = a.provider

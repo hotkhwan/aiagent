@@ -67,6 +67,22 @@ them, `--no-clis` skips them, `--skills DIR` copies a folder of skills into
 switch, and **`agcmd`**, the small tool that talks to the agents through tmux.
 Until you run `enable`, **every route answers 404**.
 
+**Claude sign-in on a Mac.** Claude Code reads its login from the login
+Keychain item `Claude Code-credentials` before `~/.claude/.credentials.json`.
+A sign-in from the web Accounts page runs under the LaunchAgent; when the
+Keychain refuses to update the old item there (it would need a prompt nobody
+can answer, for example while the Mac is locked), Claude Code writes the new
+login to the file and keeps using the old item. The service then switches it
+for you, with no terminal: at the end of the web sign-in it keeps the old item
+as `Claude Code-credentials.aiagent-backup`, deletes it and creates a new item
+holding the web login (deleting and creating need no prompt on an unlocked
+login Keychain), then removes the plaintext file. If the Keychain takes no new
+item, Claude Code finds none and reads the file, so the web login is used
+either way. Should the Accounts page still say "Claude มี login 2 ชุด", press
+"ใช้ login จากหน้าเว็บ" there (unlock the Mac first if it says the Keychain
+refused). To go back to the old account, sign in to it again from the web; the
+backup item is only a copy, kept until the next switch replaces it.
+
 ## Remove it
 
 ```sh
