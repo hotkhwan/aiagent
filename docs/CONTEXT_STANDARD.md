@@ -130,3 +130,42 @@ Three tiers per CLI. The admin sets them in settings ("Model tiers"); `GET
 
 Review these when a rules file is edited, a skill is added, or the ledger
 shows a room spending more for the same work.
+
+## 8. Hooks: controls that do not depend on the model remembering
+
+A rule in a rules file is followed when the model remembers it. A hook is a
+script the CLI itself runs before a tool call, so it holds either way. Two
+shared scripts (`packaging/hooks/`, stdlib Python 3, no logging of values):
+
+- `trim-output`: a shell command's output goes to a file under the room's work
+  dir (`~/ai-work/.tool-output/`, kept two days); the model gets the last 120
+  lines (`AIAGENT_TRIM_LINES`), the lines matching `FAIL|ERROR|panic`, and
+  `[trimmed N lines — full output in <file>]`. The command's exit status is
+  kept; a command with `exit`/`exec` or run in the background is left alone.
+- `guard-secrets`: blocks reading, printing or writing `.env`, `~/.ssh`,
+  `~/.config/aiagent/env`, `*.pem` and other key/sign-in files, `*token*`
+  files (not source files, except for external rooms), environment dumps, and
+  secret values going into git (`git add -A` with one in the tree, a staged
+  one, a Write of one into a tracked file). It fails closed and says only the
+  category. For an `external` room (listed in `hooks/external.list`) it is
+  stricter: any token file, `.env.example`, `/etc/aiagent`.
+
+`room-share.py` copies them root-owned, `0755`, to `ROOM/hooks/` (source
+`/usr/local/lib/aiagent/hooks`, installed by `install.sh`); a room runs them and
+cannot change them. A hook only adds a block or trims: the admin's rules and
+the room's permission settings still apply on top.
+
+| control | Claude Code | Codex 0.175 | Antigravity (agy 1.5) |
+|---|---|---|---|
+| block secret reads/writes | `hooks.PreToolUse` in `--settings` (exit 2) | `-c hooks.PreToolUse=[...]` + `--dangerously-bypass-hook-trust` (exit 2) | `~/.gemini/config/hooks.json` `PreToolUse` (`{"decision":"deny"}`) |
+| trim long shell output | PreToolUse `updatedInput` (verified live) | not available: PreToolUse can block, not rewrite (verified: the rewrite fails) | `PreToolUse` `overwrite` of `CommandLine` (per its docs; not run live) |
+| deny rules, no push/curl | `permissions.deny` in `settings.json` | sandbox + `approval_policy` | `--sandbox` |
+| rules text (same wording) | `CLAUDE.md` + `--append-system-prompt-file` | `developer_instructions` | `GEMINI.md` |
+
+Where a control is "not available", only the rules text in `room-base.md`
+holds ("send long output to a file and read the tail"). Notes: Claude Code
+keeps only the last `--settings`, so aiagent merges the hooks into the one it
+passes; Codex runs a `-c` hook only with `--dangerously-bypass-hook-trust`
+(there is nobody to review a hook in a room), and that flag also lets a hook in
+a project folder the room opens run; agy has no flag for hooks, so the file sits
+in the room user's own home, where the agent could edit it.
