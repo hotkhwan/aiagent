@@ -106,6 +106,20 @@ func (h *AgentToolsHTTP) Report(ctx context.Context, taskID, text string, files 
 	return d, err
 }
 
+// HandbackAdd implements AgentTools.
+func (h *AgentToolsHTTP) HandbackAdd(ctx context.Context, taskID, path string) (HandbackFile, error) {
+	var f HandbackFile
+	err := h.post(ctx, "/aiagent/mcp/handback/add", map[string]any{"taskId": taskID, "path": path}, &f)
+	return f, err
+}
+
+// HandbackList implements AgentTools.
+func (h *AgentToolsHTTP) HandbackList(ctx context.Context, taskID string) (HandbackList, error) {
+	var l HandbackList
+	err := h.post(ctx, "/aiagent/mcp/handback/list", map[string]any{"taskId": taskID}, &l)
+	return l, err
+}
+
 // FileReview implements AgentTools: build the page, file it as this user
 // under the calling session, then link it to the task.
 func (h *AgentToolsHTTP) FileReview(ctx context.Context, req AgentReview) (AgentReviewResult, error) {
