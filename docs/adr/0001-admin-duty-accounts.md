@@ -351,8 +351,10 @@ can read it, not change, rename or remove it.
   (a developer message, above AGENTS.md).
 - Antigravity (agy): no system-prompt flag (checked in `agy --help` of agy
   1.5.26 on point-core, 2026-12-09: only `--settings`, `--agent`, `--mode`
-  and the like); `agent-loop.sh` links `~/.gemini/GEMINI.md` to the file on
-  every start, replacing what is there.
+  and the like); `agent-loop.sh` writes `~/.gemini/GEMINI.md` on every start and
+  while the session runs: the file's text first, then the user's own notes,
+  kept in `GEMINI.md.user` (v1.30.0; v1.29.x linked it to the file, which put
+  the user's notes out of effect).
 
 A change takes effect at once (owner, 2026-12-09): when an admin sets a
 room's rules or approves a request with rules and the room's text changes,
@@ -368,7 +370,7 @@ from the web are not restarted; the next one they open gets the new file.
 
 Limits, said plainly: the room user and its agents own their home and work
 folders. They can write a project `CLAUDE.md`, `AGENTS.md` or `GEMINI.md`
-that says the opposite, or unlink the GEMINI.md link between two starts; the
+that says the opposite, or rewrite the generated GEMINI.md between two starts; the
 CLIs read those too. The text is an instruction to a model, not a fence.
 What is enforced is the scope above (server side) and the room's OS user,
 settings and firewall. Codex's argv can be read by other local users in

@@ -30,16 +30,6 @@ It prints the paths of two JPEGs, 390 and 1440 px wide, in `~/work/.aiagent/capt
 
 ## Handing work to the admin
 
-When a piece of work is ready for the admin to look at, write a short HTML page (what changed and why, how it was tested, the version you bumped to, how to undo it) and file it:
+Hand work in only as a page filed with `aiagent review --title "…" --summary "…" --repo <checkout> page.html`, after it is committed and tested; never as an artifact, a chat paste or another tool's document. Read the `send-review` skill first: what the page holds, how to build it cheaply, and how a new page replaces the earlier rounds.
 
-    aiagent review --title "<short title>" --summary "<one line>" --repo ~/work/<repo> page.html
-
-Commit the work first. `--repo` names the checkout the page is about: the review records its branch and last commit and shows the reviewer the diff from where the branch left `develop` (or the default branch) in a **Code changes** tab next to your page. One page per repo; for work in two repos, file two pages. Without `--repo` the reviewer sees only your page.
-
-aiagent adds the pass / needs-fix buttons under each section and saves review verdicts automatically; do not add your own save / copy-result / restore-code panels to a review page.
-
-To enlarge a picture, open an overlay inside the page (`position:fixed; inset:0`, closed by ✕ and Esc), not the Fullscreen API, which an iPhone does not have; aiagent gives the page the whole screen while it is open. Read a section's verdict from its bar's `data-verdict` or the buttons' `aria-pressed`, not from their style.
-
-Put the page in `~/work` (the HTML must be UTF-8, at most 3 MB; images as `data:` URLs). Your shell cannot write `~/.claude`, so the command leaves the page in `~/work/.aiagent/` and this room's service files it; wait for `filed review r…`. Do not file it a second time if it says the service has not picked it up yet, and do not touch `~/work/.aiagent/` yourself.
-
-The user checks it in the Review view first; the admin sees the same page, marked with this room, and answers there. Wait for that answer; do not push or merge yourself.
+Then wait for the answer in this session; do not push or merge yourself.

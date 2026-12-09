@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // codexInstructions is the developer_instructions value of a Codex argv,
@@ -178,11 +179,14 @@ func TestRoomShareWritesTheSkillsIndexForCodexAndAgy(t *testing.T) {
 	}
 }
 
-// The room's loop links Antigravity's GEMINI.md to the shared AGENTS.md in a
-// room without rules, and to the room's own file (rules above that text) in
-// a room with rules; a user's own file is kept aside, and the link goes when
-// neither is there. Claude's arguments are the rules file only, as before.
-func TestRoomLoopLinksAgyToTheSharedText(t *testing.T) {
+// The room's loop writes Antigravity's GEMINI.md: the shared AGENTS.md in a
+// room without rules, the room's own file (rules above that text) in a room
+// with rules, and after either the user's own notes, which stay in effect
+// (owner, 2026-12-09: v1.29.2 moved them aside and linked over them). The
+// user's file is theirs again when nothing is shared. Claude's arguments are
+// the rules file only, as before.
+func agyLoop(t *testing.T) (run func() string, home, rules, agents, combined string) {
+	t.Helper()
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
@@ -190,11 +194,10 @@ func TestRoomLoopLinksAgyToTheSharedText(t *testing.T) {
 	if m == nil {
 		t.Fatal("no # roomrules:begin ... # roomrules:end block in agent-loop.sh")
 	}
-	home, dir := t.TempDir(), t.TempDir()
-	rules, agents, combined := filepath.Join(dir, "rules.md"), filepath.Join(dir, "AGENTS.md"), filepath.Join(dir, "gemini.md")
-	link := filepath.Join(home, ".gemini", "GEMINI.md")
-	writeFile(t, link, "my own")
-	run := func() (string, string) {
+	home = t.TempDir()
+	dir := t.TempDir()
+	rules, agents, combined = filepath.Join(dir, "rules.md"), filepath.Join(dir, "AGENTS.md"), filepath.Join(dir, "gemini.md")
+	run = func() string {
 		t.Helper()
 		cmd := exec.Command("bash", "-c", m[1]+"\nroom_rules; echo \"${rules[*]}\"")
 		cmd.Env = append(os.Environ(), "HOME="+home, "AIAGENT_ROOM_RULES="+rules, "AIAGENT_ROOM_AGENTS="+agents, "AIAGENT_ROOM_GEMINI="+combined)
@@ -202,27 +205,59 @@ func TestRoomLoopLinksAgyToTheSharedText(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%v %s", err, out)
 		}
-		to, _ := os.Readlink(link)
-		return strings.TrimSpace(string(out)), to
+		return strings.TrimSpace(string(out))
 	}
+	return run, home, rules, agents, combined
+}
+
+// inOrder reports whether parts appear in text one after the other.
+func inOrder(text string, parts ...string) bool {
+	for _, p := range parts {
+		i := strings.Index(text, p)
+		if i < 0 {
+			return false
+		}
+		text = text[i+len(p):]
+	}
+	return true
+}
+
+func TestRoomLoopWritesAgyTheSharedTextAndTheUsersNotes(t *testing.T) {
+	run, home, rules, agents, combined := agyLoop(t)
+	g := filepath.Join(home, ".gemini", "GEMINI.md")
+	read := func(p string) string { b, _ := os.ReadFile(p); return string(b) }
+	writeFile(t, g, "my own")
 	// nothing shared yet: the user's file is left alone
-	if out, to := run(); out != "" || to != "" {
-		t.Fatalf("nothing shared: argv %q link %q", out, to)
-	}
-	if b, _ := os.ReadFile(link); string(b) != "my own" {
-		t.Fatalf("user's GEMINI.md touched: %q", b)
+	if out := run(); out != "" || read(g) != "my own" {
+		t.Fatalf("nothing shared: argv %q GEMINI.md %q", out, read(g))
 	}
 	writeFile(t, agents, "index")
-	if out, to := run(); out != "" || to != agents {
-		t.Fatalf("no rules: argv %q link %q, want %q", out, to, agents)
+	if out := run(); out != "" || !inOrder(read(g), "index", "my own") {
+		t.Fatalf("no rules: argv %q GEMINI.md %q", out, read(g))
 	}
-	if b, _ := os.ReadFile(link + ".user"); string(b) != "my own" {
-		t.Fatalf("user's GEMINI.md not kept aside: %q", b)
+	if fi, err := os.Lstat(g); err != nil || !fi.Mode().IsRegular() {
+		t.Fatalf("GEMINI.md is not a plain file: %v", err)
+	}
+	if read(g+".user") != "my own" {
+		t.Fatalf("user's notes not kept as GEMINI.md.user: %q", read(g+".user"))
 	}
 	writeFile(t, rules, "no push")
 	writeFile(t, combined, "no push\nindex")
-	if out, to := run(); !strings.HasPrefix(out, "--append-system-prompt-file "+rules+" ") || to != combined {
-		t.Fatalf("rules: argv %q link %q, want %q", out, to, combined)
+	if out := run(); !strings.HasPrefix(out, "--append-system-prompt-file "+rules+" ") || !inOrder(read(g), "no push\nindex", "my own") {
+		t.Fatalf("rules: argv %q GEMINI.md %q", out, read(g))
+	}
+	// the user edits their notes, or the admin's text changes: written again
+	writeFile(t, g+".user", "my new notes")
+	writeFile(t, combined, "no merge\nindex")
+	run()
+	if got := read(g); !inOrder(got, "no merge\nindex", "my new notes") || strings.Contains(got, "my own") || strings.Contains(got, "no push") {
+		t.Fatalf("after a change: %q", got)
+	}
+	// a file the user wrote over the generated one is notes too, added to theirs
+	writeFile(t, g, "written over")
+	run()
+	if got := read(g); !inOrder(got, "no merge\nindex", "my new notes", "written over") {
+		t.Fatalf("a file written over the generated one was lost: %q", got)
 	}
 	// rules gone: back to the shared text
 	for _, p := range []string{rules, combined} {
@@ -230,16 +265,89 @@ func TestRoomLoopLinksAgyToTheSharedText(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, to := run(); to != agents {
-		t.Fatalf("rules gone: link %q, want %q", to, agents)
+	run()
+	if got := read(g); !inOrder(got, "index", "my new notes") || strings.Contains(got, "no merge") {
+		t.Fatalf("rules gone: %q", got)
 	}
 	if err := os.Remove(agents); err != nil {
 		t.Fatal(err)
 	}
-	if _, to := run(); to != "" {
-		t.Fatalf("nothing shared any more: link %q left", to)
+	run()
+	if got := read(g); !inOrder(got, "my new notes", "written over") || strings.Contains(got, "index") {
+		t.Fatalf("nothing shared any more: the user's file is not theirs again: %q", got)
 	}
-	if _, err := os.Lstat(link); !os.IsNotExist(err) {
-		t.Fatalf("dangling link left: %v", err)
+	if _, err := os.Lstat(g + ".user"); !os.IsNotExist(err) {
+		t.Fatalf("GEMINI.md.user left behind: %v", err)
 	}
+	// and with no notes of the user's, nothing is left when the sharing ends
+	if err := os.Remove(g); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, agents, "index")
+	run()
+	if got := read(g); !strings.Contains(got, "index") {
+		t.Fatalf("no notes: %q", got)
+	}
+	if err := os.Remove(agents); err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if _, err := os.Lstat(g); !os.IsNotExist(err) {
+		t.Fatalf("generated GEMINI.md left with nothing shared: %v", err)
+	}
+}
+
+// A room as v1.29.2 left it: GEMINI.md a link to root's text and the user's
+// notes in GEMINI.md.user, out of effect. The next start puts them back.
+func TestRoomLoopBringsBackNotesThatV1292MovedAside(t *testing.T) {
+	run, home, _, agents, _ := agyLoop(t)
+	g := filepath.Join(home, ".gemini", "GEMINI.md")
+	writeFile(t, agents, "index")
+	writeFile(t, g+".user", "my own")
+	if err := os.Symlink(agents, g); err != nil {
+		t.Fatal(err)
+	}
+	run()
+	fi, err := os.Lstat(g)
+	if err != nil || !fi.Mode().IsRegular() {
+		t.Fatalf("GEMINI.md is still not a plain file: %v", err)
+	}
+	b, _ := os.ReadFile(g)
+	if !inOrder(string(b), "index", "my own") {
+		t.Fatalf("the user's notes are not back in effect: %q", b)
+	}
+	if b, _ := os.ReadFile(agents); string(b) != "index" {
+		t.Fatalf("root's text was written through the old link: %q", b)
+	}
+}
+
+// While the session runs, a new skill or an edit of the user's notes reaches
+// GEMINI.md without a restart (the link did that by itself for root's text).
+func TestRoomLoopKeepsAgysFileCurrentWhileItRuns(t *testing.T) {
+	_, home, rules, agents, combined := agyLoop(t)
+	m := regexp.MustCompile(`(?s)# roomrules:begin\n(.*?)# roomrules:end`).FindStringSubmatch(launcherScript(t, "agent-loop.sh"))
+	g := filepath.Join(home, ".gemini", "GEMINI.md")
+	writeFile(t, agents, "index")
+	cmd := exec.Command("bash", "-c", m[1]+"\nroom_rules; watch_gemini")
+	cmd.Env = append(os.Environ(), "HOME="+home, "AIAGENT_ROOM_RULES="+rules, "AIAGENT_ROOM_AGENTS="+agents, "AIAGENT_ROOM_GEMINI="+combined, "AIAGENT_GEMINI_POLL=0.1")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	wait := func(parts ...string) {
+		t.Helper()
+		var b []byte
+		for i := 0; i < 100; i++ {
+			if b, _ = os.ReadFile(g); inOrder(string(b), parts...) {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatalf("GEMINI.md never held %q: %q", parts, b)
+	}
+	wait("index")
+	writeFile(t, agents, "index\nnew-skill")
+	wait("new-skill")
+	writeFile(t, g+".user", "my notes")
+	wait("new-skill", "my notes")
 }
