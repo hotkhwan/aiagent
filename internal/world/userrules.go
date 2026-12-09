@@ -721,6 +721,57 @@ func (c *Collector) roomRulesText() string {
 	return strings.TrimSpace(string(b))
 }
 
+// maxRoomInstructions caps what a room's Codex is given inline: it travels
+// in argv, and every byte is paid for on every turn.
+const maxRoomInstructions = 12 << 10
+
+// roomAgentsFile is what room-share.py shares with every room's Codex and
+// Antigravity: the skills index, then the base rules the room's Claude gets
+// (ROOM/AGENTS.md, root-owned, world-readable). "" outside a room.
+func (c *Collector) roomAgentsFile() string {
+	if !c.IsUserRoom || !osUserRE.MatchString(c.RoomName) {
+		return ""
+	}
+	dir := c.RoomRulesDir
+	if dir == "" {
+		dir = DefaultRoomRulesDir
+	}
+	return filepath.Join(filepath.Dir(dir), "AGENTS.md")
+}
+
+// roomInstructions is what a room's Codex gets as developer instructions:
+// the room's rules first and whole, then the shared text. Past the cap the
+// shared text is cut at its end (its skills index is at its start) and the
+// agent is told where the whole file is.
+func (c *Collector) roomInstructions() string {
+	rules := c.roomRulesText()
+	p := c.roomAgentsFile()
+	if p == "" {
+		return rules
+	}
+	b, err := os.ReadFile(p)
+	shared := strings.TrimSpace(string(b))
+	if err != nil || !utf8.Valid(b) || shared == "" {
+		return rules
+	}
+	sep := ""
+	if rules != "" {
+		sep = "\n\n"
+	}
+	if len(rules)+len(sep)+len(shared) <= maxRoomInstructions {
+		return rules + sep + shared
+	}
+	more := "\n\n(cut here; the whole text is in " + p + ": read it)"
+	n := maxRoomInstructions - len(rules) - len(sep) - len(more)
+	if n < 0 {
+		n = 0
+	}
+	for n > 0 && !utf8.RuneStart(shared[n]) {
+		n--
+	}
+	return rules + sep + shared[:n] + more
+}
+
 // tomlString is s as a TOML basic string, for a Codex -c value.
 func tomlString(s string) string {
 	var b strings.Builder
