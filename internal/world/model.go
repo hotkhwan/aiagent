@@ -285,4 +285,7 @@ type Snapshot struct {
 	// Pending is what the web asked to send to an agent that was busy; the
 	// service types each one in as soon as its session is free (outbox.go).
 	Pending []Pending `json:"pending,omitempty"`
+	// Sent is the status of each message recently sent to a session
+	// (sent.go), without its text; GET /sessions/:id/sent has the text.
+	Sent []SentStatus `json:"sent,omitempty"`
 }

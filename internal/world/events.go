@@ -13,6 +13,9 @@
 //	event: hello    data: {"rev":N}              right after connect
 //	event: snapshot data: {"rev":N}              the caller's /snapshot changed
 //	event: session  data: {"id":"<id>","rev":N}  that session's messages changed
+//	event: sent     data: {"id":"<id>","rev":N}  the status of a message sent to
+//	                                             that session changed (sent.go):
+//	                                             GET /sessions/<id>/sent
 //	event: reviews  data: {"rev":N}              the caller's /reviews changed
 //	event: tasks    data: {"rev":N}              /tasks changed (admin web only)
 //	event: pm       data: {"rev":N}              /pm changed (admin web only)
@@ -99,11 +102,13 @@ type eventState struct {
 	pm       string
 	policy   string
 	sessions map[string]string
+	// sent: per session, the statuses of its sent messages (sent.go)
+	sent map[string]string
 }
 
 type sseEvent struct {
 	name string
-	id   string // session id for "session"
+	id   string // session id for "session" and "sent"
 	rev  uint64
 }
 
@@ -431,6 +436,9 @@ func (s *Service) eventsTick(ctx context.Context) {
 				evs = append(evs, sseEvent{name: "session", id: id})
 			}
 		}
+		for id := range sentChanged(old.sent, cur.sent) {
+			evs = append(evs, sseEvent{name: "sent", id: id})
+		}
 		if len(evs) > 0 {
 			changes[k], changed = evs, true
 		}
@@ -464,6 +472,7 @@ func (s *Service) eventState(ctx context.Context, sc eventScope) (eventState, bo
 	var snapJSON, revJSON []byte
 	var tasksFP, pmFP, policyFP string
 	var sessions []Session
+	var sent []SentStatus
 	local := map[string]string{} // session id → transcript, this service's own
 	room := sc.as
 	if sc.who.Role != RoleAdmin && s.OSUsers != nil {
@@ -495,13 +504,14 @@ func (s *Service) eventState(ctx context.Context, sc eventScope) (eventState, bo
 		}
 		var env struct {
 			Details struct {
-				Sessions []Session `json:"sessions"`
+				Sessions []Session    `json:"sessions"`
+				Sent     []SentStatus `json:"sent"`
 			} `json:"details"`
 		}
 		if json.Unmarshal(b, &env) != nil {
 			return eventState{}, false
 		}
-		snapJSON, revJSON, sessions = b, rb, env.Details.Sessions
+		snapJSON, revJSON, sessions, sent = b, rb, env.Details.Sessions, env.Details.Sent
 	} else {
 		snap := s.snapshotFor(ctx, sc.who)
 		var err error
@@ -532,7 +542,7 @@ func (s *Service) eventState(ctx context.Context, sc eventScope) (eventState, bo
 			}
 			policyFP = fingerprint(polb)
 		}
-		sessions = snap.Sessions
+		sessions, sent = snap.Sessions, snap.Sent
 		for _, ss := range s.Collector.Snapshot(ctx).Sessions {
 			if ss.sourcePath != "" {
 				local[ss.SessionID] = ss.sourcePath
@@ -546,6 +556,11 @@ func (s *Service) eventState(ctx context.Context, sc eventScope) (eventState, bo
 		pm:       pmFP,
 		policy:   policyFP,
 		sessions: map[string]string{},
+		sent:     map[string]string{},
+	}
+	// the snapshot is already cut to what the scope may read
+	for _, m := range sent {
+		st.sent[m.SessionID] += fmt.Sprintf("%s:%s:%d;", m.ID, m.Status, m.Position)
 	}
 	for _, ss := range sessions {
 		// a user reads no protected session's messages, so hears nothing of them
@@ -555,6 +570,22 @@ func (s *Service) eventState(ctx context.Context, sc eventScope) (eventState, bo
 		st.sessions[ss.SessionID] = sessionPrint(ss, local[ss.SessionID])
 	}
 	return st, true
+}
+
+// sentChanged is every session whose sent statuses differ between two looks.
+func sentChanged(old, cur map[string]string) map[string]bool {
+	out := map[string]bool{}
+	for id, fp := range cur {
+		if old[id] != fp {
+			out[id] = true
+		}
+	}
+	for id := range old {
+		if _, ok := cur[id]; !ok {
+			out[id] = true
+		}
+	}
+	return out
 }
 
 // roomOptionalPrint fingerprints one optional route on a room's instance. A
@@ -768,7 +799,7 @@ func (s *Service) runStream(w *bufio.Writer, conn net.Conn, done <-chan struct{}
 
 func sseFrame(ev sseEvent) []byte {
 	var data []byte
-	if ev.name == "session" {
+	if ev.name == "session" || ev.name == "sent" {
 		data, _ = json.Marshal(struct {
 			ID  string `json:"id"`
 			Rev uint64 `json:"rev"`

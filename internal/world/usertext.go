@@ -9,6 +9,7 @@
 //
 //	POST /messages                {message}            agcmd dispatch
 //	POST /sessions/:id/message    {message}            relay, agcmd, the outbox later
+//	POST /sessions/:id/sent/:mid/edit {message}        a queued message's new text, typed later
 //	POST /sessions/:id/answer     {ask: {answers[].text}} the dialog's free-text option;
 //	                              should the dialog close first, the text lands in the prompt
 //
@@ -36,7 +37,7 @@ func userTextAllowed(c fiber.Ctx) bool {
 		return true
 	}
 	switch {
-	case path == "/messages" || (strings.HasPrefix(path, "/sessions/") && strings.HasSuffix(path, "/message")):
+	case path == "/messages" || (strings.HasPrefix(path, "/sessions/") && (strings.HasSuffix(path, "/message") || strings.HasSuffix(path, "/edit"))):
 		var body struct {
 			Message string `json:"message"`
 		}
