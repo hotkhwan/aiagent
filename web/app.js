@@ -179,7 +179,10 @@ function nameOf (sess) {
   return sess.protected && !isUser() ? 'admin · ' + sess.displayName.replace(/\s*\(admin\)$/, '') : sess.displayName
 }
 function showMenu (role) {
-  for (const id of ['viewPM', 'viewTasks', 'releaseBtn', 'newSessBtn']) $(id).hidden = role !== 'admin'
+  for (const id of ['viewPM', 'viewTasks', 'releaseBtn']) $(id).hidden = role !== 'admin'
+  // a room user opens sessions in their own room, within their rules (the
+  // server decides; userrules.go)
+  $('newSessBtn').hidden = !(role === 'admin' || (role === 'user' && st.me && st.me.osUser))
   // Users need the account button too so they can sign out (and sign into their
   // own AI accounts when Business Mode is enabled).
   $('accountsBtn').hidden = !role
@@ -549,6 +552,8 @@ function renderBanner () {
 // ---------- render ----------
 function render () {
   const snap = st.snap
+  // rule change requests waiting for an admin (userrules.go)
+  $('rulesDot').hidden = !(snap.ruleRequests > 0)
   // The machine name may shrink to "S…" (its tooltip has it whole); the
   // version is a chip of its own that never does (owner, 2026-12-09).
   const hostKey = (snap.host || '') + '|' + (snap.version || '')
@@ -2159,10 +2164,22 @@ function reduceMotion () {
 // view that does not run out of room, which the five-house map did as soon as a
 // sixth session started.
 // The role the admin gave: admin (on the guard's admin list) or the room's duty.
-const roleIcon = { admin: '🛡️', frontend: '🎨', backend: '⚙️', fullstack: '🧩', tester: '🧪' }
+const roleIcon = { admin: '🛡️', frontend: '🎨', backend: '⚙️', fullstack: '🧩', tester: '🧪', external: '🌐' }
 function roleBadge (role) {
   if (!roleIcon[role]) return null
   return h('span', { class: 'roleBadge role-' + role, title: tr('บทบาท: ') + dutyLabel(role) }, roleIcon[role] + ' ' + dutyLabel(role))
+}
+
+// Who opened a session from the web or app (createdBy, v1.29.0). A click
+// on the chip shows only that person's sessions; nothing for older ones.
+function creatorChip (x) {
+  if (!x || !x.createdBy) return null
+  const label = x.createdByRole === 'admin' ? tr('admin หลัก') : x.createdBy
+  return h('span', {
+    class: 'creatorChip role-' + (x.createdByRole || 'user'),
+    title: tr('เปิดโดย ') + label + tr(' · กดเพื่อดูเฉพาะของคนนี้'),
+    onclick: e => { e.stopPropagation(); st.creatorFilter = st.creatorFilter === x.createdBy ? '' : x.createdBy; renderList() }
+  }, '👤 ' + label)
 }
 
 function sessionCard (sess) {
@@ -2188,7 +2205,7 @@ function sessionCard (sess) {
   },
   ava,
   h('div', { class: 'sMain' },
-    h('b', null, nameOf(sess), roleBadge(sess.role), pmBadge(sess)),
+    h('b', null, nameOf(sess), roleBadge(sess.role), pmBadge(sess), creatorChip(sess)),
     h('span', { class: 'sMeta' },
       runtimeName[sess.runtimeType] + ' · ' + (sess.repoId || '—') + (sess.gitBranch ? ' · ' + sess.gitBranch : ''),
       sess.model ? h('span', { class: 'sModel', title: sess.model }, ' · 🧠 ' + modelName(sess.model)) : null),
@@ -2224,7 +2241,7 @@ function endedCard (e) {
     : h('small', { class: 'note' }, e.gone ? tr('tmux ปิด session นี้ไปแล้ว (เช่น เครื่องรีสตาร์ต) จึงไม่มีข้อความสุดท้ายให้ดู') : tr('ไม่มีข้อความบนหน้าจอ'))
   return h('div', { class: 'sCard static endedCard', 'data-sid': e.sessionId },
     h('div', { class: 'sMain' },
-      h('b', null, e.displayName),
+      h('b', null, e.displayName, creatorChip(e)),
       h('span', { class: 'sMeta' }, (cliName[e.provider] || e.provider) + ' · ' + (e.workspace || '—') + (e.branch ? ' · ' + e.branch : '')),
       lines,
       h('details', { class: 'endedMore' }, h('summary', null, tr('รายละเอียด')),
@@ -2298,12 +2315,15 @@ function renderList () {
     h('td', null, run.lost ? tr('ขาดการเชื่อมต่อ') : (runLabel[run.status] || run.status)),
     h('td', null, run.task.slice(0, 120)))
   const head = (...cols) => h('thead', null, h('tr', null, cols.map(c => h('th', null, c))))
-  const live = st.snap.sessions.filter(usable)
-  const done = st.snap.sessions.filter(cliDone)
-  const ended = st.snap.sessions.filter(x => !usable(x) && !cliDone(x))
-  const stopped = st.snap.endedSessions || []
+  // the creator chip's filter (creatorChip)
+  const mine = x => !st.creatorFilter || x.createdBy === st.creatorFilter
+  const live = st.snap.sessions.filter(usable).filter(mine)
+  const done = st.snap.sessions.filter(cliDone).filter(mine)
+  const ended = st.snap.sessions.filter(x => !usable(x) && !cliDone(x)).filter(mine)
+  const stopped = (st.snap.endedSessions || []).filter(mine)
   const offWs = notRunningWorkspaces(st.snap.workspaces)
   patch(box,
+    st.creatorFilter ? h('p', { class: 'creatorFilter' }, tr('แสดงเฉพาะ session ที่เปิดโดย ') + st.creatorFilter + ' ', h('button', { type: 'button', class: 'ghost', onclick: () => { st.creatorFilter = ''; renderList() } }, tr('แสดงทั้งหมด'))) : '',
     h('h3', null, tr('Agent ที่ออนไลน์ (') + live.length + ')'),
     live.length ? h('div', { class: 'sCards' }, live.map(sessionCard)) : h('p', { class: 'note' }, tr('ยังไม่มี agent ที่ออนไลน์')),
     stopped.length ? h('h3', null, tr('Session ที่หยุดไปแล้ว (') + stopped.length + ')') : '',
@@ -2547,7 +2567,7 @@ function sessionHeader (sess) {
     h('div', { class: 'sessTop' },
       h('button', { type: 'button', class: 'ghost backBtn', title: tr('← ภาพรวม'), 'aria-label': tr('← ภาพรวม'), onclick: back }, '←'),
       h('div', { class: 'who' }, ava, h('div', null,
-        h('h2', { class: 'nameRow' }, h('span', null, nameOf(sess)), pmBadge(sess),
+        h('h2', { class: 'nameRow' }, h('span', null, nameOf(sess)), pmBadge(sess), creatorChip(sess),
           sess.readOnly || sess.protected && isUser() ? null : h('button', { type: 'button', class: 'ghost renameBtn', title: tr('เปลี่ยนชื่อที่แสดงในเว็บ'), 'aria-label': tr('เปลี่ยนชื่อ'), onclick: () => renameSession(sess) }, '✎')),
         h('p', null, runtimeName[sess.runtimeType] + ' · ' + (sess.repoId || '—')))),
       h('div', { class: 'state' }, stateDot, stateText(sess),
@@ -4512,15 +4532,18 @@ async function openAccounts () {
   const adminBodies = ['updateBody', 'cliBody', 'tokenBody', 'vaultBody', 'envBody', 'roomBody']
   for (const id of adminBodies) $(id).hidden = user
   for (const b of $('accJump').querySelectorAll('[data-jump]')) {
-    b.hidden = user && b.dataset.jump !== 'accountsBody'
+    b.hidden = user && b.dataset.jump !== 'accountsBody' && b.dataset.jump !== 'rulesBody'
   }
   $('accountsDlg').showModal()
+  st.accAdd = ''
   if (user) {
     st.accSig = ''
+    drawMyRules()
     await drawUserAccounts()
     return
   }
   drawUpdate()
+  drawRuleRequests()
   await drawAccounts()
   await drawCLIs()
   await drawTokens()
@@ -4546,10 +4569,10 @@ async function drawUserAccounts () {
     return
   }
   noteClaudeSwitch(accs)
-  const sig = ownSig(d) + accs.map(accSig).join('¦')
+  const sig = ownSig(d) + (st.accAdd || '') + '¦' + accs.map(accSig).join('¦')
   if (sig !== st.accSig) {
     st.accSig = sig
-    $('accountsBody').replaceChildren(profile, ownAccountsCard(d), ...accs.map(accountCard).filter(Boolean))
+    $('accountsBody').replaceChildren(...[profile, ownAccountsCard(d), ...accountList(accs)].filter(Boolean))
   }
   for (const a of accs) setAccOut(a)
   const running = accs.some(a => a.login && a.login.running)
@@ -5011,20 +5034,140 @@ async function drawTokens (fresh) {
     fresh ? h('p', { class: 'note' }, tr('token นี้แสดงครั้งเดียว ส่งให้ผู้ใช้ทางช่องทางส่วนตัว')) : null,
     freshQR,
     self ? h('ul', { class: 'selfToken' }, h('li', null, h('b', null, tr('token ของคุณ (admin)')), ' ', h('span', { class: 'note' }, self.room), ' ', roleBadge(self.duty || 'admin'))) : null,
-    list.length ? h('ul', null, ...list.map(t => h('li', null, h('b', null, t.name), duties && t.osUser && !t.removing ? [' ', dutySelect(t.duty || '', tr('บทบาทของ ') + t.name, v => setDuty(t, v))] : null, t.removing ? h('span', { class: 'note' }, ' · ' + tr('ลบไม่สำเร็จ กดเพิกถอนอีกครั้ง')) : null, ' ', t.osUser && !t.removing ? h('button', { type: 'button', class: 'ghost', onclick: () => viewAs(t.osUser) }, tr('เข้าห้อง / login')) : null, ' ', t.osUser && !t.removing && st.me.preview ? h('button', { type: 'button', class: 'ghost', onclick: () => openPreview(t.osUser) }, tr('พรีวิว')) : null, ' ', t.removing ? null : h('button', { type: 'button', class: 'ghost', title: tr('ใช้เมื่อลืม token: ดู token เดิมไม่ได้ เพราะระบบเก็บแค่ hash'), onclick: () => reissue(t) }, tr('ออก token ใหม่')), ' ', h('button', { type: 'button', class: 'warn', onclick: () => revoke(t) }, tr('เพิกถอน'))))) : h('p', { class: 'note' }, tr('ยังไม่มี token ของผู้ใช้')),
+    list.length ? h('ul', null, ...list.map(t => h('li', null, h('b', null, t.name), duties && t.osUser && !t.removing ? [' ', dutySelect(t.duty || '', tr('บทบาทของ ') + t.name, v => setDuty(t, v))] : null, t.removing ? h('span', { class: 'note' }, ' · ' + tr('ลบไม่สำเร็จ กดเพิกถอนอีกครั้ง')) : null, ' ', t.osUser && !t.removing ? h('button', { type: 'button', class: 'ghost', onclick: () => viewAs(t.osUser) }, tr('เข้าห้อง / login')) : null, ' ', t.osUser && !t.removing && st.me.preview ? h('button', { type: 'button', class: 'ghost', onclick: () => openPreview(t.osUser) }, tr('พรีวิว')) : null, ' ', t.removing ? null : h('button', { type: 'button', class: 'ghost', title: tr('ขอบเขตและกฎของผู้ใช้นี้ (เซิร์ฟเวอร์บังคับ)'), onclick: () => openRulesEditor(t) }, tr('กฎ')), ' ', t.removing ? null : h('button', { type: 'button', class: 'ghost', title: tr('ใช้เมื่อลืม token: ดู token เดิมไม่ได้ เพราะระบบเก็บแค่ hash'), onclick: () => reissue(t) }, tr('ออก token ใหม่')), ' ', h('button', { type: 'button', class: 'warn', onclick: () => revoke(t) }, tr('เพิกถอน'))))) : h('p', { class: 'note' }, tr('ยังไม่มี token ของผู้ใช้')),
     osUsers ? h('p', { class: 'note' }, tr('สร้าง token = สร้าง OS user และห้องทำงานแยกบนเครื่องนี้ ใช้เวลาราว 10 วินาที จากนั้นเข้าห้องเพื่อ login Claude ให้ผู้ใช้')) : null,
     duties ? h('p', { class: 'note' }, tr('บทบาท: dev หน้าเว็บ = รัน dev server ให้ดูที่ dev/<ห้อง> · backend = มีพรีวิวด้วย: dev server ของตัวเองที่ dev/<ห้อง> แสดง Swagger/OpenAPI หรือหน้าเล็ก ๆ ของตัวเอง พร้อมเทสต์ · fullstack = frontend + backend + service ที่ใช้ บน dev/UAT · tester = ไม่รันแอป ทดสอบบน UAT · admin = อยู่ในรายชื่อ admin ที่ guard อ่าน · ทุกบทบาทส่ง merge request ผ่าน admin · agent ของห้องอ่านบทบาทนี้จากคู่มือห้อง')) : null,
-    h('div', { class: 'accRow' }, name, duties ? duty : null, h('button', { type: 'button', class: 'pri', onclick: create, disabled: refusing }, tr('สร้าง token')))))
+    h('div', { class: 'accRow' }, name, duties ? duty : null, h('button', { type: 'button', class: 'pri', onclick: create, disabled: refusing }, tr('สร้าง token')))),
+    h('div', { id: 'rulesEdit' }))
+}
+
+// ----- rules per user token (userrules.go): admins edit them; the server
+// enforces the scope; the text goes to every CLI of the room, read-only -----
+const listText = xs => (xs || []).join(', ')
+const textList = v => v.split(/[\s,]+/).map(x => x.trim()).filter(Boolean)
+async function openRulesEditor (t, request) {
+  const box = $('rulesEdit')
+  if (!box) return
+  let r
+  try { r = (await api('/tokens/' + t.id + '/rules')).rules } catch (e) { toast(tr('อ่านกฎไม่ได้: ') + e.message, true); return }
+  box.replaceChildren(rulesEditor(t, r, request))
+  box.scrollIntoView({ block: 'nearest' })
+}
+// request: approving it applies these rules in the same step
+function rulesEditor (t, r, request) {
+  const allow = h('input', { type: 'checkbox', checked: !!r.allowNewSessions })
+  const ws = h('input', { type: 'text', value: listText(r.workspaces), placeholder: tr('ว่าง = ทุก workspace ของห้อง'), 'aria-label': 'workspaces' })
+  const provs = ['claude', 'codex', 'agy'].map(p => ({ p, box: h('input', { type: 'checkbox', checked: (r.providers || []).includes(p) }) }))
+  const models = h('input', { type: 'text', value: listText(r.models), placeholder: tr('ว่าง = ทุก model'), 'aria-label': 'models' })
+  const max = h('input', { type: 'number', min: '0', max: '32', value: String(r.maxSessions || 0), 'aria-label': tr('session พร้อมกันสูงสุด') })
+  const text = h('textarea', { rows: '8', maxlength: '8000', placeholder: tr('บทบาท: ทำอะไร ห้ามอะไร ไปที่ไหนได้ (agent ทุกตัวของห้องอ่าน แก้ไม่ได้)') })
+  text.value = r.text || ''
+  const body = () => ({
+    allowNewSessions: allow.checked,
+    workspaces: textList(ws.value),
+    providers: provs.filter(x => x.box.checked).map(x => x.p),
+    models: textList(models.value),
+    maxSessions: Number(max.value) || 0,
+    text: text.value
+  })
+  const save = async () => {
+    try {
+      if (request) {
+        await api('/rules/requests/' + request.id + '/approve', { method: 'POST', body: { rules: body(), note: note.value } })
+        toast(tr('อนุมัติและบันทึกกฎของ ') + t.name + tr(' แล้ว'))
+        drawRuleRequests()
+      } else {
+        await api('/tokens/' + t.id + '/rules', { method: 'POST', body: body() })
+        toast(tr('บันทึกกฎของ ') + t.name + tr(' แล้ว'))
+      }
+      $('rulesEdit').replaceChildren()
+    } catch (e) { toast(tr('ไม่สำเร็จ: ') + e.message, true) }
+  }
+  const note = h('input', { type: 'text', maxlength: '2000', placeholder: tr('หมายเหตุถึงผู้ใช้ (ไม่บังคับ)') })
+  const field = (label, ...el) => h('label', { class: 'dlgField' }, h('span', null, label), ...el)
+  return h('div', { class: 'accCard rulesCard' },
+    h('div', { class: 'accTop' }, h('b', null, tr('กฎของ ') + t.name), r.updatedBy ? h('span', { class: 'note' }, tr('แก้ล่าสุดโดย ') + r.updatedBy) : null),
+    request ? h('p', { class: 'note' }, tr('คำขอ: ') + request.message) : null,
+    h('label', { class: 'remember' }, allow, ' ' + tr('เปิด session ใหม่ได้')),
+    field(tr('workspace ที่เปิดได้ (คั่นด้วย ,)'), ws),
+    h('div', { class: 'dlgField' }, h('span', null, tr('CLI ที่ใช้ได้ (ไม่เลือก = ทุกตัว)')), ...provs.map(x => h('label', { class: 'remember' }, x.box, ' ' + (cliName[x.p] || x.p)))),
+    field(tr('model ที่ใช้ได้ (คั่นด้วย ,)'), models),
+    field(tr('session พร้อมกันสูงสุด (0 = ไม่จำกัด)'), max),
+    field(tr('กฎ (ข้อความ)'), text),
+    request ? note : null,
+    h('p', { class: 'note' }, tr('เซิร์ฟเวอร์บังคับขอบเขตเอง · ข้อความกฎส่งให้ Claude, Codex และ Antigravity ของห้องเป็นไฟล์ที่ห้องแก้ไม่ได้ แต่ agent ยังอ่านไฟล์ในโปรเจกต์ที่ผู้ใช้เขียนได้ด้วย')),
+    h('div', { class: 'accRow' },
+      h('button', { type: 'button', class: 'pri', onclick: save }, request ? tr('บันทึกและอนุมัติ') : tr('บันทึกกฎ')),
+      h('button', { type: 'button', class: 'ghost', onclick: () => $('rulesEdit').replaceChildren() }, tr('ยกเลิก'))))
+}
+// Admins: the change requests users sent (pending first).
+async function drawRuleRequests () {
+  const box = $('rulesBody')
+  if (!box || !$('accountsDlg').open || isUser()) return
+  let d
+  try { d = await api('/rules/requests') } catch (e) { box.replaceChildren(h('p', { class: 'note' }, tr('อ่านคำขอไม่ได้: ') + e.message)); return }
+  const reqs = d.requests || []
+  const notes = {}
+  const decide = async (q, approve) => {
+    const note = notes[q.id].value
+    if (!await confirmBox(approve ? tr('อนุมัติคำขอของ ') + q.name : tr('ปฏิเสธคำขอของ ') + q.name, q.message, note, approve ? tr('อนุมัติ') : tr('ปฏิเสธ'))) return
+    try { await api('/rules/requests/' + q.id + (approve ? '/approve' : '/reject'), { method: 'POST', body: { note } }); toast(approve ? tr('อนุมัติแล้ว') : tr('ปฏิเสธแล้ว')) } catch (e) { toast(tr('ไม่สำเร็จ: ') + e.message, true) }
+    drawRuleRequests()
+  }
+  const edit = q => openRulesEditor({ id: q.tokenId, name: q.name }, q)
+  box.replaceChildren(h('div', { class: 'accCard' },
+    h('div', { class: 'accTop' }, h('b', null, tr('คำขอเปลี่ยนกฎ')), d.pending ? h('span', { class: 'pill ask' }, h('i'), d.pending + tr(' รอตอบ')) : null),
+    reqs.length ? h('ul', { class: 'ruleReqs' }, ...reqs.map(q => h('li', null,
+      h('b', null, q.name), ' ', h('span', { class: 'note' }, ago(q.createdAt) + ' · ' + ruleStatus(q.status)),
+      h('p', null, q.message),
+      q.note ? h('p', { class: 'note' }, tr('หมายเหตุ: ') + q.note + (q.decidedBy ? ' — ' + q.decidedBy : '')) : null,
+      q.status === 'pending' ? (notes[q.id] = h('input', { type: 'text', maxlength: '2000', placeholder: tr('หมายเหตุถึงผู้ใช้ (ไม่บังคับ)') })) : null,
+      q.status === 'pending' ? h('div', { class: 'accRow' },
+        h('button', { type: 'button', class: 'pri', onclick: () => edit(q) }, tr('แก้กฎแล้วอนุมัติ')),
+        h('button', { type: 'button', class: 'ghost', onclick: () => decide(q, true) }, tr('อนุมัติ (ไม่แก้กฎ)')),
+        h('button', { type: 'button', class: 'warn', onclick: () => decide(q, false) }, tr('ปฏิเสธ'))) : null))) : h('p', { class: 'note' }, tr('ยังไม่มีคำขอ'))))
+}
+function ruleStatus (s) { return { pending: tr('รอ admin'), approved: tr('อนุมัติแล้ว'), rejected: tr('ปฏิเสธแล้ว') }[s] || s }
+// A user: their rules, read-only, and a change request.
+async function drawMyRules () {
+  const box = $('rulesBody')
+  if (!box || !$('accountsDlg').open) return
+  let d
+  try { d = await api('/rules/mine') } catch (e) { box.replaceChildren(h('p', { class: 'note' }, tr('อ่านกฎไม่ได้: ') + e.message)); return }
+  const r = d.rules || {}
+  const any = xs => (xs && xs.length) ? xs.join(', ') : tr('ทั้งหมด')
+  const msg = h('textarea', { rows: '3', maxlength: '2000', placeholder: tr('อยากให้เปลี่ยนอะไร เพราะอะไร') })
+  const send = async () => {
+    if (!msg.value.trim()) return
+    try { await api('/rules/requests', { method: 'POST', body: { message: msg.value } }); toast(tr('ส่งคำขอถึง admin แล้ว')); msg.value = '' } catch (e) { toast(tr('ไม่สำเร็จ: ') + e.message, true) }
+    drawMyRules()
+  }
+  const text = h('pre', { class: 'rulesText' })
+  text.textContent = r.text || tr('admin ยังไม่ได้เขียนกฎ')
+  box.replaceChildren(h('div', { class: 'accCard' },
+    h('div', { class: 'accTop' }, h('b', null, tr('กฎของฉัน')), h('span', { class: 'note' }, tr('ตั้งโดย admin · แก้เองไม่ได้'))),
+    h('ul', null,
+      h('li', null, tr('เปิด session ใหม่: ') + (r.allowNewSessions ? tr('ได้') : tr('ไม่ได้'))),
+      h('li', null, tr('workspace: ') + any(r.workspaces)),
+      h('li', null, 'CLI: ' + any(r.providers)),
+      h('li', null, 'model: ' + any(r.models)),
+      r.maxSessions ? h('li', null, tr('session พร้อมกันสูงสุด: ') + r.maxSessions) : null),
+    text,
+    h('b', null, tr('ขอเปลี่ยนกฎ')), msg,
+    h('div', { class: 'accRow' }, h('button', { type: 'button', class: 'pri', onclick: send }, tr('ส่งคำขอ'))),
+    (d.requests || []).length ? h('ul', { class: 'ruleReqs' }, ...d.requests.map(q => h('li', null,
+      h('span', { class: 'note' }, ago(q.createdAt) + ' · ' + ruleStatus(q.status)), h('p', null, q.message),
+      q.note ? h('p', { class: 'note' }, tr('หมายเหตุจาก admin: ') + q.note) : null))) : null))
 }
 
 // A room's duty: what the person behind the token does (roomduties.go).
 function dutyLabel (v) {
-  return { frontend: tr('dev หน้าเว็บ'), backend: tr('backend'), fullstack: tr('fullstack'), tester: tr('tester'), admin: tr('admin') }[v] || tr('ยังไม่กำหนดบทบาท')
+  return { frontend: tr('dev หน้าเว็บ'), backend: tr('backend'), fullstack: tr('fullstack'), tester: tr('tester'), admin: tr('admin'), external: tr('external (คนนอก)') }[v] || tr('ยังไม่กำหนดบทบาท')
 }
 // required: the admin's own token always has a duty (unset reads as admin)
 function dutySelect (value, label, onchange, required) {
   return h('select', { 'aria-label': label, onchange: onchange ? e => onchange(e.target.value) : null },
-    ...(required ? [] : ['']).concat(['frontend', 'backend', 'fullstack', 'tester', 'admin']).map(v => h('option', { value: v, selected: v === value }, dutyLabel(v))))
+    ...(required ? [] : ['']).concat(['frontend', 'backend', 'fullstack', 'tester', 'admin', 'external']).map(v => h('option', { value: v, selected: v === value }, dutyLabel(v))))
 }
 
 // ----- aiagent itself: see whether a newer release is out and install it -----
@@ -5156,10 +5299,11 @@ async function drawAccounts () {
   // wiped the pasted code and swallowed the click on "confirm", so only a change
   // of shape redraws; the CLI's output is updated in place.
   noteClaudeSwitch(accs)
-  const sig = ownSig(d) + accs.map(accSig).join('¦')
+  const sig = ownSig(d) + (st.accAdd || '') + '¦' + accs.map(accSig).join('¦')
   if (sig !== st.accSig) {
     st.accSig = sig
-    $('accountsBody').replaceChildren(ownAccountsCard(d), ...accs.map(accountCard).filter(Boolean), h('p', { class: 'note' }, tr('สลับบัญชี = เปิดหน้า login ของผู้ให้บริการ (ใช้ขั้นตอนของ CLI เอง ไม่ผ่าน shell) · ทุกขั้นบันทึก audit')))
+    // null entries out: replaceChildren(null) writes "null" (v1.28.x, no rooms)
+    $('accountsBody').replaceChildren(...[ownAccountsCard(d), ...accountList(accs), h('p', { class: 'note' }, tr('สลับบัญชี = เปิดหน้า login ของผู้ให้บริการ (ใช้ขั้นตอนของ CLI เอง ไม่ผ่าน shell) · ทุกขั้นบันทึก audit'))].filter(Boolean))
   }
   for (const a of accs) setAccOut(a)
   const running = accs.some(a => a.login && a.login.running)
@@ -5182,11 +5326,14 @@ function noteClaudeSwitch (accs) {
 // default: the room inherits the root admin's AI accounts (Claude, and Codex
 // through the API key the admin set; Antigravity cannot be handed on). Either way the room's main
 // session restarts on the account now in use. Not shown outside a room.
-function ownSig (d) { return typeof d.ownAccounts === 'boolean' ? d.room + ':' + d.ownAccounts + '¦' : '' }
+function ownSig (d) { return typeof d.ownAccounts === 'boolean' ? d.room + ':' + d.ownAccounts + ':' + !!d.ownAccountsLocked + '¦' : '' }
 function ownAccountsCard (d) {
   if (typeof d.ownAccounts !== 'boolean') return null
   const on = d.ownAccounts
-  const box = h('input', { type: 'checkbox', checked: on, 'aria-label': tr('ใช้บัญชี AI ของตัวเอง') })
+  // an external room: always its own accounts; only an admin changing the
+  // room's duty unlocks it (ownaccounts.go)
+  const locked = !!d.ownAccountsLocked
+  const box = h('input', { type: 'checkbox', checked: on, disabled: locked, 'aria-label': tr('ใช้บัญชี AI ของตัวเอง') })
   box.addEventListener('change', async () => {
     const want = box.checked
     const ok = await confirmBox(tr('ใช้บัญชี AI ของตัวเอง'),
@@ -5202,7 +5349,9 @@ function ownAccountsCard (d) {
   })
   return h('div', { class: 'accCard' },
     h('div', { class: 'accTop' }, h('label', null, box, ' ', h('b', null, tr('ใช้บัญชี AI ของตัวเอง'))), h('span', { class: 'pill ' + (on ? 'normal' : 'reserve') }, h('i'), on ? tr('บัญชีของห้องเอง') : tr('บัญชีของ root'))),
-    h('p', { class: 'note' }, on
+    h('p', { class: 'note' }, locked
+      ? tr('ห้อง external: ใช้บัญชี AI ที่ login ไว้เองในห้องเสมอ ไม่ได้รับบัญชีของ root เปลี่ยนไม่ได้ (admin เปลี่ยนบทบาทของห้องก่อน)')
+      : on
       ? tr('เปิดอยู่: ห้องนี้ใช้บัญชีที่ login ไว้เองในห้อง ปิดเพื่อกลับไปใช้บัญชีของ root')
       : tr('ปิดอยู่: ห้องนี้ใช้บัญชี Claude ของ root และ OpenAI API key ที่ admin ตั้งให้ Codex โดยไม่ต้อง login · Antigravity ของ root ส่งต่อให้ห้องไม่ได้ ห้องต้อง login เอง')))
 }
@@ -5293,8 +5442,27 @@ function accountCard (a) {
         p === 'claude' ? email : null,
         p === 'agy' && a.loggedIn ? null : h('button', { type: 'button', class: 'pri', onclick: start }, a.loggedIn ? tr('สลับบัญชี') : 'Login'),
         a.loggedIn ? h('button', { type: 'button', class: 'warn', onclick: logout }, 'Logout') : null),
-    f && !f.running ? out : null,
-    p === 'codex' && typeof a.apiKey === 'boolean' ? codexKeyBox(a.apiKey) : null)
+    f && !f.running ? out : null)
+}
+// The one "AI Account" list (owner, 2026-12-09): only what is signed in or
+// inherited (labelled on its card), and "+ เพิ่มบัญชี AI" to sign in another
+// provider. The rooms' Codex key (main service with rooms) has its own card.
+function accountShown (a) {
+  return !!(a.loggedIn || a.shared || a.inherit === 'root' || (a.login && a.login.running) || st.accAdd === a.provider)
+}
+function accountList (accs) {
+  const shown = accs.filter(accountShown)
+  const others = accs.filter(a => !accountShown(a))
+  const redraw = () => { st.accSig = ''; if (isUser()) drawUserAccounts(); else drawAccounts() }
+  const picker = h('div', { class: 'accRow accPick', hidden: true },
+    ...others.map(a => h('button', { type: 'button', class: 'ghost', onclick: () => { st.accAdd = a.provider; redraw() } }, accountName[a.provider] || a.provider)))
+  const head = h('div', { class: 'accCard' },
+    h('div', { class: 'accTop' }, h('b', null, tr('AI Account')),
+      others.length ? h('button', { type: 'button', class: 'pri', 'aria-expanded': 'false', onclick: e => { picker.hidden = !picker.hidden; e.currentTarget.setAttribute('aria-expanded', String(!picker.hidden)) } }, tr('+ เพิ่มบัญชี AI')) : null),
+    shown.length ? null : h('p', { class: 'note' }, tr('ยังไม่มีบัญชี AI ที่ login ไว้ กด + เพิ่มบัญชี AI เพื่อเริ่ม')),
+    others.length ? picker : null)
+  const key = accs.find(a => a.provider === 'codex' && typeof a.apiKey === 'boolean')
+  return [head, ...shown.map(accountCard), key ? h('div', { class: 'accCard' }, codexKeyBox(key.apiKey)) : null]
 }
 // The OpenAI API key the rooms' Codex inherits (POST /accounts/codex/api-key).
 // Root's own Codex keeps its sign-in above. The key is sent once and never
@@ -5375,6 +5543,26 @@ function openNewSession () {
   }
   wsSel.replaceChildren(...(opts.length ? opts : [h('option', { value: '' }, tr('ยังไม่มี workspace'))]))
   $('nsErr').textContent = ''
+  // a user's form follows their rules; the server holds them anyway
+  for (const o of $('nsProv').options) o.hidden = false
+  $('nsModelRow').hidden = true
+  $('nsModel').replaceChildren(h('option', { value: '' }, tr('ค่าเริ่มต้น')))
+  if (isUser()) {
+    api('/rules/mine').then(d => {
+      const r = d.rules || {}
+      if (!r.allowNewSessions) { $('nsErr').textContent = tr('admin ไม่ได้อนุญาตให้เปิด session ใหม่ (ดูกฎของฉัน)'); $('nsGo').disabled = true }
+      if ((r.workspaces || []).length) for (const o of wsSel.options) o.hidden = !r.workspaces.includes(o.value)
+      if ((r.providers || []).length) for (const o of $('nsProv').options) o.hidden = !r.providers.includes(o.value)
+      const first = [...$('nsProv').options].find(o => !o.hidden)
+      if (first && $('nsProv').selectedOptions[0].hidden) $('nsProv').value = first.value
+      const firstWs = [...wsSel.options].find(o => !o.hidden)
+      if (firstWs && wsSel.selectedOptions[0] && wsSel.selectedOptions[0].hidden) wsSel.value = firstWs.value
+      if ((r.models || []).length) {
+        $('nsModel').replaceChildren(...r.models.map(m => h('option', { value: m }, m)))
+        $('nsModelRow').hidden = false
+      }
+    }, () => {})
+  }
   $('nsName').value = ''
   $('nsPrompt').value = ''
   $('nsWt').checked = true
@@ -5396,6 +5584,7 @@ async function submitNewSession (e) {
       body: {
         workspace: $('nsWs').value,
         provider: $('nsProv').value,
+        model: $('nsModel').value,
         name: $('nsName').value.trim(),
         worktree: $('nsWt').checked,
         prompt: $('nsPrompt').value.trim()

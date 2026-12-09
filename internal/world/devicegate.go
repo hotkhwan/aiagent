@@ -38,6 +38,8 @@ var deviceRoutes = map[string][]string{
 		`/runs/[A-Za-z0-9._-]+/log`, `/usage`,
 		// the Dashboard is read-only; a user's phone gets its own sessions
 		`/dashboard`,
+		// rules (userrules.go): a user's own, an admin's inbox and editor
+		`/rules/mine`, `/rules/requests`, `/tokens/[0-9a-f]{12}/rules`,
 	},
 	"PUT":    {`/faces/(account|settings)`, `/faces/sessions/[A-Za-z0-9-]+`},
 	"DELETE": {`/faces/account`, `/faces/sessions/[A-Za-z0-9-]+`},
@@ -65,6 +67,9 @@ var deviceRoutes = map[string][]string{
 		// a pairing code for a user token the phone just made or reissued:
 		// the device it pairs is that token's, which ends with the phone
 		`/tokens/[0-9a-f]{12}/pair`,
+		// rules: a user's change request; an admin phone decides and edits,
+		// as it already sets a room's duty
+		`/rules/requests`, `/rules/requests/rq-[0-9a-f]{12}/(approve|reject)`, `/tokens/[0-9a-f]{12}/rules`,
 		// signing a browser in: a phone's approval ties the browser to the
 		// phone (loginqr.go parentId), so revoking the phone ends it too
 		`/login-qr/[A-Za-z0-9_-]{22}/(info|approve)`,

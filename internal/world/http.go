@@ -59,6 +59,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -371,6 +372,10 @@ func (s *Service) gate(c fiber.Ctx) error {
 	if who.Role != RoleAdmin && !userTextAllowed(c) {
 		return c.Status(fiber.StatusForbidden).JSON(failEnv("AIAGENT_COMMAND_BLOCKED", "คำสั่งนี้ใช้ได้เฉพาะ admin"))
 	}
+	// the admin's rules for this user, before the request reaches the room
+	if err := s.userRulesGate(c, who); err != nil {
+		return s.fail(c, err)
+	}
 	// before a send is handed to a room: the room's instance checks again
 	return s.once(c, func() error { return s.route(c, who) })
 }
@@ -543,6 +548,7 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Post("/tokens/:id/reissue", s.handleTokenReissue)
 	api.Post("/tokens/:id/duty", s.handleTokenDuty)
 	api.Post("/tokens/:id/pair", s.handleTokenPair)
+	s.mountRules(api)
 	api.Post("/preview/ticket", s.handlePreviewTicket)
 	// a room's own instance; the admin service has no work folder to show
 	api.Get("/preview/state", s.handlePreviewState)
@@ -691,6 +697,8 @@ func (s *Service) snapshotFor(ctx context.Context, who Identity) Snapshot {
 	if who.Role == RoleAdmin {
 		s.markRoles(snap.Sessions)
 		s.markPM(snap.Sessions)
+		// the badge on the rules inbox (userrules.go)
+		snap.RuleRequests = s.pendingRuleRequests()
 	}
 	return snap
 }
@@ -900,6 +908,17 @@ func (s *Service) handleCreateSession(c fiber.Ctx) error {
 		body.Role = RoleUser
 	} else if c.Get(AsHeader) != "" || (s.Collector != nil && s.Collector.IsUserRoom) {
 		body.Role = RoleUser
+	}
+	// who opens it: a room is told by the main service, the only caller
+	// holding its token; the main service names its own caller and never
+	// reads the header a browser sent (userrules.go)
+	if s.Collector != nil && s.Collector.IsUserRoom {
+		body.CreatedByRole, body.CreatedBy = parseCreator(c.Get(creatorHeader))
+		if n, err := strconv.Atoi(c.Get(maxSessionsHeader)); err == nil && n > 0 {
+			body.MaxRunning = n
+		}
+	} else {
+		body.CreatedByRole, body.CreatedBy = creatorOf(who)
 	}
 	return s.mutate(c, "aiagent.sessionCreate", []string{body.Workspace, body.Provider, body.Model, body.Name, body.Prompt}, func() (any, error) {
 		res, err := s.Collector.CreateSession(c.Context(), body)

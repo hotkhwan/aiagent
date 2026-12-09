@@ -109,8 +109,29 @@ func (c *Collector) inheritOf(provider string) string {
 	return InheritWaiting
 }
 
-// ownAccountRooms is the main service's record: the rooms with the switch on.
+// ownAccountRooms is every room that uses its own AI accounts: the switch's
+// record, and every room whose duty is external, whatever the record says
+// (an external room never inherits root's accounts).
 func (s *Service) ownAccountRooms() []string {
+	out := s.ownAccountRecord()
+	if s.Duties != nil {
+		for room, duty := range s.Duties.Load() {
+			if duty == DutyExternal && !slices.Contains(out, room) {
+				out = append(out, room)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// externalRoom: the room's duty is external.
+func (s *Service) externalRoom(room string) bool {
+	return s.Duties != nil && s.Duties.Load()[room] == DutyExternal
+}
+
+// ownAccountRecord is the main service's record: the rooms with the switch on.
+func (s *Service) ownAccountRecord() []string {
 	var rec struct {
 		Rooms []string `json:"rooms"`
 	}
@@ -131,7 +152,7 @@ func (s *Service) ownAccountRooms() []string {
 func (s *Service) setOwnAccounts(room string, on bool) error {
 	ownAccountsMu.Lock()
 	defer ownAccountsMu.Unlock()
-	rooms := slices.DeleteFunc(s.ownAccountRooms(), func(r string) bool { return r == room })
+	rooms := slices.DeleteFunc(s.ownAccountRecord(), func(r string) bool { return r == room })
 	if on {
 		rooms = append(rooms, room)
 		slices.Sort(rooms)
@@ -145,7 +166,7 @@ func (s *Service) setOwnAccounts(room string, on bool) error {
 	if err := writeFileAtomic(filepath.Join(s.Store.dir, ownAccountsState), b, 0o600); err != nil {
 		return err
 	}
-	return s.publishOwnAccounts(rooms)
+	return s.publishOwnAccounts(s.ownAccountRooms())
 }
 
 // publishOwnAccounts writes the list the rooms read. Only names: nothing in
@@ -199,6 +220,11 @@ func (s *Service) handleOwnAccounts(c fiber.Ctx) error {
 		return c.Status(fiber.StatusNotFound).JSON(failEnv("AIAGENT_NO_ROOM", "ไม่มีห้องนี้"))
 	}
 	on := *body.On
+	// an external room always uses its own accounts; only moving the room
+	// off "external" (an admin's duty change) unlocks the switch
+	if !on && s.externalRoom(room) {
+		return c.Status(fiber.StatusConflict).JSON(failEnv("AIAGENT_EXTERNAL_OWN_ACCOUNTS", "ห้อง external ใช้บัญชี AI ของตัวเองเสมอ ปิดไม่ได้ (admin เปลี่ยนบทบาทของห้องก่อน)"))
+	}
 	return s.mutate(c, "aiagent.ownAccounts", []string{room, map[bool]string{true: "on", false: "off"}[on]}, func() (any, error) {
 		if err := s.setOwnAccounts(room, on); err != nil {
 			log.Printf("own accounts %s: %v", room, err)
@@ -208,4 +234,39 @@ func (s *Service) handleOwnAccounts(c fiber.Ctx) error {
 		s.kickRoomEnv()
 		return fiber.Map{"room": room, "ownAccounts": on, "roomRestart": true}, nil
 	})
+}
+
+// externalOwnAccounts turns the room's switch on when it becomes external,
+// and publishes the rooms either way, so a duty change reaches
+// room-env-sync at once (the caller starts it). The switch stays on when
+// the room later leaves external: an admin turns it off on purpose.
+func (s *Service) externalOwnAccounts(room, duty string) error {
+	if s.OSUsers == nil {
+		return nil
+	}
+	if duty == DutyExternal {
+		return s.setOwnAccounts(room, true)
+	}
+	ownAccountsMu.Lock()
+	defer ownAccountsMu.Unlock()
+	return s.publishOwnAccounts(s.ownAccountRooms())
+}
+
+// lockedOwnAccounts marks an external room's Accounts answer: its switch is
+// on and cannot be turned off (ownAccountsLocked), whatever the room says.
+func lockedOwnAccounts(b []byte) []byte {
+	var env struct {
+		Code    string                     `json:"code"`
+		Details map[string]json.RawMessage `json:"details"`
+	}
+	if json.Unmarshal(b, &env) != nil || env.Details == nil {
+		return b
+	}
+	env.Details["ownAccounts"] = json.RawMessage("true")
+	env.Details["ownAccountsLocked"] = json.RawMessage("true")
+	out, err := json.Marshal(env)
+	if err != nil {
+		return b
+	}
+	return out
 }
