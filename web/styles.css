@@ -683,6 +683,11 @@ body:not([data-phase="night"]) .focusHint { color: #2C3654 }
 .subCard.done .subTop i { background: var(--muted) }
 .subTop b { flex: 1; min-width: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .subTop em { flex: none; font-style: normal; font-size: 12px; color: #7BF0BC }
+.modelChip { flex: none; font-size: 11px; line-height: 1; padding: 3px 7px; border-radius: 999px; white-space: nowrap; background: var(--sky3); border: 1px solid var(--line); color: var(--muted) }
+.modelChip.tier-small { background: rgba(46,160,92,.18); border-color: rgba(46,160,92,.6); color: #7BF0BC }
+.modelChip.tier-mid { background: rgba(60,130,240,.18); border-color: rgba(60,130,240,.6); color: #9CC4FF }
+.modelChip.tier-top { background: rgba(230,160,30,.18); border-color: rgba(230,160,30,.65); color: #FFCF70 }
+.subTiers { color: var(--muted); font-size: 12px }
 .subCard small { color: var(--muted); font-size: 12px }
 .subCard p { margin: 0; font-size: 13px; line-height: 1.5; color: #C9D2EE; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden }
 .subCard p.latest { color: #E6ECFF; -webkit-line-clamp: 2 }
