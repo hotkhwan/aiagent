@@ -2460,7 +2460,7 @@ function subPanel (parent, sa) {
       h('dt', null, tr('เริ่ม')), h('dd', null, fmtTime(sa.startedAt)),
       h('dt', null, tr('เสร็จ')), h('dd', null, fmtTime(sa.finishedAt)),
       h('dt', null, 'Tokens'), h('dd', null, 'Input ' + tokenText(sa.in) + ' · Output ' + tokenText(sa.out) + ' · ' + tr('แคช') + ' ' + tokenText(sa.cache)),
-      h('dt', null, tr('โมเดล')), h('dd', null, sa.model || '—'),
+      h('dt', null, tr('โมเดล')), h('dd', null, subModelChip(sa) || '—', sa.model && !sa.model.startsWith('<') ? h('small', null, ' ' + sa.model) : null),
       h('dt', null, tr('เครื่องมือล่าสุด')), h('dd', null, sa.lastTool || '—'),
       h('dt', null, tr('อัปเดต')), h('dd', null, ago(sa.lastEventAt)),
       h('dt', null, tr('agent แม่')), h('dd', null, parent.displayName)
@@ -2513,6 +2513,44 @@ function subTallyText (sess) {
   return t.total + tr(' ตัวช่วย') + (t.running ? ' (' + tr('ทำอยู่ ') + t.running + ')' : '')
 }
 
+// subModelShort: "Haiku 5.5" for the model a sub-agent ran on; '' before its
+// first reply and for what is not a model ("<synthetic>"). The full id is the chip's tooltip.
+function subModelShort (sa) {
+  const m = sa && typeof sa.model === 'string' ? sa.model.trim() : ''
+  if (!m || m[0] === '<') return ''
+  return modelName(m.replace(/\[.*$/, ''))
+}
+
+// subModelTier: small | mid | top | ''. The server's modelTier (the admin's
+// tiers) when it sends one; an older server sends none, so guess by the family.
+function subModelTier (sa) {
+  if (!sa || !subModelShort(sa)) return ''
+  if (typeof sa.modelTier === 'string') return sa.modelTier
+  const f = /^(?:claude-)?(haiku|sonnet|opus|fable)(?:-|$)/.exec(sa.model)
+  return f ? { haiku: 'small', sonnet: 'mid', opus: 'top', fable: 'top' }[f[1]] : ''
+}
+
+function subModelChip (sa) {
+  const txt = subModelShort(sa)
+  if (!txt) return null
+  const tier = subModelTier(sa)
+  return h('span', { class: 'modelChip' + (tier ? ' tier-' + tier : ''), title: sa.model }, txt)
+}
+
+// subTierText: "small 3 · mid 1 · top 0"; '' when no sub-agent has a model yet
+function subTierText (sess) {
+  const subs = (sess && sess.subAgents) || []
+  const t = sess && sess.subAgentTally && sess.subAgentTally.tiers
+  let n
+  if (t) n = { small: t.small || 0, mid: t.mid || 0, top: t.top || 0 }
+  else {
+    n = { small: 0, mid: 0, top: 0 }
+    for (const sa of subs) { const k = subModelTier(sa); if (k) n[k]++ }
+  }
+  if (!subs.some(sa => subModelShort(sa))) return ''
+  return 'small ' + n.small + ' · mid ' + n.mid + ' · top ' + n.top
+}
+
 function subStatusText (sa) {
   return sa.status === 'done' ? tr('เสร็จแล้ว') : sa.status === 'stale' ? tr('เงียบไป') : (activityLabel[sa.activityType] || tr('กำลังทำ'))
 }
@@ -2520,14 +2558,15 @@ function subStatusText (sa) {
 // subWhenText: started and finished times, and tokens (input · output)
 function subWhenText (sa) {
   return tr('เริ่ม') + ' ' + fmtTime(sa.startedAt) + (sa.finishedAt ? ' · ' + tr('เสร็จ') + ' ' + fmtTime(sa.finishedAt) : '') +
-    (sa.model ? ' · ' + sa.model : '') + ' · ' + tokenText(sa.in) + ' / ' + tokenText(sa.out) + ' / ' + tokenText(sa.cache) + ' tokens'
+    ' · ' + tokenText(sa.in) + ' / ' + tokenText(sa.out) + ' / ' + tokenText(sa.cache) + ' tokens'
 }
 
 function subCards (sess) {
   const subs = sess.subAgents || []
   if (!subs.length) return null
-  return h('div', { class: 'subCards' }, subs.map(sa => h('button', { type: 'button', class: 'subCard ' + (sa.status === 'running' ? 'run' : 'done'), onclick: () => select('sub', sess.sessionId + ':' + sa.id) },
-    h('div', { class: 'subTop' }, h('i'), h('b', null, sa.description || sa.type), h('em', null, subStatusText(sa) + (sa.status === 'running' && sa.lastTool ? ' · ' + sa.lastTool : ''))),
+  const tiers = subTierText(sess)
+  return h('div', { class: 'subCards' }, tiers ? h('small', { class: 'subTiers' }, tiers) : null, subs.map(sa => h('button', { type: 'button', class: 'subCard ' + (sa.status === 'running' ? 'run' : 'done'), onclick: () => select('sub', sess.sessionId + ':' + sa.id) },
+    h('div', { class: 'subTop' }, h('i'), h('b', null, sa.description || sa.type), subModelChip(sa), h('em', null, subStatusText(sa) + (sa.status === 'running' && sa.lastTool ? ' · ' + sa.lastTool : ''))),
     h('small', null, (sa.type ? sa.type + ' · ' : '') + subWhenText(sa)),
     sa.task ? h('p', null, h('u', null, tr('งาน: ')), sa.task) : null,
     sa.latest ? h('p', { class: 'latest' }, h('u', null, tr('ล่าสุด: ')), sa.latest) : null)))
@@ -2536,8 +2575,8 @@ function subCards (sess) {
 function subList (sess) {
   const subs = sess.subAgents || []
   if (!subs.length) return null
-  return h('div', { class: 'tl' }, h('h3', null, tr('Sub-agents ที่ช่วยอยู่ (') + subTally(sess).total + tr(') · ดูได้อย่างเดียว')),
-    subs.map(sa => h('div', null, h('span', null, sa.status === 'running' ? '●' : '✓'), h('span', null, (sa.type ? sa.type + ' · ' : '') + sa.description + (sa.lastTool ? ' — ' + sa.lastTool : '')))))
+  return h('div', { class: 'tl' }, h('h3', null, tr('Sub-agents ที่ช่วยอยู่ (') + subTally(sess).total + tr(') · ดูได้อย่างเดียว'), subTierText(sess) ? h('small', { class: 'subTiers' }, ' · ' + subTierText(sess)) : null),
+    subs.map(sa => h('div', null, h('span', null, sa.status === 'running' ? '●' : '✓'), h('span', null, (sa.type ? sa.type + ' · ' : '') + sa.description + (sa.lastTool ? ' — ' + sa.lastTool : '')), subModelChip(sa))))
 }
 
 // The admin puts one of the main service's own sessions on the guard's admin

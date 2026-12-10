@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.32.5 (2026-12-10)
+
+- feat(web,app): each sub-agent shows the model it really ran on (the model of its latest assistant line; nothing before its first reply, `<synthetic>` ignored) as a small chip coloured by tier (small green, mid blue, top amber), and the panel header tallies them ("small 3 · mid 1 · top 0"), so the owner can check the quota / right-model skills steer sub-agents to the small model. The server adds `modelTier` (small | mid | top | "" from the admin's tiers; a Claude model counts by family, so dated and `[1m]` ids work) to each `subAgents[]` entry and `tiers` {small, mid, top} to `subAgentTally` (over the listed sub-agents, at most 12). The app falls back to a prefix guess when a server sends no `modelTier`.
+
 ## v1.32.3 (2026-12-10)
 
 - fix(web,app): review pages are easier to read. The base style (still before the agent's CSS; only the Mali `font-family` is `!important`) sets 17px text at line-height 1.7, a 72ch centered column with 16px padding, a clear h1/h2/h3 hierarchy, readable links, quote bars, code chips, scrolling `pre`, and tables that scroll sideways (never widen the page) with tinted header and zebra rows.
