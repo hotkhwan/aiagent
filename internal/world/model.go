@@ -71,6 +71,9 @@ type Session struct {
 	// before v1.29.0 (userrules.go).
 	CreatedBy     string `json:"createdBy,omitempty"`
 	CreatedByRole string `json:"createdByRole,omitempty"`
+	// RemoteWorkspace is the machine and folder this session works on over
+	// ssh, when it was opened that way (remotews.go).
+	RemoteWorkspace *RemoteWorkspace `json:"remoteWorkspace,omitempty"`
 	// Room is the OS-user room whose own instance serves this session ("" = the
 	// main service's own). Set on the admin's list only; the web sends a room's
 	// Codex model change there (X-Aiagent-As).
@@ -230,12 +233,14 @@ type EndedSession struct {
 	DisplayName   string `json:"displayName"`
 	CreatedBy     string `json:"createdBy,omitempty"`
 	CreatedByRole string `json:"createdByRole,omitempty"`
-	Provider      string `json:"provider"` // claude | codex | agy
-	Model         string `json:"model,omitempty"`
-	Workspace     string `json:"workspace"`
-	WorkDir       string `json:"workDir"`
-	Branch        string `json:"branch,omitempty"`
-	TmuxSession   string `json:"tmuxSession"` // for Details only, never the label
+	// RemoteWorkspace: see Session
+	RemoteWorkspace *RemoteWorkspace `json:"remoteWorkspace,omitempty"`
+	Provider        string           `json:"provider"` // claude | codex | agy
+	Model           string           `json:"model,omitempty"`
+	Workspace       string           `json:"workspace"`
+	WorkDir         string           `json:"workDir"`
+	Branch          string           `json:"branch,omitempty"`
+	TmuxSession     string           `json:"tmuxSession"` // for Details only, never the label
 	// ExitStatus is tmux's #{pane_dead_status}; nil when tmux did not say.
 	ExitStatus *int `json:"exitStatus,omitempty"`
 	// Gone: the tmux session itself no longer exists (a reboot, a tmux
@@ -303,6 +308,10 @@ type Snapshot struct {
 	// RoomWorkspaces are the rooms' workspaces an admin may open a new
 	// session in (X-Aiagent-As: room), on an --os-users host; never a user's.
 	RoomWorkspaces []RoomWorkspace `json:"roomWorkspaces,omitempty"`
+	// RemoteWorkspace is the viewed room's remote workspace, when it has one;
+	// RoomRemotes is every room's, for an admin (remotews.go).
+	RemoteWorkspace *RemoteWorkspace           `json:"remoteWorkspace,omitempty"`
+	RoomRemotes     map[string]RemoteWorkspace `json:"roomRemotes,omitempty"`
 	// RuleRequests is how many rule change requests wait for an admin
 	// (userrules.go). Admins only.
 	RuleRequests int `json:"ruleRequests,omitempty"`

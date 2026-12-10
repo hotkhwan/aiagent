@@ -242,7 +242,8 @@
       </select>
     </label>
     <label class="dlgField" id="nsModelRow" hidden><span>Model</span><select id="nsModel"></select></label>
-    <label class="remember"><input type="checkbox" id="nsWt" checked> สร้าง git worktree และ branch ใหม่แยกให้</label>
+    <label class="remember" id="nsWtRow"><input type="checkbox" id="nsWt" checked> สร้าง git worktree และ branch ใหม่แยกให้</label>
+    <p class="note" id="nsRemoteNote" hidden>agent จะเปิดในโฟลเดอร์ของห้องบนเครื่องนี้ แล้วต่อ ssh ไปทำงานบนเครื่องนั้นเอง (ไม่มี git worktree)</p>
     <label class="dlgField"><span>ชื่อ session / branch (ไม่บังคับ)</span><input id="nsName" maxlength="40" autocomplete="off" placeholder="เช่น fix-login"></label>
     <label class="dlgField"><span>คำสั่งเริ่มต้น (ไม่บังคับ)</span><textarea id="nsPrompt" rows="3" maxlength="4000" placeholder="พิมพ์งานที่อยากให้เริ่มทำทันที หรือเว้นว่างเพื่อเปิดรอ…"></textarea></label>
     <p class="err" id="nsErr"></p>

@@ -98,6 +98,8 @@ type RuleRequest struct {
 type rulesFile struct {
 	Rules    map[string]Rules `json:"rules"`
 	Requests []RuleRequest    `json:"requests"`
+	// Remotes: each room's remote workspace, by room (remotews.go)
+	Remotes map[string]RemoteWorkspace `json:"remoteWorkspaces,omitempty"`
 }
 
 var (
@@ -231,10 +233,16 @@ func rulesRefusal(code, msg string) error { return &APIError{fiber.StatusForbidd
 // allowSession decides a new session against the rules. An empty list
 // allows everything of its kind; a restricted kind must be named.
 func (r Rules) allowSession(workspace, provider, model string) error {
+	return r.allowSessionIn(false, workspace, provider, model)
+}
+
+// allowSessionIn: remote is a session on the room's remote workspace, which
+// the admin set himself: the list of local workspaces does not apply to it.
+func (r Rules) allowSessionIn(remote bool, workspace, provider, model string) error {
 	if !r.AllowNewSessions {
 		return rulesRefusal("AIAGENT_RULES_NO_NEW_SESSIONS", "admin ไม่ได้อนุญาตให้เปิด session ใหม่ (ดูกฎของฉัน)")
 	}
-	if len(r.Workspaces) > 0 && !inList(r.Workspaces, strings.TrimSpace(workspace)) {
+	if !remote && len(r.Workspaces) > 0 && !inList(r.Workspaces, strings.TrimSpace(workspace)) {
 		return rulesRefusal("AIAGENT_RULES_WORKSPACE", "เปิด session ได้เฉพาะ workspace: "+strings.Join(r.Workspaces, ", "))
 	}
 	if len(r.Providers) > 0 {
@@ -275,16 +283,17 @@ func (s *Service) userRulesGate(c fiber.Ctx, who Identity) error {
 		return nil
 	}
 	var body struct {
-		Workspace string `json:"workspace"`
-		Provider  string `json:"provider"`
-		Model     string `json:"model"`
+		Workspace     string `json:"workspace"`
+		WorkspaceType string `json:"workspaceType"`
+		Provider      string `json:"provider"`
+		Model         string `json:"model"`
 	}
 	if json.Unmarshal(c.Body(), &body) != nil {
 		return ErrBadRequest("ข้อมูลที่ส่งมาไม่ใช่ JSON ที่ถูกต้อง")
 	}
 	r := s.rulesFor(who.UserID)
 	if path == "/sessions" {
-		return r.allowSession(body.Workspace, body.Provider, body.Model)
+		return r.allowSessionIn(body.WorkspaceType == "remote", body.Workspace, body.Provider, body.Model)
 	}
 	return r.allowModel(body.Model)
 }
