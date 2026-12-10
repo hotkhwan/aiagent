@@ -119,7 +119,51 @@ function resumeFirst (sess) { return !!sess && !sess.live && !!sess.resumeFirst 
 function routeName (x) {
   return resumable(x) && !x.messageVia ? tr('พัก · ส่งแล้วทำงานต่อเอง') : tr('ส่งได้')
 }
+// ----- a CLI's own failure (clierror.go) -----
+// The server sends kind, cli, resetsAt; the words are composed here so they
+// follow the page language. A line from the CLI itself is never shown as is.
+const cliErrLabel = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' }
+function cliErrReason (kind) {
+  return {
+    quota: tr('โควต้าเต็ม'),
+    login: tr('ยังไม่ได้ล็อกอิน'),
+    rate: tr('ถูกจำกัดความเร็วหรือระบบแน่น'),
+    network: tr('ต่อเครือข่ายไม่ได้'),
+    model: tr('ใช้โมเดลนี้ไม่ได้')
+  }[kind] || tr('เกิดข้อผิดพลาดจาก API')
+}
+function cliErrOptions (kind) {
+  return {
+    quota: tr('รอให้รีเซ็ต ใช้บัญชีอื่น หรือเปลี่ยนโมเดล'),
+    login: tr('ล็อกอิน CLI นี้ใหม่ที่เครื่องของ agent แล้วส่งอีกครั้ง'),
+    rate: tr('รอสักครู่แล้วส่งอีกครั้ง'),
+    network: tr('ตรวจเครือข่ายของเครื่อง agent แล้วส่งอีกครั้ง'),
+    model: tr('เปลี่ยนโมเดล หรือใช้บัญชีที่มีสิทธิ์ใช้โมเดลนี้')
+  }[kind] || tr('ส่งอีกครั้ง ถ้ายังเป็นอยู่ให้แจ้งผู้ดูแล')
+}
+// cliErrDur: how long until iso, as "64 h" or "25 min"; '' when it has passed.
+function cliErrDur (iso) {
+  const mins = Math.round((Date.parse(iso) - Date.now()) / 60000)
+  if (!(mins > 0)) return ''
+  return mins >= 60 ? Math.floor(mins / 60) + ' ' + tr('ชม.') : mins + ' ' + tr('นาที')
+}
+function cliErrClock (iso) {
+  return new Date(iso).toLocaleString(localeTag(), { weekday: 'short', hour: '2-digit', minute: '2-digit' })
+}
+// the chip on the list row and the header: "Antigravity · โควต้าเต็ม · รีเซ็ตใน 64 ชม."
+function cliErrChip (e) {
+  const dur = e.resetsAt ? cliErrDur(e.resetsAt) : ''
+  return (cliErrLabel[e.cli] || 'agent') + ' · ' + cliErrReason(e.kind) + (dur ? ' · ' + tr('รีเซ็ตใน ') + dur : '')
+}
+// the sentence in the conversation, with the reset clock time and the options
+function cliErrBanner (e) {
+  const dur = e.resetsAt ? cliErrDur(e.resetsAt) : ''
+  return (cliErrLabel[e.cli] || 'agent') + tr(' ตอบไม่ได้: ') + cliErrReason(e.kind) + '. ' +
+    (dur ? tr('รีเซ็ตในอีกประมาณ ') + dur + ' (' + cliErrClock(e.resetsAt) + '). ' : '') +
+    tr('ทางเลือก: ') + cliErrOptions(e.kind) + '.'
+}
 function stateText (sess) {
+  if (sess.lastError && sess.live && sess.status === 'idle') return cliErrChip(sess.lastError)
   if (cliDone(sess)) return statusLabel.completed
   if (resumable(sess)) return tr('พัก')
   if (!sess.live) return statusLabel.ended
@@ -673,7 +717,7 @@ function renderEnergy () {
   const top = chips.length ? Math.max(...chips.map(c => c.pct)) : null
   const rows = ['anthropic', 'openai'].filter(x => byProv[x]).concat(Object.keys(byProv).filter(x => x !== 'anthropic' && x !== 'openai')).map(pid =>
     h('div', { class: 'qRow' }, h('b', null, providerName[pid] || pid),
-      ...byProv[pid].map(q => h('span', { class: 'pill ' + (q.confidence === 'actual' ? q.mode : 'guarded'), title: q.source }, h('i'),
+      ...byProv[pid].map(q => h('span', { class: 'pill ' + (q.confidence === 'actual' ? q.mode : 'guarded'), title: q.confidence === 'actual' ? q.source : tr('ยังไม่มีค่าโควต้าของบัญชีนี้') }, h('i'),
         (q.windowMinutes ? windowName(q.windowMinutes) + ' ' : '') + (q.confidence === 'actual' ? Math.round(q.usedPercent) + '%' : q.confidence === 'stale' ? tr('รีเซ็ตแล้ว') : tr('ไม่ทราบ')),
         q.confidence === 'actual' && q.resetsAt ? h('small', null, tr(' · รีเซ็ต ') + quotaResetText(q.resetsAt)) : null))))
   const open = box.classList.contains('open')
@@ -2258,8 +2302,9 @@ function creatorChip (x) {
 function sessionCard (sess) {
   const waiting = sess.status === 'needsInput'
   const resting = sess.status === 'idle' || sess.status === 'completed'
-  const tone = cliDone(sess) || resumable(sess) ? 'idle' : !sess.live ? 'off' : waiting ? 'ask' : resting ? 'idle' : 'work'
-  const state = cliDone(sess) ? statusLabel.completed
+  const failed = !!sess.lastError && sess.live && sess.status === 'idle'
+  const tone = failed ? 'err' : cliDone(sess) || resumable(sess) ? 'idle' : !sess.live ? 'off' : waiting ? 'ask' : resting ? 'idle' : 'work'
+  const state = failed ? cliErrChip(sess.lastError) : cliDone(sess) ? statusLabel.completed
     : resumable(sess) ? tr('พัก')
       : !sess.live ? statusLabel.ended
     : waiting ? tr('รอคุณตอบ')
@@ -2284,7 +2329,7 @@ function sessionCard (sess) {
       sess.model ? h('span', { class: 'sModel', title: sess.model }, ' · 🧠 ' + modelName(sess.model)) : null),
     commandsLine(sess) ? h('small', { class: 'note sCmds' }, commandsLine(sess)) : null),
   h('div', { class: 'sRight' },
-    h('em', { class: 'pill ' + tone }, state),
+    h('em', { class: 'pill ' + tone, title: failed ? cliErrBanner(sess.lastError) : undefined }, failed ? icon('alert-s') : null, state),
     resumable(sess) ? h('small', { class: 'sleepTag', title: tr('agent นี้พักอยู่ — ส่งข้อความแล้ว agent จะทำงานต่อเอง') }, tr('หลับอยู่')) : null,
     h('span', { class: 'sNums' },
       pendingOf(sess.sessionId).length ? '⏳ ' + tr('รอส่ง ') + pendingOf(sess.sessionId).length + ' · ' : '',
@@ -2673,7 +2718,7 @@ function sessionHeader (sess) {
   const ava = h('button', { type: 'button', class: 'ava avaPick', title: tr('เปลี่ยนตัวละคร'), 'aria-label': tr('เปลี่ยนตัวละคร'), onclick: () => openCharPicker(sess) }, avatarFace(sess))
   ava.style.background = 'color-mix(in srgb, ' + agentColor(sess) + ' 18%, transparent)'
   const stateDot = h('i')
-  stateDot.style.background = !sess.live ? 'var(--line)' : sess.status === 'running' ? 'var(--brand)' : sess.status === 'needsInput' ? 'var(--amber)' : 'var(--muted)'
+  stateDot.style.background = sess.lastError && sess.live && sess.status === 'idle' ? 'var(--rose)' : !sess.live ? 'var(--line)' : sess.status === 'running' ? 'var(--brand)' : sess.status === 'needsInput' ? 'var(--amber)' : 'var(--muted)'
   return [
     // one row (owner, 2026-12-09): the back arrow, the session, its chips,
     // the model and mode controls and the bell; a narrow pane wraps it
@@ -2683,7 +2728,7 @@ function sessionHeader (sess) {
         h('h2', { class: 'nameRow' }, h('span', null, nameOf(sess)), pmBadge(sess), creatorChip(sess),
           sess.readOnly || sess.protected && isUser() ? null : h('button', { type: 'button', class: 'ghost renameBtn', title: tr('เปลี่ยนชื่อที่แสดงในเว็บ'), 'aria-label': tr('เปลี่ยนชื่อ'), onclick: () => renameSession(sess) }, '✎')),
         h('p', null, runtimeName[sess.runtimeType] + ' · ' + (sess.repoId || '—')))),
-      h('div', { class: 'state' }, stateDot, stateText(sess),
+      h('div', { class: 'state' + (sess.lastError && sess.live && sess.status === 'idle' ? ' err' : ''), title: sess.lastError && sess.live && sess.status === 'idle' ? cliErrBanner(sess.lastError) : undefined }, stateDot, stateText(sess),
         !sess.live && sess.runtimeType === 'claudeCode' && sess.cwd ? h('button', { type: 'button', class: 'pill work', title: tr('เปิดบทสนทนานี้ต่อ โดยไม่พิมพ์ข้อความเข้าไป'), onclick: () => doResume(sess) }, tr('เปิดต่อ')) : null,
         !sess.live && !isUser() ? h('button', { type: 'button', class: 'ghost', title: tr('เอาออกจากรายการ บทสนทนายังเก็บไว้ในเครื่อง'), onclick: () => doRemoveStopped(sess) }, tr('ลบออกจากรายการ')) : null,
         adminToggle(sess),
@@ -3142,11 +3187,11 @@ function sentChip (m) {
     sending: '🕓 ' + tr('กำลังส่ง'),
     delivered: '✓ ' + tr('ถึง agent แล้ว'),
     started: '✓✓ ' + tr('agent เริ่มทำแล้ว'),
-    failed: '⚠️ ' + tr('ส่งไม่สำเร็จ'),
+    failed: m.cliError ? '⚠️ ' + tr('agent ตอบไม่ได้: ') + cliErrReason(m.cliError.kind) : '⚠️ ' + tr('ส่งไม่สำเร็จ'),
     unknown: '❔ ' + tr('ไม่ทราบสถานะ — ข้อความอาจถึงแล้ว'),
     cancelled: tr('ยกเลิกแล้ว')
   }[m.status] || m.status
-  return h('span', { class: 'sentChip ' + m.status, title: m.error ? serverText(m.error) : undefined }, label)
+  return h('span', { class: 'sentChip ' + m.status, title: m.cliError ? cliErrBanner(m.cliError) : m.error ? serverText(m.error) : undefined }, label)
 }
 const sentKey = t => (t || '').replace(/\s+/g, ' ').trim()
 // sentFrom says which route a sent message came by (sent.go Source*): a chat
@@ -3167,14 +3212,14 @@ function drawOutgoing () {
   log.querySelectorAll('.msg.outgoing, .msg .sentRow').forEach(el => el.remove())
   const list = sentOf(st.sel.id)
   const users = [...log.querySelectorAll('.msg.user')].filter(el => el._k)
-  for (const m of list.filter(x => x.status === 'started')) {
+  for (const m of list.filter(x => x.status === 'started' || (x.status === 'failed' && x.cliError))) {
     const el = [...users].reverse().find(u => sentKey(u._text) === sentKey(m.text))
     if (el) el.append(h('div', { class: 'sentRow' }, sentChip(m)))
   }
   const sess = allSessions().find(x => x.sessionId === st.sel.id)
   // failed and unknown both offer send again and clear
   const retryable = m => m.status === 'failed' || m.status === 'unknown'
-  for (const m of list.filter(x => ['queued', 'sending', 'delivered', 'failed', 'unknown'].includes(x.status))) {
+  for (const m of list.filter(x => ['queued', 'sending', 'delivered', 'failed', 'unknown'].includes(x.status) && !(x.status === 'failed' && x.cliError))) {
     log.append(h('div', { class: 'msg user outgoing ' + m.status },
       h('div', { class: 'who2' }, sentFrom(m) + ' · ' + fmtTime(m.sentAt)),
       h('div', { class: 'body plain' }, m.text),
@@ -3235,6 +3280,15 @@ async function resendSent (sess, m) {
 // oldest scroll out of the window the reader's place is kept.
 function msgKey (m) { return m.role + '|' + m.at + '|' + m.text.length + '|' + m.text.slice(-60) }
 function msgNode (m) {
+  if (m.type === 'cli_error') {
+    const el = h('div', { class: 'msg assistant cliErr ' + m.kind },
+      h('div', { class: 'who2' }, 'agent · ' + fmtTime(m.at)),
+      h('div', { class: 'body' }, icon('alert-s'), h('span', null, cliErrBanner(m))),
+      m.errorId ? h('small', { class: 'note' }, tr('รหัสข้อผิดพลาด ') + m.errorId) : null)
+    el._k = msgKey(m)
+    el._text = m.text
+    return el
+  }
   const el = h('div', { class: 'msg ' + m.role },
     h('div', { class: 'who2' }, (m.role === 'user' ? tr('ผู้ใช้') : 'agent') + ' · ' + fmtTime(m.at)),
     mdBody(m.text, 'body'), msgImages(m.text))
@@ -3568,7 +3622,7 @@ function overviewPanel () {
       ? tr('รอบ') + windowName(q.windowMinutes) + (q.resetsAt ? tr(' · รีเซ็ต ') + new Date(q.resetsAt).toLocaleString(localeTag(), { dateStyle: 'short', timeStyle: 'short' }) : '') + tr(' · อ่านเมื่อ ') + ago(q.observedAt)
       : q.source
     const pace = q.confidence === 'actual' ? paceLine(q) : null
-    return h('div', { class: 'quota' }, h('span', null, (providerName[q.providerId] || q.providerId) + (q.planType ? ' · ' + q.planType : '')), h('b', null, right), h('div', { class: 'track' }, fill), h('small', { class: 'note' }, note),
+    return h('div', { class: 'quota' }, h('span', null, (providerName[q.providerId] || q.providerId) + (q.planType ? ' · ' + q.planType : '')), h('b', { title: q.confidence === 'actual' ? undefined : tr('ยังไม่มีค่าโควต้าของบัญชีนี้') }, right), h('div', { class: 'track' }, fill), h('small', { class: 'note' }, note),
       pace ? h('small', { class: 'pace ' + pace.cls }, pace.text) : null)
   })
   return [
