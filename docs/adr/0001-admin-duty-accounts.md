@@ -545,3 +545,18 @@ instead of one blob. `text` stays and works alone (backward compatible).
 - `POST /pm/sow {text}` (admin, web) saves a SOW (at most 64 KB) as `SOW.md`
   in the PM state folder and names it in the PM brief. Not on the phone list.
 
+
+## Addendum (v1.32.8, 2026-12-10): remote workspace of a room
+
+- `GET /rooms/:room/remote-workspace` -> `room`, `remoteWorkspace` ({host, path}
+  or null). `PUT` body `{host, path}` -> the stored (normalised) value; 400 with
+  the reason for a bad host or path, 404 for a room with no live token.
+  `DELETE` -> `remoteWorkspace: null`. Admin and admin-duty accounts only.
+- `POST /sessions` accepts `workspaceType: "remote"` with `remote: {host, path}`
+  (no `workspace`); it must equal the room's stored value, `worktree` must be
+  false or absent. Answers carry `remoteWorkspace`.
+- `GET /snapshot`: `remoteWorkspace` (the viewed room's), `roomRemotes` (admin
+  only, by room); each session and ended session may carry `remoteWorkspace`.
+  The phone app needs: show `host:path` on a session row from
+  `remoteWorkspace`, and, in its New session screen, send
+  `workspaceType: "remote"` + `remote` instead of a workspace name.

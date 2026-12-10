@@ -1507,6 +1507,17 @@ var ZH = {
   'อ่านไฟล์ไม่ได้': '无法读取文件',
   'ส่ง SOW ให้ PM แล้ว': 'SOW 已发送给 PM',
   'ส่ง SOW ให้ PM': '向 PM 发送 SOW',
+  'remote, over ssh': '远程,通过 ssh',
+  'ทำงานบนเครื่องอื่นผ่าน ssh': '通过 ssh 在另一台机器上工作',
+  'เครื่องที่ทำงาน (ssh)': '工作机器 (ssh)',
+  'host (ชื่อ Host ใน ssh config)': 'host (ssh config 中的 Host 名)',
+  'path บนเครื่องนั้น': '该机器上的 path',
+  'ลบ remote workspace ของ ': '已删除以下房间的 remote workspace:',
+  'บันทึก remote workspace ของ ': '已保存以下房间的 remote workspace:',
+  'Remote workspace (host · path)': 'Remote workspace (host · path)',
+  'บันทึก remote': '保存 remote',
+  'ว่างทั้งคู่ = ไม่มี · agent ของห้องต่อ ssh ไปทำงานเอง ด้วย key ของผู้ใช้ เซิร์ฟเวอร์ไม่ได้ต่อ ssh เอง': '两项都留空 = 不设置。房间的 agent 使用用户自己的密钥自行连接 ssh;服务器从不连接。',
+  'agent จะเปิดในโฟลเดอร์ของห้องบนเครื่องนี้ แล้วต่อ ssh ไปทำงานบนเครื่องนั้นเอง (ไม่มี git worktree)': 'agent 在本机的房间文件夹中启动,然后通过 ssh 在那台机器上工作(没有 git worktree)。'
 }
 
 // Fragments of a server message (Thai), replaced one by one; see SERVER_PARTS in i18n.js.
@@ -1576,5 +1587,14 @@ var ZH_PARTS = [
   ['เปลี่ยนได้เฉพาะห้องของตัวเอง', '只能修改自己的房间'],
   ['ระบุห้อง (room)', '请指定房间 (room)'],
   ['ไม่มีห้องนี้', '没有这个房间'],
-  ['บันทึกไม่สำเร็จ', '保存失败']
+  ['บันทึกไม่สำเร็จ', '保存失败'],
+  ['host ต้องเป็นชื่อ Host ใน ssh config (A-Z a-z 0-9 . _ - ไม่เกิน 63 ตัว ขึ้นต้นด้วยตัวอักษรหรือตัวเลข)', 'host 必须是 ssh config 中的 Host 名(A-Z a-z 0-9 . _ -,最多 63 个字符,以字母或数字开头)'],
+  ['path ต้องเป็น path เต็มที่ขึ้นต้นด้วย / ใช้ได้เฉพาะ A-Z a-z 0-9 . _ / @ + - ไม่เกิน 200 ตัว', 'path 必须是以 / 开头的完整路径,只能用 A-Z a-z 0-9 . _ / @ + -,最多 200 个字符'],
+  ['path ห้ามมี .. หรือ . หรือ // ', 'path 不能包含 .. . 或 // '],
+  ['ห้องนี้ไม่มี remote workspace', '此房间没有 remote workspace'],
+  ['remote workspace ที่ขอไม่ตรงกับที่ admin ตั้งไว้ให้ห้องนี้', '请求的 remote workspace 与管理员为此房间设置的不一致'],
+  ['remote workspace ใช้ git worktree ไม่ได้', 'remote workspace 不能使用 git worktree'],
+  ['workspaceType ต้องเป็น local หรือ remote', 'workspaceType 必须是 local 或 remote'],
+  ['workspaceType ต้องเป็นข้อความ', 'workspaceType 必须是文本'],
+  ['ชื่อห้องไม่ถูกต้อง', '房间名无效']
 ]

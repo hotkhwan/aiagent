@@ -22,6 +22,7 @@ function stateText () { return 'running' }
 function nameOf (s) { return s.displayName }
 function pmBadge () { return null }
 function creatorChip () { return null }
+function remoteChip () { return null }
 const runtimeName = { claudeCode: 'Claude Code' }
 function adminToggle () { return { tag: 'button', attrs: { class: 'pill ask' }, kids: ['adminToggle'] } }
 function pmToggle () { return { tag: 'button', attrs: { class: 'pill work' }, kids: ['pmToggle'] } }

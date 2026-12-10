@@ -131,10 +131,15 @@ func (s *Service) forward(c fiber.Ctx, name string) error {
 		}
 	}
 	var extra map[string]string
+	body := c.Body()
 	if c.Method() == "POST" && strings.TrimPrefix(c.Path(), apiPrefix) == "/sessions" {
 		extra = s.newSessionHeaders(identity(c)) // who opens it, and the user's limit
+		var rerr error
+		if body, extra, rerr = s.remoteSessionRequest(body, name, extra); rerr != nil { // remotews.go
+			return s.fail(c, rerr)
+		}
 	}
-	status, hdr, b, err := s.OSUsers.doWith(c.Context(), name, c.Method(), c.OriginalURL(), c.Get("Content-Type"), c.Body(), extra)
+	status, hdr, b, err := s.OSUsers.doWith(c.Context(), name, c.Method(), c.OriginalURL(), c.Get("Content-Type"), body, extra)
 	if err != nil {
 		return s.fail(c, err)
 	}
@@ -153,6 +158,11 @@ func (s *Service) forward(c fiber.Ctx, name string) error {
 	path := strings.TrimPrefix(c.Path(), apiPrefix)
 	if status == 200 && path == "/snapshot" && identity(c).Role == RoleUser {
 		b = s.withOthers(c, name, b)
+	}
+	if status == 200 && c.Method() == "GET" && path == "/snapshot" {
+		if rw, ok := s.remoteFor(name); ok {
+			b = withRemote(b, rw)
+		}
 	}
 	if status == 200 && c.Method() == "GET" && path == "/accounts" && s.externalRoom(name) {
 		b = lockedOwnAccounts(b)
@@ -474,7 +484,7 @@ func (s *Service) withOthersFor(ctx context.Context, who Identity, name string, 
 func localPath(path string) bool {
 	return path == "/me" || path == "/accounts/own" || path == "/accounts/codex/api-key" || path == "/events" || path == "/events/ticket" || path == "/push/devices" || path == "/push/devices/remove" || path == "/connect/pair" || path == "/connect/pair/cancel" || path == "/connect/devices" || strings.HasPrefix(path, "/connect/devices/") || strings.HasPrefix(path, "/login-qr/") || path == "/preview/ticket" || path == "/environments" || strings.HasPrefix(path, "/environments/") || strings.HasPrefix(path, "/guides/") || path == "/sow-template" || path == "/task-records" || strings.HasPrefix(path, "/task-records/") || path == "/brief" || path == "/dashboard" || path == "/rooms" || path == "/tokens" || strings.HasPrefix(path, "/tokens/") ||
 		// rules and change requests are the main service's (userrules.go)
-		strings.HasPrefix(path, "/rules/") ||
+		strings.HasPrefix(path, "/rules/") || strings.HasPrefix(path, "/rooms/") ||
 		// photo faces are per token, the same whichever room the phone is in
 		path == "/faces" || strings.HasPrefix(path, "/faces/") ||
 		// the guard's admin list is the main service's: a room never answers this

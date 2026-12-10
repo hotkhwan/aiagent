@@ -2079,6 +2079,11 @@ dialog.screenPop.devicesDlg { width: min(460px, calc(100vw - 32px)); max-width: 
 /* v1.29.0: who opened a session, the list filtered by it, rules and requests */
 #accountsBtn { position: relative }
 .creatorChip { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: .75em; font-weight: 500; border: 1px solid var(--line); color: var(--muted); cursor: pointer; vertical-align: middle }
+.remoteChip { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: .75em; font-weight: 500; border: 1px solid var(--brand); color: var(--ink); vertical-align: middle; max-width: 100%; overflow-wrap: anywhere }
+.sRemote { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.sRemote .remoteChip { margin-left: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; vertical-align: top }
+.remoteWsRow { display: flex; gap: 6px; align-items: center; flex-wrap: wrap }
+.remoteWsRow input { flex: 1 1 140px; min-width: 0 }
 .creatorChip.role-admin, .creatorChip.role-duty { border-color: var(--brand) }
 .creatorFilter { display: flex; gap: 8px; align-items: center; margin: 4px 0 8px }
 .rulesText { white-space: pre-wrap; max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 8px }

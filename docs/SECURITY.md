@@ -622,6 +622,40 @@ returned by any route, never logged, never an audit parameter.
   vault keeps a room's tokens from other rooms and from the web, not from the
   room's own agents.
 
+## Remote workspace of a room (v1.32.8)
+
+A room whose agents work on another machine has one optional remote
+workspace, `{host, path}`, set by an admin (`internal/world/remotews.go`).
+
+- **Input.** `host` is an ssh `Host` alias, `^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`
+  (no `user@`, no leading dash, so never an ssh option). `path` is an absolute
+  POSIX path, `^/[A-Za-z0-9._/@+-]{1,200}$`, no `.`, `..` or empty segment, no
+  trailing slash. Anything else is 400; nothing is escaped or quoted, it is
+  refused. The value is validated when stored, again by the room that
+  receives it, and the instruction text is built only from those values.
+- **Storage and access.** In `user-rules.json` (root, `0600`) under
+  `remoteWorkspaces`, by room. `GET|PUT|DELETE /rooms/:room/remote-workspace`
+  are not in the user route list: user and external tokens get 403, devices
+  too. Admin and admin-duty accounts only; changes are audited
+  (`aiagent.remoteWorkspaceSet|Delete`, params hashed). A user sees only the
+  value of its own room in its snapshot (`remoteWorkspace`).
+- **Trust boundary.** A new session names `workspaceType: "remote"` and the
+  target; the main service compares the target with the stored value and
+  rejects any difference (400), so a browser never chooses host or path. It
+  forces `worktree: false` and sends the room the target in
+  `X-Aiagent-Remote-Host/-Path` (like `X-Aiagent-Creator`: a browser's own are
+  never forwarded). A room without the headers cannot open a remote session.
+- **What the server never does.** It does not connect to the host, read or
+  write a key, an ssh config or a known_hosts, or run anything with the host
+  or path. The only use is a fixed sentence in the agent's instructions
+  (Claude `--append-system-prompt`, Codex `developer_instructions`,
+  Antigravity head of the first prompt, all passed as argv, no shell). The
+  agent runs `ssh <host>` itself with the user's own key and config, as
+  before. The room's own rules stay authoritative (the sentence says so);
+  it is an instruction, not a sandbox: what the user's key may do on that
+  host is decided there.
+- Tests: `remotews_test.go` (hostile inputs, roles, trust boundary, argv).
+
 ## External rooms: home isolation (v1.29.1)
 
 A room whose duty is `external` runs both of its units with
