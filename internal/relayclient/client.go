@@ -74,6 +74,13 @@ type Handler interface {
 	Serve(connID uint32, payload []byte) (reply []byte, err error)
 }
 
+// ConnCloser is an optional Handler extension: Closed is called once a relayed
+// connection ends (device left, relay said closed, handler error, or the relay
+// connection itself went down), so a handler can drop per-connection state.
+type ConnCloser interface {
+	Closed(connID uint32)
+}
+
 // EchoHandler sends the payload back. It is the only v0 handler and exists for
 // the transport measurements.
 type EchoHandler struct{}
@@ -268,6 +275,17 @@ func (c *Client) session(ctx context.Context, u, key string) error {
 		cancel()
 		conn.Close()
 		s.wg.Wait()
+		// connection ids are only meaningful within one relay connection
+		s.mu.Lock()
+		ids := make([]uint32, 0, len(s.conns))
+		for id := range s.conns {
+			ids = append(ids, id)
+		}
+		s.conns = map[uint32]*connState{}
+		s.mu.Unlock()
+		for _, id := range ids {
+			s.notifyClosed(id)
+		}
 	}()
 
 	devs := c.Allow
@@ -380,9 +398,16 @@ func (s *session) drop(id uint32, notify bool) {
 	s.mu.Unlock()
 	if ok {
 		cs.cancel()
+		s.notifyClosed(id)
 	}
 	if ok && notify {
 		s.sendClose(id)
+	}
+}
+
+func (s *session) notifyClosed(id uint32) {
+	if cc, ok := s.c.Handler.(ConnCloser); ok {
+		cc.Closed(id)
 	}
 }
 
