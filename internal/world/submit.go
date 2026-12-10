@@ -29,6 +29,9 @@ import (
 type ErrNotSubmitted struct {
 	Msg     string
 	Cleared bool
+	// Slash is set (slashUnconfirmed, slashAmbiguous) when the message was a
+	// "/command" refused because of the CLI's command menu.
+	Slash string
 }
 
 func (e *ErrNotSubmitted) Error() string { return e.Msg }
@@ -152,9 +155,35 @@ func (t Typer) Submit(text string) error {
 	// Enter sends whatever the box holds. A box that is not the message — its
 	// head lost, or joined to other text — is never sent (owner, 2026-12-04:
 	// nine pictures and a Thai line reached the agent as "ng").
+	name, slash := slashCommand(text)
+	if slash && !holdsMessage(held, text) {
+		// the command menu may still be redrawing: read the box again
+		for i := 0; i < 3 && !holdsMessage(held, text); i++ {
+			t.Sleep(300 * time.Millisecond)
+			var d bool
+			if held, _, d = t.look(); d {
+				return t.takeBack(text)
+			}
+		}
+	}
 	if !holdsMessage(held, text) {
 		log.Printf("submit: the input box of pane %s is not the message, clearing it: %s", t.Pane, boxDiff(held, text))
-		return t.clearBox(text)
+		err := t.clearBox(text)
+		if ns, ok := err.(*ErrNotSubmitted); ok && slash {
+			ns.Slash = slashUnconfirmed
+		}
+		return err
+	}
+	// Enter runs the menu's selected row: never a command other than typed.
+	if slash {
+		if why := t.slashRefusal(name); why != "" {
+			log.Printf("submit: the command menu of pane %s would not run %s as typed (%s), clearing the box", t.Pane, name, why)
+			err := t.clearBox(text)
+			if ns, ok := err.(*ErrNotSubmitted); ok {
+				ns.Slash = why
+			}
+			return err
+		}
 	}
 	for try := 0; ; try++ {
 		// A dialog that opened meanwhile would take the Enter as its answer.

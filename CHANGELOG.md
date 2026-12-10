@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.32.11 (2026-12-10)
+
+- fix(send): a slash command typed in the web or the app (`/done`) is verified against the CLI's command menu. Claude Code draws the menu in the rows above the input box, and one Enter runs the menu's selected row, so `/do` would have run `/done`; that is refused (box cleared, nothing sent) with its own message, as is a box that is not exactly the command (`/done/done`) after the menu has had time to redraw. The reads of the pane are kept as fixtures in `internal/world/testdata/slash`. The refusal messages are translated in the web (en, ja, ru, zh); the old "ไม่ครบหรือไม่ตรงกับที่ส่ง" message had no translation either.
+
 ## v1.32.9 (2026-12-10)
 
 - feat(sessions): a CLI that fails on its terminal only (Antigravity's "Individual quota reached ... Resets in 64h30m50s", Codex's "You've hit your usage limit", a login or network error) is no longer silent. After a message started and the session went idle with no answer, the service reads the pane tail once or a few times (on the existing sent tick, never while the agent works, at most four captures per message), names the failure (`quota`, `login`, `rate`, `network`, `model`, `error`; `internal/world/clierror.go`) and shows it: the message becomes `failed` with `cliError`, the conversation gets an entry `type: "cli_error"` (role `assistant`, so an older client shows it as an agent line), and the session carries `lastError {kind,cli,message,resetsAt,errorId}` until the agent answers again or the reset passes. The web shows a red chip on the list row and header and a banner in the conversation, composed from kind and reset time in all five languages. Only the CLI's own sentence is kept, with secrets and link queries cut. All fields are additive; see `docs/CLI_ERRORS.md`.

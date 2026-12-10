@@ -401,6 +401,13 @@ const (
 	ExitTypedIntoDialog = 5
 )
 
+// The messages of a "/command" refused because of the CLI's command menu. The
+// web translates them whole (web/i18n*.js), so they hold no names or numbers.
+const (
+	msgSlashUnconfirmed = "เมนูคำสั่ง (/) ของ agent แสดงอยู่และยืนยันไม่ได้ว่าช่องพิมพ์เป็นคำสั่งที่ส่ง จึงลบออกและยังไม่ได้ส่ง ลองส่งคำสั่งเดิมอีกครั้ง"
+	msgSlashAmbiguous   = "เมนูคำสั่ง (/) ของ agent จะรันคำสั่งอื่นแทนที่พิมพ์ (เช่น /do จะกลายเป็น /done) จึงลบออกและยังไม่ได้ส่ง ส่งชื่อคำสั่งให้เต็มอีกครั้ง"
+)
+
 func errNotSubmitted() error {
 	return &APIError{statusShown, "AIAGENT_NOT_SUBMITTED", "พิมพ์ข้อความแล้วแต่ agent ยังไม่รับ — ข้อความอาจค้างในช่องพิมพ์ของ agent ลองกดส่งข้อความเดิมอีกครั้ง"}
 }
@@ -408,6 +415,12 @@ func errNotSubmitted() error {
 // errNotSubmittedFor is errNotSubmitted, or, when the box held other text and
 // was cleared, the error that says so: nothing is left to resend by hand.
 func errNotSubmittedFor(e *ErrNotSubmitted) error {
+	if e != nil && e.Cleared && e.Slash == slashAmbiguous {
+		return &APIError{statusShown, "AIAGENT_SLASH_AMBIGUOUS", msgSlashAmbiguous}
+	}
+	if e != nil && e.Cleared && e.Slash != "" {
+		return &APIError{statusShown, "AIAGENT_SLASH_UNCONFIRMED", msgSlashUnconfirmed}
+	}
 	if e != nil && e.Cleared {
 		return &APIError{statusShown, "AIAGENT_NOT_SUBMITTED", "ข้อความในช่องพิมพ์ของ agent ไม่ครบหรือไม่ตรงกับที่ส่ง จึงลบออกและยังไม่ได้ส่ง ลองส่งข้อความเดิมอีกครั้ง"}
 	}
