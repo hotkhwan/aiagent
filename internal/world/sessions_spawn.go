@@ -45,6 +45,12 @@ type CreateSessionRequest struct {
 	Name      string `json:"name"`
 	Worktree  *bool  `json:"worktree"` // nil defaults to true
 	Prompt    string `json:"prompt"`
+	// WorkspaceType is "" or "local" (Workspace names a folder) or "remote"
+	// (the room's remote workspace, remotews.go).
+	WorkspaceType string `json:"workspaceType,omitempty"`
+	// Remote is the validated target of a remote session; set by the room's
+	// handler from the main service's headers, never read from JSON.
+	Remote *RemoteWorkspace `json:"-"`
 	// Role identifies whether the session is being started for the admin
 	// ("admin", default) or for a user/room ("user"). Never read from JSON.
 	Role string `json:"-"`
@@ -73,6 +79,8 @@ type CreateSessionResult struct {
 	// who opened it (userrules.go); absent when not known
 	CreatedBy     string `json:"createdBy,omitempty"`
 	CreatedByRole string `json:"createdByRole,omitempty"`
+	// the remote workspace it works on, when it has one
+	RemoteWorkspace *RemoteWorkspace `json:"remoteWorkspace,omitempty"`
 }
 
 // createSessionAnswer is POST /sessions' answer: CommandSID names the session
@@ -97,6 +105,8 @@ type managedSession struct {
 	// who opened it; empty for one made before v1.29.0
 	CreatedBy     string `json:"createdBy,omitempty"`
 	CreatedByRole string `json:"createdByRole,omitempty"`
+	// the remote workspace it works on over ssh (remotews.go)
+	RemoteWorkspace *RemoteWorkspace `json:"remoteWorkspace,omitempty"`
 }
 
 func normalizeSpawnProvider(p string) (string, bool) {
@@ -340,6 +350,18 @@ func (c *Collector) createSession(ctx context.Context, req CreateSessionRequest)
 	if !ok {
 		return CreateSessionResult{}, ErrBadRequest("provider ต้องเป็น claude, codex หรือ agy")
 	}
+	switch req.WorkspaceType {
+	case "", "local":
+	case "remote":
+		// the launch folder is the room's own default; the target is only
+		// ever told to the agent (remotews.go)
+		if req.Remote == nil {
+			return CreateSessionResult{}, ErrBadRequest("ห้องนี้ไม่มี remote workspace")
+		}
+		req.Workspace = ""
+	default:
+		return CreateSessionResult{}, ErrBadRequest("workspaceType ต้องเป็น local หรือ remote")
+	}
 	w, err := c.resolveSpawnWorkspace(strings.TrimSpace(req.Workspace), prov)
 	if err != nil {
 		return CreateSessionResult{}, err
@@ -370,7 +392,7 @@ func (c *Collector) createSession(ctx context.Context, req CreateSessionRequest)
 			return CreateSessionResult{}, err
 		}
 	}
-	bin, args := c.spawnArgvForRole(prov, display, prompt, model, req.Role)
+	bin, args := c.spawnArgvRemote(prov, display, prompt, model, req.Role, req.Remote)
 	if !c.cliInstalled(bin) {
 		return CreateSessionResult{}, ErrConflict("ไม่พบ CLI ของ " + prov + " (" + bin + ") บนเครื่องนี้")
 	}
@@ -390,7 +412,7 @@ func (c *Collector) createSession(ctx context.Context, req CreateSessionRequest)
 	slug := makeSlug(display, prov)
 	workDir := w.dir
 	branch := ""
-	useWorktree := req.Worktree == nil || *req.Worktree
+	useWorktree := (req.Worktree == nil || *req.Worktree) && req.Remote == nil
 	if useWorktree {
 		wtDir, br, werr := c.createWorktree(ctx, w.dir, slug)
 		if werr != nil {
@@ -449,6 +471,8 @@ func (c *Collector) createSession(ctx context.Context, req CreateSessionRequest)
 
 		CreatedBy:     req.CreatedBy,
 		CreatedByRole: req.CreatedByRole,
+
+		RemoteWorkspace: req.Remote,
 	}
 	all = append(all, rec)
 	_ = c.saveManaged(all)
@@ -468,6 +492,8 @@ func (c *Collector) createSession(ctx context.Context, req CreateSessionRequest)
 
 		CreatedBy:     rec.CreatedBy,
 		CreatedByRole: rec.CreatedByRole,
+
+		RemoteWorkspace: rec.RemoteWorkspace,
 	}, nil
 }
 
@@ -522,6 +548,14 @@ func (c *Collector) spawnArgvModel(provider, name, prompt, model string) (string
 }
 
 func (c *Collector) spawnArgvForRole(provider, name, prompt, model, role string) (string, []string) {
+	return c.spawnArgvRemote(provider, name, prompt, model, role, nil)
+}
+
+// spawnArgvRemote is spawnArgvForRole for a session that works on a remote
+// workspace: the fixed block (remotews.go) goes to the CLI with the room's
+// rules, after them. Antigravity has no instruction slot, so its block leads
+// the first prompt.
+func (c *Collector) spawnArgvRemote(provider, name, prompt, model, role string, rw *RemoteWorkspace) (string, []string) {
 	model = strings.TrimSpace(model)
 	switch provider {
 	case "claude":
@@ -542,6 +576,9 @@ func (c *Collector) spawnArgvForRole(provider, name, prompt, model, role string)
 		// the room's rules, in the system prompt from a file the room cannot change
 		if f := c.roomRulesFile(); f != "" {
 			args = append(args, "--append-system-prompt-file", f)
+		}
+		if rw != nil {
+			args = append(args, "--append-system-prompt", remoteInstructionBlock(*rw))
 		}
 		if prompt != "" {
 			args = append(args, prompt)
@@ -580,7 +617,11 @@ func (c *Collector) spawnArgvForRole(provider, name, prompt, model, role string)
 		}
 		// the room's rules, then the shared skills index and base rules, as
 		// developer instructions, above any AGENTS.md
-		if text := c.roomInstructions(); text != "" {
+		text := c.roomInstructions()
+		if rw != nil {
+			text = strings.TrimSpace(text + "\n\n" + remoteInstructionBlock(*rw))
+		}
+		if text != "" {
 			args = append(args, "-c", "developer_instructions="+tomlString(text))
 		}
 		if prompt != "" {
@@ -607,6 +648,9 @@ func (c *Collector) spawnArgvForRole(provider, name, prompt, model, role string)
 			} else {
 				args = append(args, "--model", m)
 			}
+		}
+		if rw != nil {
+			prompt = strings.TrimSpace(remoteInstructionBlock(*rw) + "\n\n" + prompt)
 		}
 		if prompt != "" {
 			args = append(args, "-i", prompt)
@@ -684,7 +728,7 @@ func managedAlive(tm tmuxState, name string) bool {
 // endedManaged describes a spawned session that no longer runs its agent.
 func (c *Collector) endedManaged(ctx context.Context, tm tmuxState, m managedSession) EndedSession {
 	e := EndedSession{
-		CreatedBy: m.CreatedBy, CreatedByRole: m.CreatedByRole,
+		CreatedBy: m.CreatedBy, CreatedByRole: m.CreatedByRole, RemoteWorkspace: m.RemoteWorkspace,
 		SessionID: m.ID, DisplayName: m.DisplayName, Provider: m.Provider, Model: m.Model,
 		Workspace: m.Workspace, WorkDir: m.WorkDir, Branch: m.Branch, TmuxSession: m.TmuxSession,
 	}
@@ -793,6 +837,7 @@ func (c *Collector) mergeManaged(ctx context.Context, sessions []Session, tm tmu
 			matched = true
 			ss.managedTmux = m.TmuxSession
 			ss.CreatedBy, ss.CreatedByRole = m.CreatedBy, m.CreatedByRole
+			ss.RemoteWorkspace = m.RemoteWorkspace
 			if ss.Workspace == "" {
 				ss.Workspace = m.Workspace
 			}
@@ -834,6 +879,8 @@ func (c *Collector) mergeManaged(ctx context.Context, sessions []Session, tm tmu
 
 			CreatedBy:     m.CreatedBy,
 			CreatedByRole: m.CreatedByRole,
+
+			RemoteWorkspace: m.RemoteWorkspace,
 		}
 		if !m.CreatedAt.IsZero() {
 			t := m.CreatedAt
