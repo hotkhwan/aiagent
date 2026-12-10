@@ -417,6 +417,8 @@ var EN = {
   'ตรวจทีละข้อในหน้า (ผ่าน / ต้องแก้ไข) แล้วกดยืนยันผลตรวจ': 'Judge each section in the page (pass / needs changes), then confirm',
   'ยืนยันผลตรวจ': 'Confirm review',
   'ยืนยันผลตรวจแล้ว': 'Review confirmed',
+  'ไปที่ข้อนี้ในหน้า': 'Go to this item in the page',
+  'ข้อนี้': 'This item',
   'ข้อความรอส่ง': 'Message waiting to send',
   'ยังไม่ได้ยืนยันผลตรวจ — ตรวจทุกข้อในหน้าแล้วกดยืนยัน': 'Not confirmed yet — judge every section in the page, then confirm',
   'แก้ผลข้อไหน ข้อความรอส่งจะอัปเดตให้เอง': 'Changing any verdict updates the message waiting to send',
