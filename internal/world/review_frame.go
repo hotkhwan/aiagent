@@ -28,7 +28,7 @@ const reviewFrameScript = `(function () {
   });
   function report() {
     window.parent.postMessage({ aiagentReview: true, items: state.map(function (s) {
-      return { title: s.title, verdict: s.verdict, note: s.note };
+      return { title: s.title, verdict: s.verdict, note: s.verdict === 'revise' ? s.note : '' };
     }) }, '*');
   }
   function button(label, cls) {
@@ -62,8 +62,8 @@ const reviewFrameScript = `(function () {
     paint();
     s.paint = paint;
     s.area = area;
-    ok.addEventListener('click', function () { s.verdict = 'approve'; paint(); report(); });
-    fix.addEventListener('click', function () { s.verdict = 'revise'; paint(); report(); area.focus(); });
+    ok.addEventListener('click', function () { s.verdict = s.verdict === 'approve' ? '' : 'approve'; paint(); report(); });
+    fix.addEventListener('click', function () { s.verdict = s.verdict === 'revise' ? '' : 'revise'; paint(); report(); if (s.verdict === 'revise') area.focus(); });
     area.addEventListener('input', function () { s.note = area.value; report(); });
     bar.appendChild(ok);
     bar.appendChild(fix);
@@ -183,13 +183,35 @@ const (
 
 const maliStack = "'Mali','IBM Plex Sans Thai','Noto Sans Thai',system-ui,sans-serif"
 
-// verdictCSS styles the pass / needs-fix buttons like the product's pills.
-const verdictCSS = `button.aiagent-verdict{font:600 14px/1.2 ` + maliStack + `;min-height:40px;padding:0 18px;border:1px solid #B8BED6;border-radius:999px;background:transparent;color:#0E1324;cursor:pointer;transition:background .12s,border-color .12s}` +
-	`button.aiagent-verdict:hover{border-color:#0E1324;background:rgba(14,19,36,.06)}` +
-	`button.aiagent-verdict:focus-visible{outline:2px solid #00DC82;outline-offset:2px}` +
-	`button.aiagent-verdict.ok[aria-pressed=true]{background:#00DC82;border-color:#00DC82;color:#04281A}` +
-	`button.aiagent-verdict.fix[aria-pressed=true]{background:#F5B84B;border-color:#F5B84B;color:#3A2400}` +
-	`@media (min-width:700px){button.aiagent-verdict{min-height:36px}}`
+// verdictCSS styles the pass / needs-fix buttons: soft before they are
+// chosen, solid (and a mark, not colour alone) once chosen.
+const verdictCSS = `button.aiagent-verdict{font:600 15px/1.2 ` + maliStack + `;min-height:44px;min-width:120px;padding:0 20px;border-radius:999px;cursor:pointer}` +
+	`button.aiagent-verdict.ok{background:#E3F6EA;color:#14532D;border:1px solid #86D3A3}` +
+	`button.aiagent-verdict.fix{background:#FFEBD1;color:#7A3E00;border:1px solid #F2B36B}` +
+	`button.aiagent-verdict.ok:hover{background:#CFEFDB}button.aiagent-verdict.fix:hover{background:#FFDFB5}` +
+	`button.aiagent-verdict:focus-visible{outline:3px solid #2563EB;outline-offset:2px}` +
+	`button.aiagent-verdict.ok[aria-pressed=true]{background:#15803D;border-color:#15803D;color:#fff}` +
+	`button.aiagent-verdict.fix[aria-pressed=true]{background:#B45309;border-color:#B45309;color:#fff}` +
+	`button.aiagent-verdict.ok[aria-pressed=true]::before{content:'\2713\00a0'}` +
+	`button.aiagent-verdict.fix[aria-pressed=true]::before{content:'\270E\00a0'}`
+
+// pageCSS is the reading base: size, spacing, headings, links, quotes, code
+// and tables that scroll sideways instead of widening the page. Element
+// selectors only, so any rule of the agent's own wins.
+const pageCSS = `body{max-width:72ch;margin:0 auto;padding:16px;box-sizing:border-box;font-size:17px;line-height:1.7;color:#1B1F2E;overflow-wrap:break-word}` +
+	`p,ul,ol,dl,blockquote,pre,table{margin:.8em 0}li{margin:.35em 0}ul,ol{padding-left:1.4em}` +
+	`h1{font-size:1.6em;line-height:1.3;margin:.8em 0 .5em}` +
+	`h2{font-size:1.3em;line-height:1.35;margin:1.6em 0 .6em;padding-bottom:.3em;border-bottom:1px solid #D9DDEA}` +
+	`h3{font-size:1.1em;line-height:1.4;margin:1.3em 0 .4em}` +
+	`strong,b{font-weight:700}em,i{font-style:italic}` +
+	`a{color:#0B6B4A;text-decoration:underline;text-underline-offset:2px}` +
+	`blockquote{border-left:4px solid #00B86B;padding:.2em 1em;background:#F4F7F5;color:#2B3245}` +
+	`code{background:#EEF1F8;padding:.1em .4em;border-radius:6px;font-size:.9em}` +
+	`pre{padding:12px 14px;border-radius:10px;background:#F2F4FA;overflow-x:auto;line-height:1.5;font-size:.9em}pre code{background:none;padding:0}` +
+	`img,video{max-width:100%;height:auto}` +
+	`table{display:block;overflow-x:auto;max-width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}` +
+	`th,td{border:1px solid #D9DDEA;padding:8px 10px;text-align:left;vertical-align:top}` +
+	`th{font-weight:700;background:#E8ECF6}tr:nth-child(even) td{background:#F7F8FC}`
 
 // maliStyle is the base style of every review page: the product's Mali font
 // (embedded as data: URLs, the only font source the frame's CSP allows) as the
@@ -209,7 +231,7 @@ var maliStyle = sync.OnceValue(func() []byte {
 				base64.StdEncoding.EncodeToString(f) + ") format('woff2');unicode-range:" + sub.rng + "}")
 		}
 	}
-	b.WriteString("html{font-family:" + maliStack + ";font-synthesis:style}button,input,select,textarea,option{font:inherit}html,body,body :not(pre):not(code):not(kbd):not(samp):not(pre *):not(code *):not(kbd *):not(samp *){font-family:" + maliStack + " !important}" + verdictCSS + "</style>")
+	b.WriteString("html{font-family:" + maliStack + ";font-synthesis:style}button,input,select,textarea,option{font:inherit}html,body,body :not(pre):not(code):not(kbd):not(samp):not(pre *):not(code *):not(kbd *):not(samp *){font-family:" + maliStack + " !important}" + pageCSS + verdictCSS + "</style>")
 	return b.Bytes()
 })
 
