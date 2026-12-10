@@ -4331,6 +4331,25 @@ function sentToSession (r) {
   look()
 }
 
+// reviewCard is one item of the review window's list: a real button inside the
+// card, so Enter and Space work and the focus shows; pressing it asks the
+// framed page to scroll to that item's section. The current item says so in
+// words too (revHere), not by colour alone.
+function reviewCard (it, i, cur, pick) {
+  return h('li', { class: 'revCheck ' + (it.verdict || 'todo') + (cur ? ' cur' : '') },
+    h('button', { type: 'button', class: 'revCheckBtn', 'aria-current': cur ? 'true' : null, title: tr('ไปที่ข้อนี้ในหน้า'), onclick: () => pick(i) },
+      h('b', null, (i + 1) + '. ' + it.title),
+      h('span', null, it.verdict === 'approve' ? '✅ ' + tr('ผ่าน') : it.verdict === 'revise' ? '✏️ ' + tr('ต้องแก้ไข') : tr('ยังไม่ตรวจ')),
+      h('span', { class: 'revHere', hidden: cur ? null : '' }, '📍 ' + tr('ข้อนี้')),
+      it.verdict === 'revise' && it.note ? h('small', null, it.note) : null))
+}
+// reviewFocusOf: the item a message from the framed page names as the one a
+// verdict was just pressed in, or -1. The page is sandboxed and untrusted:
+// only a whole number that names an item counts.
+function reviewFocusOf (data, n) {
+  const f = data ? data.focus : undefined
+  return typeof f === 'number' && Number.isInteger(f) && f >= 0 && f < n ? f : -1
+}
 async function openReview (id) {
   const r = (st.reviews || []).find(x => x.id === id)
   if (!r) return
@@ -4517,15 +4536,42 @@ async function openReview (id) {
     legacyBox.hidden = list
     note.placeholder = list ? tr('หมายเหตุรวมถึงผู้ทำงาน (ไม่บังคับ)') : tr('หมายเหตุ / สิ่งที่ต้องแก้ (ถ้าขอแก้ต้องใส่)')
     if (!list) return
-    checks.replaceChildren(...items.map((it, i) => h('li', { class: 'revCheck ' + (it.verdict || 'todo') },
-      h('b', null, (i + 1) + '. ' + it.title),
-      h('span', null, it.verdict === 'approve' ? '✅ ' + tr('ผ่าน') : it.verdict === 'revise' ? '✏️ ' + tr('ต้องแก้ไข') : tr('ยังไม่ตรวจ')),
-      it.verdict === 'revise' && it.note ? h('small', null, it.note) : null)))
+    checks.replaceChildren(...items.map((it, i) => reviewCard(it, i, i === cur, jumpTo)))
     const judged = items.every(it => it.verdict)
     confirmBtn.disabled = !judged || !open || confirmed
     confirmBtn.textContent = confirmed ? tr('ยืนยันผลตรวจแล้ว') : tr('ยืนยันผลตรวจ')
     sendBtn.disabled = !canSend || !ready || busy || picsBusy()
     copyBtn.disabled = !open || !ready || busy || picsBusy()
+  }
+  // Jump: pressing a card scrolls the framed page to that item's section (the
+  // frame does it: it is sandboxed, only a message reaches it). Where the
+  // layout stacks, the frame is above the list, so it is brought into view
+  // first. The card is marked current in place, so its focus is kept.
+  let cur = -1
+  const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const stacked = () => window.matchMedia('(max-width: 900px)').matches
+  const markCur = i => {
+    cur = i
+    ;[...checks.children].forEach((li, k) => {
+      li.classList.toggle('cur', k === i)
+      const here = li.querySelector('.revHere')
+      if (here) here.hidden = k !== i
+      const b = li.querySelector('.revCheckBtn')
+      if (b) { if (k === i) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current') }
+    })
+  }
+  const jumpTo = i => {
+    markCur(i)
+    if ($('reviewFrame').hidden) $('rvTabPage').click()
+    if (stacked()) $('reviewFrame').scrollIntoView({ behavior: calm() ? 'auto' : 'smooth', block: 'start' })
+    const w = $('reviewFrame').contentWindow
+    if (w) w.postMessage({ aiagentReviewJump: i }, '*')
+  }
+  // the other way: a verdict pressed in the page shows its card as current
+  // and, where the list sits beside the page, brings it into view
+  const focusCard = i => {
+    markCur(i)
+    if (!stacked() && checks.children[i]) checks.children[i].scrollIntoView({ behavior: calm() ? 'auto' : 'smooth', block: 'nearest' })
   }
   const composeNow = async () => {
     timer = 0
@@ -4624,6 +4670,8 @@ async function openReview (id) {
     if (Array.isArray(draft) && draft.some(it => it && it.verdict)) e.source.postMessage({ aiagentReviewRestore: true, items: draft }, '*')
     else if (open) saveDraft(items)
     paint()
+    const at = reviewFocusOf(e.data, items.length)
+    if (at >= 0) focusCard(at)
     if (confirmed) later()
   }
   window.addEventListener('message', st.reviewMsg)

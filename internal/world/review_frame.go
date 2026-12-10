@@ -26,10 +26,14 @@ const reviewFrameScript = `(function () {
     var title = (label || (heading ? heading.textContent : '') || ('ข้อ ' + (i + 1))).replace(/\s+/g, ' ').trim();
     return { el: el, title: title, verdict: '', note: '' };
   });
-  function report() {
-    window.parent.postMessage({ aiagentReview: true, items: state.map(function (s) {
+  // focus: the section a verdict was just pressed in, so the parent can show
+  // its card as the current item (a restore or a re-ask reports none)
+  function report(focus) {
+    var m = { aiagentReview: true, items: state.map(function (s) {
       return { title: s.title, verdict: s.verdict, note: s.verdict === 'revise' ? s.note : '' };
-    }) }, '*');
+    }) };
+    if (typeof focus === 'number') m.focus = focus;
+    window.parent.postMessage(m, '*');
   }
   function button(label, cls) {
     var b = document.createElement('button');
@@ -38,7 +42,7 @@ const reviewFrameScript = `(function () {
     b.className = 'aiagent-verdict ' + cls;
     return b;
   }
-  state.forEach(function (s) {
+  state.forEach(function (s, idx) {
     var bar = document.createElement('div');
     bar.setAttribute('style', 'margin:12px 0;padding:10px 12px;border-radius:12px;background:#FFF4DC;color:#513622;font:15px/1.4 system-ui,sans-serif;display:flex;flex-wrap:wrap;gap:10px;align-items:center');
     var ok = button('ผ่าน', 'ok');
@@ -62,19 +66,64 @@ const reviewFrameScript = `(function () {
     paint();
     s.paint = paint;
     s.area = area;
-    ok.addEventListener('click', function () { s.verdict = s.verdict === 'approve' ? '' : 'approve'; paint(); report(); });
-    fix.addEventListener('click', function () { s.verdict = s.verdict === 'revise' ? '' : 'revise'; paint(); report(); if (s.verdict === 'revise') area.focus(); });
+    ok.addEventListener('click', function () { s.verdict = s.verdict === 'approve' ? '' : 'approve'; paint(); report(idx); });
+    fix.addEventListener('click', function () { s.verdict = s.verdict === 'revise' ? '' : 'revise'; paint(); report(idx); if (s.verdict === 'revise') area.focus(); });
     area.addEventListener('input', function () { s.note = area.value; report(); });
     bar.appendChild(ok);
     bar.appendChild(fix);
     bar.appendChild(area);
+    s.bar = bar;
     if (marked.length) s.el.insertBefore(bar, s.el.firstChild);
     else s.el.parentNode.insertBefore(bar, s.el.nextSibling);
   });
   // one restore per load: a draft that matches nothing reports the page
   // unjudged again, and the parent would answer that with the draft again
   var restored = false;
+  // Jump: the parent's list asks for the Nth section. Only the parent window
+  // may ask, and only with a whole number that names a section. The section
+  // (its heading and its verdict bar) is scrolled to the middle of the view,
+  // or its top when it is taller, and marked for 1.2 s: an outline and a
+  // small "here" note, so it is not colour alone.
+  var unmark = null;
+  function mark(s) {
+    if (unmark) unmark();
+    var targets = marked.length ? [s.el] : [s.el, s.bar];
+    var undo = targets.map(function (el) { return [el, el.style.outline, el.style.outlineOffset]; });
+    targets.forEach(function (el) { el.style.outline = '3px solid #2563EB'; el.style.outlineOffset = '3px'; });
+    var note = document.createElement('span');
+    note.textContent = '\ud83d\udccd ตรงนี้';
+    note.setAttribute('style', 'margin-left:auto;padding:2px 10px;border-radius:999px;background:#2563EB;color:#fff;font:600 14px/1.4 system-ui,sans-serif');
+    s.bar.appendChild(note);
+    var done = false;
+    unmark = function () {
+      if (done) return;
+      done = true;
+      undo.forEach(function (u) { u[0].style.outline = u[1]; u[0].style.outlineOffset = u[2]; });
+      if (note.remove) note.remove();
+      unmark = null;
+    };
+    setTimeout(unmark, 1200);
+  }
+  function jump(i) {
+    var s = state[i];
+    var reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    var a = s.el.getBoundingClientRect ? s.el.getBoundingClientRect() : null;
+    var b = s.bar.getBoundingClientRect ? s.bar.getBoundingClientRect() : null;
+    if (a && b && window.scrollTo) {
+      var top = Math.min(a.top, b.top), height = Math.max(a.bottom, b.bottom) - top;
+      var y = top + (window.pageYOffset || 0) - Math.max(16, ((window.innerHeight || 0) - height) / 2);
+      window.scrollTo({ top: Math.max(0, y), behavior: reduce ? 'auto' : 'smooth' });
+    } else if (s.el.scrollIntoView) {
+      s.el.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
+    }
+    mark(s);
+  }
   window.addEventListener('message', function (e) {
+    if (e.source === window.parent && e.data && typeof e.data.aiagentReviewJump === 'number') {
+      var n = e.data.aiagentReviewJump;
+      if (Number.isInteger(n) && n >= 0 && n < state.length) jump(n);
+      return;
+    }
     // the app hooks in after the first report went out: it asks again
     if (e.data && e.data.aiagentReviewAsk === true) { report(); return; }
     if (restored || e.source !== window.parent || !e.data || e.data.aiagentReviewRestore !== true || !Array.isArray(e.data.items)) return;
