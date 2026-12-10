@@ -612,32 +612,85 @@ function render () {
   followTick()
 }
 
-// One badge for every plan, so the header stays short: the worst state and the
-// highest share used. The rows are behind a click.
+// The header's quota chips: one per CLI with an actual reading (Claude, Codex,
+// Gemini), the higher of its 5-hour and 7-day share used. The colour follows the
+// token-budget thresholds (internal/world/quotafeed.go budgetMode): careful from
+// 70% of 5h or 75% of 7d, tight from 85% / 88%, and 95% reads as tight too.
+const QUOTA_CLI = { anthropic: 'claude', openai: 'codex', google: 'agy' }
+const QUOTA_CLI_ORDER = ['anthropic', 'openai', 'google']
+const quotaCliName = { claude: 'Claude', codex: 'Codex', agy: 'Gemini' }
+const quotaCliShort = { claude: 'Cl', codex: 'Cx', agy: 'Gm' }
+
+function quotaWindowKind (minutes) {
+  return minutes >= 1440 ? '7d' : '5h'
+}
+
+function quotaWindowLevel (pct, kind) {
+  if (pct >= 95 || pct >= (kind === '7d' ? 88 : 85)) return 'tight'
+  if (pct >= (kind === '7d' ? 75 : 70)) return 'careful'
+  return 'normal'
+}
+
+// quotaCliChips: [{ cli, providerId, pct, level, windows: [{ label, pct, level, resetsAt }] }],
+// in the order claude, codex, agy. Only readings with confidence "actual" count.
+function quotaCliChips (quotas) {
+  const rank = { normal: 0, careful: 1, tight: 2 }
+  const out = []
+  for (const pid of QUOTA_CLI_ORDER) {
+    const ws = (quotas || []).filter(q => q && q.providerId === pid && q.confidence === 'actual' && q.usedPercent != null)
+      .map(q => {
+        const label = quotaWindowKind(q.windowMinutes || 0)
+        const pct = Math.round(q.usedPercent)
+        return { label, pct, level: quotaWindowLevel(pct, label), resetsAt: q.resetsAt || '', minutes: q.windowMinutes || 0 }
+      })
+      .sort((a, b) => a.minutes - b.minutes)
+    if (!ws.length) continue
+    out.push({
+      cli: QUOTA_CLI[pid],
+      providerId: pid,
+      pct: Math.max(...ws.map(w => w.pct)),
+      level: ws.reduce((l, w) => rank[w.level] > rank[l] ? w.level : l, 'normal'),
+      windows: ws.map(w => ({ label: w.label, pct: w.pct, level: w.level, resetsAt: w.resetsAt }))
+    })
+  }
+  return out
+}
+
+function quotaResetText (iso) {
+  return iso ? new Date(iso).toLocaleString(localeTag(), { dateStyle: 'short', timeStyle: 'short' }) : ''
+}
+
+// One chip per CLI so the header says which plan is running low; the rows with
+// both windows and their reset times are behind a click (and in the tooltip).
+// On a narrow header the chips collapse into one summary chip (CSS).
 function renderEnergy () {
   const box = $('energy')
-  const order = ['normal', 'eco', 'critical', 'reserve']
   const byProv = {}
   for (const q of st.snap.quotas) (byProv[q.providerId] = byProv[q.providerId] || []).push(q)
-  const actual = st.snap.quotas.filter(q => q.confidence === 'actual')
-  const worst = actual.reduce((a, q) => order.indexOf(q.mode) > order.indexOf(a) ? q.mode : a, actual.length ? 'normal' : 'guarded')
-  const top = actual.length ? Math.round(Math.max(...actual.map(q => q.usedPercent))) : null
+  const chips = quotaCliChips(st.snap.quotas)
+  const rank = { normal: 0, careful: 1, tight: 2 }
+  const worst = chips.reduce((l, c) => rank[c.level] > rank[l] ? c.level : l, chips.length ? 'normal' : 'guarded')
+  const top = chips.length ? Math.max(...chips.map(c => c.pct)) : null
   const rows = ['anthropic', 'openai'].filter(x => byProv[x]).concat(Object.keys(byProv).filter(x => x !== 'anthropic' && x !== 'openai')).map(pid =>
     h('div', { class: 'qRow' }, h('b', null, providerName[pid] || pid),
       ...byProv[pid].map(q => h('span', { class: 'pill ' + (q.confidence === 'actual' ? q.mode : 'guarded'), title: q.source }, h('i'),
         (q.windowMinutes ? windowName(q.windowMinutes) + ' ' : '') + (q.confidence === 'actual' ? Math.round(q.usedPercent) + '%' : q.confidence === 'stale' ? tr('รีเซ็ตแล้ว') : tr('ไม่ทราบ')),
-        q.confidence === 'actual' && q.resetsAt ? h('small', null, tr(' · รีเซ็ต ') + new Date(q.resetsAt).toLocaleString(localeTag(), { dateStyle: 'short', timeStyle: 'short' })) : null))))
+        q.confidence === 'actual' && q.resetsAt ? h('small', null, tr(' · รีเซ็ต ') + quotaResetText(q.resetsAt)) : null))))
   const open = box.classList.contains('open')
   const pop = h('div', { class: 'qPop' }, ...rows, h('p', { class: 'note' }, tr('ตัวเลขคือส่วนที่ใช้ไป ป้ายแสดงค่าที่สูงสุด')))
   pop.hidden = !open
-  // fixed, placed under the badge: the header clips what overflows it
+  // fixed, placed under the chips: the header clips what overflows it
   const at = box.getBoundingClientRect()
   pop.style.top = Math.round(at.bottom + 8) + 'px'
   pop.style.right = Math.max(8, Math.round(window.innerWidth - at.right)) + 'px'
+  const toggle = e => { e.stopPropagation(); box.classList.toggle('open'); renderEnergy() }
+  const tip = c => (providerName[c.providerId] || c.cli) + ' · ' + c.windows.map(w => windowName(w.label === '7d' ? 10080 : 300) + ' ' + w.pct + '%' + (w.resetsAt ? tr(' · รีเซ็ต ') + quotaResetText(w.resetsAt) : '')).join(' | ')
   box.replaceChildren(
-    h('button', { type: 'button', class: 'pill qBadge ' + worst, 'aria-expanded': String(open), title: tr('ดู quota ของแต่ละเจ้า'), onclick: e => { e.stopPropagation(); box.classList.toggle('open'); renderEnergy() } },
-      h('i'), 'Quota ' + (top == null ? tr('ไม่ทราบ') : top + '%')),
-    tokenChipNode(),
+    ...chips.map(c => h('button', { type: 'button', class: 'pill qBadge qCli ' + c.level, 'aria-expanded': String(open), title: tip(c), onclick: toggle },
+      icon('quota-s'), h('span', { class: 'qName' }, quotaCliName[c.cli]), h('span', { class: 'qInit' }, quotaCliShort[c.cli]), h('b', null, c.pct + '%'))),
+    h('button', { type: 'button', class: 'pill qBadge qSum ' + worst + (chips.length ? '' : ' only'), 'aria-expanded': String(open), title: tr('ดู quota ของแต่ละเจ้า'), onclick: toggle },
+      icon('quota-s'), h('span', { class: 'qName' }, 'Quota '), h('b', null, top == null ? tr('ไม่ทราบ') : top + '%')),
+    ...[tokenChipNode()].filter(Boolean),
     pop)
   pollTokenChip()
 }

@@ -3,6 +3,11 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.32.4 (2026-12-10)
+
+- fix(web): the quota is back in the header as one chip per CLI (owner, 2026-12-10). The redesign kept a single "Quota NN%" badge that showed only the highest figure of all plans; now Claude, Codex and Gemini each get a small chip with the 18px quota icon and the higher of their 5-hour and 7-day share used. Colours follow the token-budget thresholds of `quotafeed.go`: normal, careful from 70% of 5h or 75% of 7d, tight from 85% / 88% (95% and over also reads as tight). The tooltip of a chip and the popover behind a click give the 5-hour and 7-day figures with their reset times. Same data as before: `GET /snapshot` quotas, polled with the snapshot. Under 700px the chips collapse into one icon-and-percent chip (and the token chip hides) so the header never overflows at 390px; under 1600px the chips carry two letters (Cl, Cx, Gm) and the machine name goes. The token chip no longer prints "null" before its first reading.
+- note: the phone app (aiagentMobile) has never had a quota readout; nothing was dropped there, and this release changes the web only.
+
 ## v1.32.3 (2026-12-10)
 
 - fix(web,app): review pages are easier to read. The base style (still before the agent's CSS; only the Mali `font-family` is `!important`) sets 17px text at line-height 1.7, a 72ch centered column with 16px padding, a clear h1/h2/h3 hierarchy, readable links, quote bars, code chips, scrolling `pre`, and tables that scroll sideways (never widen the page) with tinted header and zebra rows.
