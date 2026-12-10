@@ -3,6 +3,11 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.32.7 (2026-12-10)
+
+- fix(rooms): before every Antigravity start (`packaging/agent-box.sh`, as the room user) `~/.gemini/antigravity-cli/settings.json` gets `"colorScheme": "dark"` when that key is absent, so the first-run colour step is answered ahead; the user's other keys (`permissions`, `trustedWorkspaces`) and any own colour choice are kept, the file is 0600 and written atomically, and a file that is not valid JSON is left alone. aiagent never writes a data-collection choice (Google keeps it with the account, and the default is opt-out). The data-collection page itself still needs one answer per new Google account (see docs/CONTEXT_STANDARD.md section 9).
+- packaging (hand-install on existing hosts): copy `packaging/agent-box.sh` to the host's copy; the next Antigravity start in each room seeds the file (no restart of the service needed).
+
 ## v1.32.6 (2026-12-10)
 
 - fix(push): a review's push names the agent that filed the page (its session's display name) and carries the page's title as the text, as every other kind does; before, the title was the name, so the lock screen showed the title where the agent's name belongs. The tiers, levels and coalescing are unchanged.

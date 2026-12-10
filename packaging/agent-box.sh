@@ -27,6 +27,50 @@ autoapprove_on() { [ "${AUTOAPPROVE:-$(head -c 1 "$aa_file" 2>/dev/null)}" != 0 
 # Commands run in agy's own sandbox, which has no network, without asking; one
 # that needs to leave it asks at the terminal, where only the admin answers.
 agyset='{"toolPermission":"proceed-in-sandbox"}'
+# agyseed:begin
+# A new Antigravity user's first start shows a first-run wizard (colour scheme,
+# then Google's data-collection page) that nobody answers in a room. Sign-in
+# comes first, the wizard after it, and the data-collection answer belongs to
+# the Google account (aicode UserSettings), not to a file here, so only the
+# colour scheme can be answered ahead of time: "colorScheme" in settings.json,
+# written only when the key is absent (never over the user's own choice), as
+# this user, mode 0600, atomically. Every other key stays as it is; a
+# settings.json that is not valid JSON is left alone (one line to stderr).
+# Data collection is never switched on here.
+agy_seed() {
+	local d="$HOME/.gemini/antigravity-cli"
+	command -v python3 >/dev/null 2>&1 || return 0
+	mkdir -p "$d" || return 0
+	python3 -I - "$d/settings.json" <<'PY' || true
+import json, os, sys
+p = sys.argv[1]
+try:
+    raw = open(p, "rb").read()
+except FileNotFoundError:
+    cur = {}
+except OSError:
+    sys.exit(0)
+else:
+    try:
+        cur = json.loads(raw.decode("utf-8-sig")) if raw.strip() else {}
+    except ValueError:
+        cur = None
+    if not isinstance(cur, dict):
+        sys.stderr.write("aiagent: %s is not a JSON object; left as it is\n" % p)
+        sys.exit(0)
+if "colorScheme" in cur:
+    sys.exit(0)
+cur["colorScheme"] = "dark"
+tmp = "%s.tmp.%d" % (p, os.getpid())
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w") as f:
+    json.dump(cur, f, indent=2)
+    f.write("\n")
+os.replace(tmp, p)
+PY
+	return 0
+}
+# agyseed:end
 run() {
 	case "$cli:$mode" in
 	codex:*)
@@ -38,8 +82,9 @@ run() {
 		if [ -n "$(find "$HOME/.codex/sessions" -name '*.jsonl' -print -quit 2>/dev/null)" ]; then exec codex resume --last --no-daemon "$@"; fi
 		exec codex --no-daemon "$@" ;;
 	agy:usage) exec agy -p /usage --output-format json ;;
-	agy:login) exec agy --sandbox --settings "$agyset" ;;
+	agy:login) agy_seed; exec agy --sandbox --settings "$agyset" ;;
 	agy:*)
+		agy_seed
 		agymode=()
 		autoapprove_on && agymode=(--mode accept-edits)
 		if ls "$HOME"/.gemini/antigravity-cli/conversations/* >/dev/null 2>&1; then exec agy --sandbox ${agymode[@]+"${agymode[@]}"} --settings "$agyset" --continue; fi
