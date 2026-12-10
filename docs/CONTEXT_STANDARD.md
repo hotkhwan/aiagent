@@ -295,5 +295,15 @@ Gaps left open, and why:
   are in `~/.claude/skills`, and `AGENTS.md` can point to them (admin's choice).
 - **Top and small tiers for Codex and Antigravity** stay unset until the admin
   picks a model; aiagent does not guess a model id.
+- **Antigravity first-run wizard (v1.32.7).** A new account's first `agy` start
+  shows a colour-scheme step and then Google's data-collection page; nobody
+  answers it in a room, and aiagent refuses to type into a question. The
+  launcher (`packaging/agent-box.sh`, `agy_seed`) writes `"colorScheme": "dark"`
+  into `~/.gemini/antigravity-cli/settings.json` only when that key is absent,
+  keeping every other key. The data-collection choice is the Google account's
+  own (stored by Google, not in a local file), so aiagent never turns it on and
+  cannot answer it ahead of time: the privacy-safe answer is opt-out
+  (uncheck the box, then Done). The user can change it later in `/config`.
+  Admins: no aiagent setting opts anyone into data collection.
 - **Codex cut at 12 KB.** The rules go in argv, so the shared text is cut at its
   end; the cut text names the full file.
