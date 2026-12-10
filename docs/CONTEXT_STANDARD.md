@@ -38,7 +38,7 @@ A skill is a procedure for one kind of task, read **on demand**.
   model ids: name the tier and point to the model list in aiagent.
 - Shipped skills live in `packaging/skills/`; a host's own in
   `~/.claude/skills`. Rooms get them through the room share.
-- Shipped list. Context: `lean-work`, `right-model`, `send-review`, `pm-base`.
+- Shipped list. Context: `lean-work`, `right-model`, `token-budget`, `send-review`, `pm-base`.
   Software work: `tdd-loop`, `diagnose-bug`, `self-review`, `security-check`,
   `safe-git`, `check-frontend`, `receiving-review`, `finish-branch`,
   `frontend-design`, `ux-ui`. Flow: `choose-flow`, `create-art-assets`. `tdd-loop` and `diagnose-bug` are adapted from
@@ -145,6 +145,17 @@ Three tiers per CLI. The admin sets them in settings ("Model tiers"); `GET
 - Each return is audited (`aiagent.modelRevert`) and shown on the session:
   "ปรับ model กลับเป็นค่าเริ่มต้น (X → Y)" (`modelRevert` on the session in
   the API: `from`, `to`, `at`, `applied` = `now` | `nextStart`).
+
+### Token budget feed
+
+The world service writes `/run/aiagent-room/quota.json` (world-readable, numbers
+only) every minute: per CLI, `fiveHour` and `sevenDay` (`usedPercent`,
+`resetsAt`), `observedAt`, and `budget` (`paceSevenDay`, `ahead`, `mode`).
+`mode` is one rule (`budgetMode` in `internal/world/quotafeed.go`): `stop` at
+5h or 7d use >= 95; `tight` at 5h >= 85, 7d >= 88 or 7d use ahead of the clock
+by >= 20 points; `careful` at 5h >= 70, 7d >= 75 or ahead >= 10; else
+`normal`; `unknown` when the reading is older than 30 minutes. The skill
+`token-budget` says what an agent does in each mode.
 
 ## 6. Subagents
 
