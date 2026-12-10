@@ -825,6 +825,12 @@ func (s *Service) audited(c fiber.Ctx, rpc string, params []string, fn func() (a
 		rec.Result, rec.Err = "error", err.Error()
 	}
 	m, _ := details.(fiber.Map)
+	if note, ok := m[auditNoteKey].(string); ok { // counts for the log, not for the client
+		delete(m, auditNoteKey)
+		if err == nil {
+			rec.Result = "ok " + note
+		}
+	}
 	if id, ok := m["runId"].(string); ok && id != "" {
 		rec.JobID = id
 	}
@@ -973,11 +979,11 @@ func (s *Service) handleCreateSession(c fiber.Ctx) error {
 	if s.Collector != nil && s.Collector.IsUserRoom {
 		body.CreatedByRole, body.CreatedBy = parseCreator(c.Get(creatorHeader))
 		if body.WorkspaceType == "remote" {
-			rw, err := remoteFromHeaders(c.Get(remoteHostHeader), c.Get(remotePathHeader))
+			rw, also, err := remoteFromHeaders(c.Get(remoteHostHeader), c.Get(remotePathHeader), c.Get(remoteLabelHeader), c.Get(remoteAlsoHeader))
 			if err != nil {
 				return s.fail(c, err)
 			}
-			body.Remote = rw
+			body.Remote, body.RemoteAlso = rw, also
 		}
 		if n, err := strconv.Atoi(c.Get(maxSessionsHeader)); err == nil && n > 0 {
 			body.MaxRunning = n

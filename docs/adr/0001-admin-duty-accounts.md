@@ -560,3 +560,26 @@ instead of one blob. `text` stays and works alone (backward compatible).
   The phone app needs: show `host:path` on a session row from
   `remoteWorkspace`, and, in its New session screen, send
   `workspaceType: "remote"` + `remote` instead of a workspace name.
+
+## Addendum (v1.32.12, 2026-12-10): several remote workspaces per room
+
+- A room has a list (at most 10) of `{host, path, label?}`. `GET
+  /rooms/:room/remote-workspaces` (and the old singular path) -> `room`,
+  `remoteWorkspaces` (list), `count`, and for old clients `remoteWorkspace`,
+  `host`, `path` (the first entry). `PUT .../remote-workspaces {entries:[...]}`
+  replaces the list (empty = none); `POST` adds one; `DELETE
+  .../remote-workspaces/:index` or `?host=&path=` removes one; `DELETE` clears
+  all. The old `PUT .../remote-workspace {host, path}` replaces the list with that
+  one entry. Admin and admin-duty only.
+- `POST /sessions` with `workspaceType: "remote"` sends `remote: {host, path,
+  index?}`; it must equal one stored entry exactly (400 otherwise). Answers and
+  sessions carry `remoteWorkspace`: the entry the session was opened with.
+- `GET /snapshot`: `remoteWorkspaces` (the viewed room's list, additive),
+  `remoteWorkspace` (its first entry, as before), `roomRemotes` is now room -> list
+  (admin only; it was room -> object).
+- The phone app needs (additive): read `remoteWorkspaces` (fall back to
+  `remoteWorkspace`) and `roomRemotes[room]` as a list or a single object;
+  list every entry first in New session, first preselected; send `remote:
+  {host, path, index}`; keep `remoteWorkspace` on a session row meaning the
+  session's chosen entry (show `label` if present).
+

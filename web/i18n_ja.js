@@ -1547,7 +1547,21 @@ var JA = {
   'Remote workspace (host · path)': 'Remote workspace (host · path)',
   'บันทึก remote': 'remote を保存',
   'ว่างทั้งคู่ = ไม่มี · agent ของห้องต่อ ssh ไปทำงานเอง ด้วย key ของผู้ใช้ เซิร์ฟเวอร์ไม่ได้ต่อ ssh เอง': '両方空 = なし。ルームの agent がユーザー自身の鍵で ssh 接続します。サーバーは接続しません。',
-  'agent จะเปิดในโฟลเดอร์ของห้องบนเครื่องนี้ แล้วต่อ ssh ไปทำงานบนเครื่องนั้นเอง (ไม่มี git worktree)': 'agent はこのマシンのルームのフォルダで起動し、ssh でそのマシンに接続して作業します (git worktree なし)。'
+  'agent จะเปิดในโฟลเดอร์ของห้องบนเครื่องนี้ แล้วต่อ ssh ไปทำงานบนเครื่องนั้นเอง (ไม่มี git worktree)': 'agent はこのマシンのルームのフォルダで起動し、ssh でそのマシンに接続して作業します (git worktree なし)。',
+  'remote ที่ตั้งไว้: ': '設定済み: ',
+  'ครบ 10 รายการแล้ว': '上限の10件に達しました',
+  'ซ้ำกับแถวก่อนหน้า (host และ path เดียวกัน)': '前の行と同じ host と path です',
+  'host ไม่ถูกต้อง: ใช้ A-Z a-z 0-9 . _ - ไม่เกิน 63 ตัว ขึ้นต้นด้วยตัวอักษรหรือตัวเลข': 'host が不正です。A-Z a-z 0-9 . _ - を 63 文字まで、先頭は英数字',
+  'path ไม่ถูกต้อง: ต้องขึ้นต้นด้วย / ใช้ A-Z a-z 0-9 . _ / @ + - ไม่เกิน 200 ตัว': 'path が不正です。/ で始め、A-Z a-z 0-9 . _ / @ + - を 200 文字まで',
+  'path ห้ามมี .. หรือ . หรือ //': 'path に .. や . や // は使えません',
+  'label ใช้ได้เฉพาะ A-Z a-z 0-9 เว้นวรรค . _ - ไม่เกิน 40 ตัว': 'label には A-Z a-z 0-9 空白 . _ - を 40 文字まで使えます',
+  'label (ไม่บังคับ)': 'label (任意)',
+  'ลบ remote นี้': 'この remote を削除',
+  '+ เพิ่ม remote': '+ remote を追加',
+  'บันทึก remotes': 'remote を保存',
+  'แก้แถวที่มีข้อความสีแดงก่อนบันทึก': '赤く表示された行を直してから保存してください',
+  'Remote workspaces (host · path · label)': 'Remote workspaces (host · path · label)',
+  'รายการว่าง = ไม่มี · agent ของห้องต่อ ssh ไปทำงานเอง ด้วย key ของผู้ใช้ เซิร์ฟเวอร์ไม่ได้ต่อ ssh เอง': '空のリスト = なし。ルームの agent がユーザー自身の鍵で ssh 接続します。サーバーは接続しません。'
 }
 
 var JA_PARTS = [
@@ -1625,5 +1639,13 @@ var JA_PARTS = [
   ['remote workspace ใช้ git worktree ไม่ได้', 'remote workspace では git worktree は使えません'],
   ['workspaceType ต้องเป็น local หรือ remote', 'workspaceType は local か remote にしてください'],
   ['workspaceType ต้องเป็นข้อความ', 'workspaceType は文字列にしてください'],
+  ['label ใช้ได้เฉพาะ A-Z a-z 0-9 เว้นวรรค . _ - ไม่เกิน 40 ตัว', 'label には A-Z a-z 0-9 空白 . _ - を 40 文字まで使えます'],
+  ['remote workspace ได้ไม่เกิน 10 รายการต่อห้อง', 'remote workspace は 1 ルームにつき最大 10 件です'],
+  ['รายการที่ ', '項目 '],
+  [' ซ้ำกับรายการก่อนหน้า (host และ path เดียวกัน)', ' は前の項目と重複しています (同じ host と path)'],
+  ['ต้องส่ง {"entries":[{host,path,label?}]}', '{"entries":[{host,path,label?}]} を送ってください'],
+  ['ไม่พบ remote workspace นี้ในห้อง', 'この remote workspace はルームにありません'],
+  ['index ต้องเป็นเลขลำดับตั้งแต่ 0', 'index は 0 から始まる位置です'],
+  ['ไม่มี remote workspace ลำดับนี้', 'この位置に remote workspace はありません'],
   ['ชื่อห้องไม่ถูกต้อง', 'ルーム名が正しくありません']
 ]

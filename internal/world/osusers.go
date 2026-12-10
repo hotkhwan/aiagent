@@ -160,9 +160,7 @@ func (s *Service) forward(c fiber.Ctx, name string) error {
 		b = s.withOthers(c, name, b)
 	}
 	if status == 200 && c.Method() == "GET" && path == "/snapshot" {
-		if rw, ok := s.remoteFor(name); ok {
-			b = withRemote(b, rw)
-		}
+		b = withRemote(b, s.remotesFor(name))
 	}
 	if status == 200 && c.Method() == "GET" && path == "/accounts" && s.externalRoom(name) {
 		b = lockedOwnAccounts(b)
