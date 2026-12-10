@@ -2141,7 +2141,10 @@ dialog.screenPop.devicesDlg { width: min(460px, calc(100vw - 32px)); max-width: 
 .gv .side { position: sticky; top: 8px; align-self: start }
 .gv .tocHead { font-size: 13px; color: var(--muted) }
 .gv h2 { color: var(--ink); font-size: 20px; margin: 0 0 6px }
-@media (max-width: 800px) { .gv { grid-template-columns: 1fr } .gv .side { position: static } }
+@media (max-width: 800px) { .gv { grid-template-columns: minmax(0, 1fr) } .gv .side { position: static } }
+.gv main { min-width: 0; overflow-wrap: anywhere }
+.gd table { table-layout: fixed }
+.gd pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--sky2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 12px }
 .gd h3 { display: flex; align-items: center; gap: 8px; font-size: 16px; margin: 18px 0 6px; color: #A8F0C8; scroll-margin-top: 12px }
 .gd h3 .ic { width: 18px; height: 18px }
 .gd p, .gd li { font-size: 14px; line-height: 1.65 }

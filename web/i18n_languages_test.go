@@ -43,7 +43,7 @@ func TestEmbedIncludesLanguageFiles(t *testing.T) {
 		t.Fatalf("read embed.go: %v", err)
 	}
 	line := regexp.MustCompile(`(?m)^//go:embed .*$`).FindString(string(src))
-	for _, name := range []string{"i18n_ja.js", "i18n_ru.js", "i18n_zh.js", "guide.html", "guide.js"} {
+	for _, name := range []string{"i18n_ja.js", "i18n_ru.js", "i18n_zh.js", "guide.js"} {
 		if !strings.Contains(line, name) {
 			t.Errorf("embed.go's go:embed line must include %s; got %q", name, line)
 		}

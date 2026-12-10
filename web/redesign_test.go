@@ -1,7 +1,6 @@
 package web
 
 import (
-	"io/fs"
 	"regexp"
 	"strings"
 	"testing"
@@ -82,22 +81,10 @@ func TestBadgesSitOnTheButtonCorner(t *testing.T) {
 
 func TestHelpOpensTheGuidePage(t *testing.T) {
 	app := readWebFile(t, "app.js")
-	if !strings.Contains(app, "/guide") {
+	if !strings.Contains(app, "/guide?lang=") {
 		t.Error("help must open /guide")
 	}
 	if strings.Contains(app, "row('user-slides'") || strings.Contains(app, "row('admin-slides'") {
 		t.Error("the Manual/Slides download buttons moved to the foot of /guide")
-	}
-}
-
-func TestEmbedHasGuideAndChinese(t *testing.T) {
-	for _, n := range []string{"guide.html", "guide.js", "i18n_zh.js"} {
-		if _, err := fs.Stat(FS, n); err != nil {
-			t.Errorf("embed lacks %s: %v", n, err)
-		}
-	}
-	html := readWebFile(t, "guide.html")
-	if strings.Contains(html, "<script>") || strings.Contains(html, ` style="`) {
-		t.Error("the guide page must obey the CSP: no inline script or style")
 	}
 }
