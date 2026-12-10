@@ -36,6 +36,7 @@ puts the pass / needs-fix buttons under each and saves the verdicts itself.
 - What changed and why, in a few lines per section.
 - How it was tested: the command and the end of its output.
 - The version you bumped to, and how to undo the change.
+- Do not embed fonts: review pages get the Mali font by default (your own `font-family` still wins; keep it for code only).
 - Pictures as `data:` URLs. To enlarge one, open an overlay inside the page
   (`position:fixed; inset:0`, closed by ✕ and Esc), not the Fullscreen API.
 - A script of yours reads a section's verdict from its bar's `data-verdict`

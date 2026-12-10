@@ -24,3 +24,54 @@ func TestReviewPagesAreAlwaysLight(t *testing.T) {
 		t.Fatalf("no head: %s", out)
 	}
 }
+
+// TestReviewPagesGetMali: a review page with no font of its own is set in
+// Mali, embedded as data: URLs (the frame's CSP allows font-src data: only);
+// the base style comes before the agent's own CSS so that CSS can override it,
+// and code stays monospace.
+func TestReviewPagesGetMali(t *testing.T) {
+	page := []byte(`<html><head><style>h2{font-family:Georgia}</style></head><body><h2>x</h2><code>c</code></body></html>`)
+	out := string(withReviewFrame(page))
+	for _, want := range []string{"@font-face", "font-family:'Mali'", "data:font/woff2;base64,", "font-weight:600", "font-weight:700", "U+0E01-0E5B"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if strings.Contains(out, "url(/") || strings.Contains(out, "url('/") {
+		t.Error("a font URL would be blocked by the frame's CSP; it must be a data: URL")
+	}
+	base, own := strings.Index(out, "@font-face"), strings.Index(out, "h2{font-family:Georgia}")
+	if base < 0 || own < 0 || base > own {
+		t.Errorf("the base style must come before the agent's CSS (base %d, own %d)", base, own)
+	}
+	if !strings.Contains(out, "h2{font-family:Georgia}") {
+		t.Error("the agent's own font rule was changed")
+	}
+	if strings.Contains(out, "code{font-family") || strings.Contains(out, "pre{font-family") {
+		t.Error("code must keep the browser's monospace")
+	}
+	// a page without a head gets it too
+	if out := string(withReviewFrame([]byte(`<p>x</p>`))); !strings.Contains(out, "@font-face") {
+		t.Error("no head: no Mali")
+	}
+	// everything is Mali, forced, except code; controls inherit; no fake bold
+	for _, want := range []string{
+		"button,input,select,textarea,option{font:inherit}",
+		"font-family:'Mali',",
+		"!important",
+		":not(pre):not(code):not(kbd):not(samp)",
+		"font-synthesis:style",
+		"@font-face{font-family:'Mali';font-style:normal;font-weight:700",
+		"aiagent-verdict",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if !strings.Contains(out, "'aiagent-verdict'") && !strings.Contains(out, "aiagent-verdict") {
+		t.Error("the verdict buttons carry no class")
+	}
+	if strings.Contains(out, "font:700 15px system-ui") {
+		t.Error("the verdict buttons still use the system font inline")
+	}
+}

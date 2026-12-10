@@ -2,7 +2,10 @@ package world
 
 import (
 	"bytes"
+	"encoding/base64"
+	"io/fs"
 	"regexp"
+	"sync"
 )
 
 // reviewFrameScript adds a verdict bar to every section of a review page (the
@@ -28,18 +31,18 @@ const reviewFrameScript = `(function () {
       return { title: s.title, verdict: s.verdict, note: s.note };
     }) }, '*');
   }
-  function button(label, bg, fg) {
+  function button(label, cls) {
     var b = document.createElement('button');
     b.type = 'button';
     b.textContent = label;
-    b.setAttribute('style', 'padding:8px 16px;min-height:44px;border:0;border-radius:999px;background:' + bg + ';color:' + fg + ';font:700 15px system-ui,sans-serif;cursor:pointer');
+    b.className = 'aiagent-verdict ' + cls;
     return b;
   }
   state.forEach(function (s) {
     var bar = document.createElement('div');
-    bar.setAttribute('style', 'margin:12px 0;padding:10px 12px;border-radius:12px;background:#FFF4DC;color:#513622;font:15px/1.4 system-ui,sans-serif;display:flex;flex-wrap:wrap;gap:8px;align-items:center');
-    var ok = button('ผ่าน', '#D8F5E3', '#1B6B43');
-    var fix = button('ต้องแก้ไข', '#FFE0B3', '#8A4B00');
+    bar.setAttribute('style', 'margin:12px 0;padding:10px 12px;border-radius:12px;background:#FFF4DC;color:#513622;font:15px/1.4 system-ui,sans-serif;display:flex;flex-wrap:wrap;gap:10px;align-items:center');
+    var ok = button('ผ่าน', 'ok');
+    var fix = button('ต้องแก้ไข', 'fix');
     var area = document.createElement('textarea');
     area.rows = 2;
     area.placeholder = 'ต้องแก้อะไร (บังคับเมื่อเลือกต้องแก้ไข)';
@@ -48,8 +51,9 @@ const reviewFrameScript = `(function () {
     // back as "medium", and pages that look at the outline saw it chosen.
     // aria-pressed and data-verdict say the same in every browser.
     function paint() {
-      ok.style.outline = s.verdict === 'approve' ? '3px solid #1B6B43' : '';
-      fix.style.outline = s.verdict === 'revise' ? '3px solid #8A4B00' : '';
+      ok.style.outline = s.verdict === 'approve' ? '2px solid #04281A' : '';
+      fix.style.outline = s.verdict === 'revise' ? '2px solid #3A2400' : '';
+      ok.style.outlineOffset = fix.style.outlineOffset = '2px';
       ok.setAttribute('aria-pressed', String(s.verdict === 'approve'));
       fix.setAttribute('aria-pressed', String(s.verdict === 'revise'));
       bar.setAttribute('data-verdict', s.verdict);
@@ -163,7 +167,7 @@ var darkQueryRE = regexp.MustCompile(`(?i)prefers-color-scheme\s*:\s*dark`)
 // it is light.
 func lightOnly(page []byte) []byte {
 	page = darkQueryRE.ReplaceAll(page, []byte("aiagent-light-only"))
-	meta := []byte(`<meta name="color-scheme" content="light"><style>:root{color-scheme:light}</style>`)
+	meta := append([]byte(`<meta name="color-scheme" content="light"><style>:root{color-scheme:light}</style>`), maliStyle()...)
 	lower := bytes.ToLower(page)
 	if i := bytes.Index(lower, []byte("<head>")); i >= 0 {
 		i += len("<head>")
@@ -171,6 +175,43 @@ func lightOnly(page []byte) []byte {
 	}
 	return append(meta, page...)
 }
+
+const (
+	maliThai  = "U+02D7,U+0303,U+0331,U+0E01-0E5B,U+200C-200D,U+25CC"
+	maliLatin = "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+)
+
+const maliStack = "'Mali','IBM Plex Sans Thai','Noto Sans Thai',system-ui,sans-serif"
+
+// verdictCSS styles the pass / needs-fix buttons like the product's pills.
+const verdictCSS = `button.aiagent-verdict{font:600 14px/1.2 ` + maliStack + `;min-height:40px;padding:0 18px;border:1px solid #B8BED6;border-radius:999px;background:transparent;color:#0E1324;cursor:pointer;transition:background .12s,border-color .12s}` +
+	`button.aiagent-verdict:hover{border-color:#0E1324;background:rgba(14,19,36,.06)}` +
+	`button.aiagent-verdict:focus-visible{outline:2px solid #00DC82;outline-offset:2px}` +
+	`button.aiagent-verdict.ok[aria-pressed=true]{background:#00DC82;border-color:#00DC82;color:#04281A}` +
+	`button.aiagent-verdict.fix[aria-pressed=true]{background:#F5B84B;border-color:#F5B84B;color:#3A2400}` +
+	`@media (min-width:700px){button.aiagent-verdict{min-height:36px}}`
+
+// maliStyle is the base style of every review page: the product's Mali font
+// (embedded as data: URLs, the only font source the frame's CSP allows) as the
+// default for text, headings and form controls. It sits before the agent's own
+// CSS, so a page that sets its own font still wins; code keeps the browser's
+// monospace because no rule here touches it. Built once.
+var maliStyle = sync.OnceValue(func() []byte {
+	var b bytes.Buffer
+	b.WriteString("<style id=\"aiagent-mali\">")
+	for _, w := range []string{"400", "600", "700"} {
+		for _, sub := range []struct{ name, rng string }{{"thai", maliThai}, {"latin", maliLatin}} {
+			f, err := fs.ReadFile(uiFS, "fonts/mali-"+w+"-"+sub.name+".woff2")
+			if err != nil {
+				continue
+			}
+			b.WriteString("@font-face{font-family:'Mali';font-style:normal;font-weight:" + w + ";font-display:swap;src:url(data:font/woff2;base64," +
+				base64.StdEncoding.EncodeToString(f) + ") format('woff2');unicode-range:" + sub.rng + "}")
+		}
+	}
+	b.WriteString("html{font-family:" + maliStack + ";font-synthesis:style}button,input,select,textarea,option{font:inherit}html,body,body :not(pre):not(code):not(kbd):not(samp):not(pre *):not(code *):not(kbd *):not(samp *){font-family:" + maliStack + " !important}" + verdictCSS + "</style>")
+	return b.Bytes()
+})
 
 // withReviewFrame returns the page, light only, with the verdict script before </body>.
 func withReviewFrame(page []byte) []byte {
