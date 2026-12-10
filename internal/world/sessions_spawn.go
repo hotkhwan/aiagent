@@ -51,6 +51,9 @@ type CreateSessionRequest struct {
 	// Remote is the validated target of a remote session; set by the room's
 	// handler from the main service's headers, never read from JSON.
 	Remote *RemoteWorkspace `json:"-"`
+	// RemoteAlso: the room's other remote entries, named to the agent as
+	// allowed after asking (set by the room from the main service's headers)
+	RemoteAlso []RemoteWorkspace `json:"-"`
 	// Role identifies whether the session is being started for the admin
 	// ("admin", default) or for a user/room ("user"). Never read from JSON.
 	Role string `json:"-"`
@@ -392,7 +395,7 @@ func (c *Collector) createSession(ctx context.Context, req CreateSessionRequest)
 			return CreateSessionResult{}, err
 		}
 	}
-	bin, args := c.spawnArgvRemote(prov, display, prompt, model, req.Role, req.Remote)
+	bin, args := c.spawnArgvRemote(prov, display, prompt, model, req.Role, req.Remote, req.RemoteAlso)
 	if !c.cliInstalled(bin) {
 		return CreateSessionResult{}, ErrConflict("ไม่พบ CLI ของ " + prov + " (" + bin + ") บนเครื่องนี้")
 	}
@@ -548,14 +551,14 @@ func (c *Collector) spawnArgvModel(provider, name, prompt, model string) (string
 }
 
 func (c *Collector) spawnArgvForRole(provider, name, prompt, model, role string) (string, []string) {
-	return c.spawnArgvRemote(provider, name, prompt, model, role, nil)
+	return c.spawnArgvRemote(provider, name, prompt, model, role, nil, nil)
 }
 
 // spawnArgvRemote is spawnArgvForRole for a session that works on a remote
 // workspace: the fixed block (remotews.go) goes to the CLI with the room's
 // rules, after them. Antigravity has no instruction slot, so its block leads
 // the first prompt.
-func (c *Collector) spawnArgvRemote(provider, name, prompt, model, role string, rw *RemoteWorkspace) (string, []string) {
+func (c *Collector) spawnArgvRemote(provider, name, prompt, model, role string, rw *RemoteWorkspace, also []RemoteWorkspace) (string, []string) {
 	model = strings.TrimSpace(model)
 	switch provider {
 	case "claude":
@@ -578,7 +581,7 @@ func (c *Collector) spawnArgvRemote(provider, name, prompt, model, role string, 
 			args = append(args, "--append-system-prompt-file", f)
 		}
 		if rw != nil {
-			args = append(args, "--append-system-prompt", remoteInstructionBlock(*rw))
+			args = append(args, "--append-system-prompt", remoteInstructionBlock(*rw, also))
 		}
 		if prompt != "" {
 			args = append(args, prompt)
@@ -619,7 +622,7 @@ func (c *Collector) spawnArgvRemote(provider, name, prompt, model, role string, 
 		// developer instructions, above any AGENTS.md
 		text := c.roomInstructions()
 		if rw != nil {
-			text = strings.TrimSpace(text + "\n\n" + remoteInstructionBlock(*rw))
+			text = strings.TrimSpace(text + "\n\n" + remoteInstructionBlock(*rw, also))
 		}
 		if text != "" {
 			args = append(args, "-c", "developer_instructions="+tomlString(text))
@@ -650,7 +653,7 @@ func (c *Collector) spawnArgvRemote(provider, name, prompt, model, role string, 
 			}
 		}
 		if rw != nil {
-			prompt = strings.TrimSpace(remoteInstructionBlock(*rw) + "\n\n" + prompt)
+			prompt = strings.TrimSpace(remoteInstructionBlock(*rw, also) + "\n\n" + prompt)
 		}
 		if prompt != "" {
 			args = append(args, "-i", prompt)

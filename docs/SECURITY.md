@@ -656,6 +656,28 @@ workspace, `{host, path}`, set by an admin (`internal/world/remotews.go`).
   host is decided there.
 - Tests: `remotews_test.go` (hostile inputs, roles, trust boundary, argv).
 
+### Several remote workspaces per room (v1.32.12)
+
+- **Model.** A room has a list (at most 10) of `{host, path, label?}`; one host
+  may have several paths. Validators are unchanged; a label is
+  `^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$`; a repeated host+path or an 11th entry
+  refuses the whole write (400). The stored file is read leniently (the v1.32.8
+  single object is a list of one; an entry that fails the validators, a repeat
+  or an 11th is dropped), so a hand-edited file puts nothing unchecked in front
+  of an agent.
+- **Open-session trust.** The browser names one entry; the main service takes it
+  only if host and path are byte-equal to a stored entry (no prefix: `/home/x/sub`,
+  `/home/x/../etc` and `/home` are 400 when `/home/x` is stored; no trimming or
+  slash folding; an `index` must be that entry's). The room gets the chosen entry
+  and the others in `X-Aiagent-Remote-Host/-Path/-Label/-Also` and validates them
+  again. The "also allowed" text lists only validated stored values and grants
+  nothing: the room rules above stay authoritative and the agent is told to ask
+  the user before moving.
+- **Audit.** `aiagent.remoteWorkspaceSet|Replace|Add|Remove|Delete`; the result
+  record carries `before=N after=M` only. Host, path and label are never logged
+  (the params are hashed).
+- Tests: `remotews_multi_test.go`.
+
 ## External rooms: home isolation (v1.29.1)
 
 A room whose duty is `external` runs both of its units with

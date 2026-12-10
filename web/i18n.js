@@ -1720,7 +1720,21 @@ var EN = {
   'Remote workspace (host · path)': 'Remote workspace (host · path)',
   'บันทึก remote': 'Save remote',
   'ว่างทั้งคู่ = ไม่มี · agent ของห้องต่อ ssh ไปทำงานเอง ด้วย key ของผู้ใช้ เซิร์ฟเวอร์ไม่ได้ต่อ ssh เอง': 'Both empty = none. The room\'s agent connects over ssh itself with the user\'s own key; the server never connects.',
-  'agent จะเปิดในโฟลเดอร์ของห้องบนเครื่องนี้ แล้วต่อ ssh ไปทำงานบนเครื่องนั้นเอง (ไม่มี git worktree)': 'The agent starts in the room\'s folder on this machine, then works on that machine over ssh (no git worktree).'
+  'agent จะเปิดในโฟลเดอร์ของห้องบนเครื่องนี้ แล้วต่อ ssh ไปทำงานบนเครื่องนั้นเอง (ไม่มี git worktree)': 'The agent starts in the room\'s folder on this machine, then works on that machine over ssh (no git worktree).',
+  'remote ที่ตั้งไว้: ': 'Set: ',
+  'ครบ 10 รายการแล้ว': 'Limit of 10 reached',
+  'ซ้ำกับแถวก่อนหน้า (host และ path เดียวกัน)': 'Same host and path as an earlier row',
+  'host ไม่ถูกต้อง: ใช้ A-Z a-z 0-9 . _ - ไม่เกิน 63 ตัว ขึ้นต้นด้วยตัวอักษรหรือตัวเลข': 'Invalid host: use A-Z a-z 0-9 . _ - up to 63 characters, starting with a letter or digit',
+  'path ไม่ถูกต้อง: ต้องขึ้นต้นด้วย / ใช้ A-Z a-z 0-9 . _ / @ + - ไม่เกิน 200 ตัว': 'Invalid path: start with /, use A-Z a-z 0-9 . _ / @ + - up to 200 characters',
+  'path ห้ามมี .. หรือ . หรือ //': 'The path must not contain .. or . or //',
+  'label ใช้ได้เฉพาะ A-Z a-z 0-9 เว้นวรรค . _ - ไม่เกิน 40 ตัว': 'A label may use only A-Z a-z 0-9 space . _ - up to 40 characters',
+  'label (ไม่บังคับ)': 'label (optional)',
+  'ลบ remote นี้': 'Remove this remote',
+  '+ เพิ่ม remote': '+ Add remote',
+  'บันทึก remotes': 'Save remotes',
+  'แก้แถวที่มีข้อความสีแดงก่อนบันทึก': 'Fix the rows marked in red before saving',
+  'Remote workspaces (host · path · label)': 'Remote workspaces (host · path · label)',
+  'รายการว่าง = ไม่มี · agent ของห้องต่อ ssh ไปทำงานเอง ด้วย key ของผู้ใช้ เซิร์ฟเวอร์ไม่ได้ต่อ ssh เอง': 'An empty list = none. The room\'s agent connects over ssh itself with the user\'s own key; the server never connects.'
 }
 
 // English first; a Thai, Japanese, Russian or Chinese browser gets its own language. A
@@ -1852,6 +1866,14 @@ var SERVER_PARTS = [
   ['remote workspace ใช้ git worktree ไม่ได้', 'A remote workspace cannot use a git worktree'],
   ['workspaceType ต้องเป็น local หรือ remote', 'workspaceType must be local or remote'],
   ['workspaceType ต้องเป็นข้อความ', 'workspaceType must be text'],
+  ['label ใช้ได้เฉพาะ A-Z a-z 0-9 เว้นวรรค . _ - ไม่เกิน 40 ตัว', 'a label may use only A-Z a-z 0-9, space . _ - up to 40 characters'],
+  ['remote workspace ได้ไม่เกิน 10 รายการต่อห้อง', 'A room may have at most 10 remote workspaces'],
+  ['รายการที่ ', 'Entry '],
+  [' ซ้ำกับรายการก่อนหน้า (host และ path เดียวกัน)', ' repeats an earlier entry (same host and path)'],
+  ['ต้องส่ง {"entries":[{host,path,label?}]}', 'send {"entries":[{host,path,label?}]}'],
+  ['ไม่พบ remote workspace นี้ในห้อง', 'This remote workspace is not in the room'],
+  ['index ต้องเป็นเลขลำดับตั้งแต่ 0', 'index must be a position starting at 0'],
+  ['ไม่มี remote workspace ลำดับนี้', 'There is no remote workspace at this position'],
   ['ชื่อห้องไม่ถูกต้อง', 'Invalid room name']
 ]
 // Japanese, Russian and Chinese use their own fragments first and the English ones for
