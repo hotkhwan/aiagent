@@ -3,6 +3,11 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.32.3 (2026-12-10)
+
+- fix(web,app): review pages are easier to read. The base style (still before the agent's CSS; only the Mali `font-family` is `!important`) sets 17px text at line-height 1.7, a 72ch centered column with 16px padding, a clear h1/h2/h3 hierarchy, readable links, quote bars, code chips, scrolling `pre`, and tables that scroll sideways (never widen the page) with tinted header and zebra rows.
+- fix(web,app): the pass / needs-changes buttons are soft green / orange until chosen and solid dark green / orange-brown (AA contrast) with a check / pencil mark once chosen (`aria-pressed` unchanged). Pressing the chosen button again cancels the choice: the section is unjudged again (verdict `""`, the value host and app already read as "not judged"; its note is not reported). No change needed in the app.
+
 ## v1.32.2 (2026-12-10)
 
 - fix(web,app): review pages use the Mali font like the rest of the product. A base style (Mali 400/600/700, Thai and Latin, embedded as `data:` fonts because the frame's CSP allows no other font source; `font-family` default on `html`, form controls inherit it) is put at the head of every served review page, before the agent's own CSS, so a page that sets its own font still wins and code stays monospace. The stored file is not changed; the CSP and sandbox are not changed. Mali is forced (`!important`) on every text element except `pre/code/kbd/samp`, so an agent's own serif default no longer shows; form controls use `font:inherit`; `font-synthesis` for weight is off (embedded 400/600/700 only). The pass / needs-changes buttons are restyled as the product's pills (Mali 600, green / amber when chosen, focus ring, 40px touch target on mobile); ids, `aria-pressed`, `data-verdict` and the outline contract are unchanged. The `send-review` skill says not to embed fonts.

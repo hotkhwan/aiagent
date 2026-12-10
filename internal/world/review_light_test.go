@@ -75,3 +75,27 @@ func TestReviewPagesGetMali(t *testing.T) {
 		t.Error("the verdict buttons still use the system font inline")
 	}
 }
+
+// Readability base and the verdict buttons' light / solid states.
+func TestReviewPagesReadable(t *testing.T) {
+	out := string(withReviewFrame([]byte(`<html><head></head><body><table><tr><td>1</td></tr></table></body></html>`)))
+	for _, want := range []string{
+		"line-height:1.7", "max-width:72ch", "body{", "h2{", "border-bottom", "blockquote{border-left",
+		"table{display:block;overflow-x:auto", "border-collapse:collapse", "tr:nth-child(even)", "th{", "font-variant-numeric:tabular-nums",
+		"pre{", "overflow-x:auto", "a{", "text-decoration:underline",
+		"button.aiagent-verdict.ok{", "button.aiagent-verdict.fix{",
+		"button.aiagent-verdict.ok[aria-pressed=true]", "button.aiagent-verdict.fix[aria-pressed=true]",
+		"content:'\\2713\\00a0'", "content:'\\270E\\00a0'",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	// the base style comes before the agent's CSS so inline and page styles win
+	// (only font-family is forced)
+	st := out[strings.Index(out, `<style id="aiagent-mali">`):]
+	st = st[:strings.Index(st, "</style>")]
+	if strings.Count(st, "!important") != 1 {
+		t.Errorf("only the font-family rule may be !important, got %d", strings.Count(st, "!important"))
+	}
+}
