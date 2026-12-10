@@ -50,6 +50,88 @@ After a restart of the machine everything comes back by itself: the tmux
 session and its windows (each agent on its last conversation), the Claude
 background sessions that were running, and the rooms.
 
+## Download and verify a release
+
+Everything below is on <https://github.com/hotkhwan/aiagent/releases/latest>
+(`<ver>` is the release number without the `v`). Each release holds:
+
+| File | What it is |
+|---|---|
+| `aiagent_<ver>_darwin_arm64.tar.gz`, `aiagent_<ver>_darwin_amd64.tar.gz` | macOS: `aiagent` and `agcmd` |
+| `aiagent_<ver>_linux_amd64.tar.gz`, `aiagent_<ver>_linux_arm64.tar.gz` | Linux, any distro: `aiagent` and `agcmd` |
+| `aiagent_<ver>_linux_amd64.deb`, `aiagent_<ver>_linux_arm64.deb` | Ubuntu and Debian |
+| `aiagent_<ver>_linux_amd64.rpm`, `aiagent_<ver>_linux_arm64.rpm` | CentOS, RHEL, Rocky, Alma, Fedora (`x86_64`, `aarch64`) |
+| `SHA256SUMS`, `SHA256SUMS.sig` | sha256 of the four archives, and the ed25519 signature over that file |
+| `SHA256SUMS.packages`, `SHA256SUMS.packages.sig` | the same for the four packages |
+
+The packages are listed in their own signed file, not in `SHA256SUMS`: an aiagent
+installed before packages existed rejects any other line in `SHA256SUMS` and would
+stop updating itself. An installed aiagent updates itself from the archives only;
+it never reads or installs a `.deb` or `.rpm`.
+
+**Install a package.** Download the file for your machine (`uname -m`: `x86_64`
+is amd64, `aarch64` is arm64), then:
+
+```sh
+sudo apt install ./aiagent_<ver>_linux_amd64.deb     # Ubuntu, Debian
+sudo dnf install ./aiagent_<ver>_linux_amd64.rpm     # CentOS, RHEL, Rocky, Alma, Fedora
+```
+
+The package installs `/usr/bin/aiagent` and `/usr/bin/agcmd`, the systemd unit
+templates in `/usr/lib/systemd/system`, helper scripts in `/usr/lib/aiagent`, shell
+completions and the docs. It depends on `tmux` and `python3`. It starts nothing,
+creates no user and writes nothing under `/etc` or any home; the install ends with
+a note on what to run next: `aiagent enable`, then `sudo systemctl enable --now
+aiagent@$USER` (or just `aiagent serve`). A copy installed by hand in
+`/usr/local/bin` comes first on `PATH` and hides the package's; remove it. Update
+by installing the newer package, or from the page's update button, which replaces
+the binaries next to the running one (in `/usr/bin` that needs root, so use the
+package manager there). Rooms with their own OS users (`--os-users`) are still set
+up with `sudo packaging/setup.sh` from a checkout: the packages do not include
+them. Remove with `sudo apt remove aiagent` or `sudo dnf remove aiagent`; your
+state in `~/.local/state/aiagent` stays.
+
+**Verify a download.** Put the files you downloaded and `SHA256SUMS`,
+`SHA256SUMS.sig` (and `SHA256SUMS.packages`, `SHA256SUMS.packages.sig` for a
+package) in one folder, then:
+
+```sh
+aiagent verify-release DIR      # needs an aiagent already installed
+```
+
+It checks the signatures against the release key compiled into aiagent, then the
+hash of this machine's archive and of every package in the folder. Without an
+aiagent, `sh install-release.sh` checks the signature with OpenSSL 3 first. The
+public key is `packaging/release-pubkey.pem`.
+
+## Windows through WSL2
+
+There is no Windows build, on purpose. aiagent watches agents that run in `tmux`,
+runs as a systemd service, takes file locks and process groups from Unix, and its
+rooms use Unix users and sockets. `GOOS=windows go build ./cmd/...` fails today
+(`syscall.Flock`, `syscall.Kill` and `Setpgid` do not exist on Windows), and even
+with those replaced, the product needs `tmux`. A Windows binary that cannot run
+the product would only mislead, so Windows runs the Linux build in WSL2:
+
+```powershell
+wsl --install -d Ubuntu          # once, in PowerShell as administrator; reboot if asked
+```
+
+Then, in the Ubuntu window, download the `.deb` (or use the tarball and
+`install-release.sh` as on any Linux), and:
+
+```sh
+sudo apt install ./aiagent_<ver>_linux_amd64.deb
+aiagent enable
+aiagent serve                    # open http://127.0.0.1:8890/aiagent in the Windows browser
+```
+
+WSL2 forwards `localhost` to Windows. For the systemd units, enable systemd in
+WSL (`/etc/wsl.conf`: `[boot]` then `systemd=true`, then `wsl --shutdown`). The
+agent CLIs (Claude Code, Codex, Antigravity) must be installed in WSL too. A
+limited Windows client that only talks to a server elsewhere could compile
+(the web page already does that in a browser), but it is not built.
+
 ## Just the viewer, for one user
 
 No root, no rooms: a view of the agents you already run, on macOS or Linux.
@@ -433,10 +515,18 @@ merge to main, then on the release Mac:
 ```
 
 It refuses unless the tree is clean, on `main` and at that version; builds the
-four platforms, writes and signs `SHA256SUMS` with
+four platforms and the `.deb` and `.rpm` of linux (`--no-packages` skips those),
+writes and signs `SHA256SUMS` (the archives) and `SHA256SUMS.packages` with
 `~/.aiagent-keys/aiagent-release-ed25519.pem`, checks every archive the way an
 installed aiagent will, tags `v0.36.0`, pushes the tag and publishes the release
 with `gh`. Set `AIAGENT_RELEASE_KEY` to override the default key path.
+`./packaging/release.sh --build-only --out DIR 0.36.0` builds everything into DIR
+and signs, tags and publishes nothing (`packaging/test-release-build.sh` uses it;
+`packaging/test-packages.sh DIR` inspects the packages on a Linux host). The
+packages are made by nfpm, pinned in `packaging/nfpm/go.mod` and `go.sum` and
+built from them; if it cannot be built the release stops. It needs Go 1.27.4 or
+newer for that step. Each package adds about the size of one archive, so a
+release roughly doubles the assets of the five kept.
 
 For macOS worker sandboxes, `~/.aiagent-keys` is denied by default. Set
 `AIAGENT_SANDBOX_HIDE` to a colon-separated list of additional absolute or

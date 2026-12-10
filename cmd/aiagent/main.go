@@ -84,7 +84,8 @@ const usage = `aiagent — a village view of the AI coding agents running on thi
                             mark one folder trusted (only under a root) / undo
   aiagent verify-release DIR
                             check a downloaded release (SHA256SUMS, its .sig and
-                            this machine's archive) against the release key
+                            this machine's archive, and any .deb/.rpm listed in
+                            SHA256SUMS.packages) against the release key
                             compiled into this aiagent
   aiagent gitlab-mr --name VAULT_NAME GROUP/PROJECT IID
                             read one GitLab merge request's state with a vault
@@ -746,6 +747,13 @@ func verifyReleaseCmd(args []string) {
 		log.Fatalf("verify-release: %v", err)
 	}
 	fmt.Printf("ok: aiagent %s for %s/%s is signed by the aiagent release key\n", v.Version, runtime.GOOS, runtime.GOARCH)
+	pkgs, err := release.VerifyPackages(args[0], world.ReleasePublicKey())
+	if err != nil {
+		log.Fatalf("verify-release: %v", err)
+	}
+	for _, p := range pkgs {
+		fmt.Printf("ok: %s matches the signed package list\n", p)
+	}
 }
 
 // jobDone leaves a marker the room's own service acts on once the session is
