@@ -1686,6 +1686,17 @@ var EN = {
   'อ่านไฟล์ไม่ได้': 'Could not read the file',
   'ส่ง SOW ให้ PM แล้ว': 'SOW sent to the PM',
   'ส่ง SOW ให้ PM': 'Send a SOW to the PM',
+  'remote, over ssh': 'remote, over ssh',
+  'ทำงานบนเครื่องอื่นผ่าน ssh': 'Works on another machine over ssh',
+  'เครื่องที่ทำงาน (ssh)': 'Working machine (ssh)',
+  'host (ชื่อ Host ใน ssh config)': 'host (Host name in ssh config)',
+  'path บนเครื่องนั้น': 'path on that machine',
+  'ลบ remote workspace ของ ': 'Removed the remote workspace of ',
+  'บันทึก remote workspace ของ ': 'Saved the remote workspace of ',
+  'Remote workspace (host · path)': 'Remote workspace (host · path)',
+  'บันทึก remote': 'Save remote',
+  'ว่างทั้งคู่ = ไม่มี · agent ของห้องต่อ ssh ไปทำงานเอง ด้วย key ของผู้ใช้ เซิร์ฟเวอร์ไม่ได้ต่อ ssh เอง': 'Both empty = none. The room\'s agent connects over ssh itself with the user\'s own key; the server never connects.',
+  'agent จะเปิดในโฟลเดอร์ของห้องบนเครื่องนี้ แล้วต่อ ssh ไปทำงานบนเครื่องนั้นเอง (ไม่มี git worktree)': 'The agent starts in the room\'s folder on this machine, then works on that machine over ssh (no git worktree).'
 }
 
 // English first; a Thai, Japanese, Russian or Chinese browser gets its own language. A
@@ -1808,7 +1819,16 @@ var SERVER_PARTS = [
   ['เปลี่ยนได้เฉพาะห้องของตัวเอง', 'only your own room can be changed'],
   ['ระบุห้อง (room)', 'name the room (room)'],
   ['ไม่มีห้องนี้', 'no such room'],
-  ['บันทึกไม่สำเร็จ', 'could not save']
+  ['บันทึกไม่สำเร็จ', 'could not save'],
+  ['host ต้องเป็นชื่อ Host ใน ssh config (A-Z a-z 0-9 . _ - ไม่เกิน 63 ตัว ขึ้นต้นด้วยตัวอักษรหรือตัวเลข)', 'host must be a Host name from the ssh config (A-Z a-z 0-9 . _ - up to 63 characters, starting with a letter or digit)'],
+  ['path ต้องเป็น path เต็มที่ขึ้นต้นด้วย / ใช้ได้เฉพาะ A-Z a-z 0-9 . _ / @ + - ไม่เกิน 200 ตัว', 'path must be a full path starting with /, only A-Z a-z 0-9 . _ / @ + - and up to 200 characters'],
+  ['path ห้ามมี .. หรือ . หรือ // ', 'path must not contain .. or . or // '],
+  ['ห้องนี้ไม่มี remote workspace', 'This room has no remote workspace'],
+  ['remote workspace ที่ขอไม่ตรงกับที่ admin ตั้งไว้ให้ห้องนี้', 'The requested remote workspace is not the one the admin set for this room'],
+  ['remote workspace ใช้ git worktree ไม่ได้', 'A remote workspace cannot use a git worktree'],
+  ['workspaceType ต้องเป็น local หรือ remote', 'workspaceType must be local or remote'],
+  ['workspaceType ต้องเป็นข้อความ', 'workspaceType must be text'],
+  ['ชื่อห้องไม่ถูกต้อง', 'Invalid room name']
 ]
 // Japanese, Russian and Chinese use their own fragments first and the English ones for
 // anything they do not cover, so a message is never left half Thai.

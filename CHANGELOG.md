@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.32.8 (2026-12-10)
+
+- feat(web,server): a room's remote workspace. An admin sets one optional `{host, path}` per room (an ssh `Host` alias and an absolute folder on that machine) for a room whose agents work on another machine, reached with `ssh <host>` using the user's own key as before. `GET|PUT|DELETE /rooms/:room/remote-workspace` (admin and admin-duty accounts only; audited as `aiagent.remoteWorkspaceSet|Delete`); the web puts the field pair "Remote workspace (host · path)" in the room's rules editor. "Open new session" lists it first and selected as `host:path (remote, over ssh)`, hides the worktree option for it and sends `workspaceType: "remote"` with the target; the server compares it with the stored value (a different or missing one is 400, `worktree: true` is 400), starts the agent in the room's own default work folder and adds a fixed note (`Work on <host> over ssh: use ssh <host> and stay inside <path>. ...`) to the instructions of Claude (`--append-system-prompt`), Codex (`developer_instructions`) and Antigravity (head of the first prompt). The server never connects to the host, reads no key or ssh config, and builds no shell string. Sessions and the snapshot carry `remoteWorkspace {host, path}` (`roomRemotes` for an admin); the web shows a `host:path` chip on rows and in the session header. See docs/SECURITY.md.
+
 ## v1.32.6 (2026-12-10)
 
 - fix(push): a review's push names the agent that filed the page (its session's display name) and carries the page's title as the text, as every other kind does; before, the title was the name, so the lock screen showed the title where the agent's name belongs. The tiers, levels and coalescing are unchanged.

@@ -599,6 +599,7 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Post("/rooms/:room/capabilities", s.handleRoomCapabilities)
 	api.Post("/tokens/:id/pair", s.handleTokenPair)
 	s.mountRules(api)
+	s.mountRemote(api)
 	api.Post("/preview/ticket", s.handlePreviewTicket)
 	// a room's own instance; the admin service has no work folder to show
 	api.Get("/preview/state", s.handlePreviewState)
@@ -745,6 +746,7 @@ func (s *Service) snapshotFor(ctx context.Context, who Identity) Snapshot {
 		snap.Sessions = append(snap.Sessions, rooms...)
 		// and their workspaces, to open a new session in (X-Aiagent-As)
 		snap.RoomWorkspaces = s.roomWorkspaces(ctx, "")
+		snap.RoomRemotes = s.remotesNow()
 	}
 	if who.Role == RoleAdmin {
 		s.markRoles(snap.Sessions)
@@ -966,6 +968,13 @@ func (s *Service) handleCreateSession(c fiber.Ctx) error {
 	// reads the header a browser sent (userrules.go)
 	if s.Collector != nil && s.Collector.IsUserRoom {
 		body.CreatedByRole, body.CreatedBy = parseCreator(c.Get(creatorHeader))
+		if body.WorkspaceType == "remote" {
+			rw, err := remoteFromHeaders(c.Get(remoteHostHeader), c.Get(remotePathHeader))
+			if err != nil {
+				return s.fail(c, err)
+			}
+			body.Remote = rw
+		}
 		if n, err := strconv.Atoi(c.Get(maxSessionsHeader)); err == nil && n > 0 {
 			body.MaxRunning = n
 		}

@@ -1513,6 +1513,17 @@ var JA = {
   'อ่านไฟล์ไม่ได้': 'ファイルを読めませんでした',
   'ส่ง SOW ให้ PM แล้ว': 'SOW を PM に送りました',
   'ส่ง SOW ให้ PM': 'SOW を PM に送る',
+  'remote, over ssh': 'リモート、ssh 経由',
+  'ทำงานบนเครื่องอื่นผ่าน ssh': '別のマシンで ssh 経由で作業',
+  'เครื่องที่ทำงาน (ssh)': '作業マシン (ssh)',
+  'host (ชื่อ Host ใน ssh config)': 'host (ssh config の Host 名)',
+  'path บนเครื่องนั้น': 'そのマシン上の path',
+  'ลบ remote workspace ของ ': '次のルームの remote workspace を削除しました: ',
+  'บันทึก remote workspace ของ ': '次のルームの remote workspace を保存しました: ',
+  'Remote workspace (host · path)': 'Remote workspace (host · path)',
+  'บันทึก remote': 'remote を保存',
+  'ว่างทั้งคู่ = ไม่มี · agent ของห้องต่อ ssh ไปทำงานเอง ด้วย key ของผู้ใช้ เซิร์ฟเวอร์ไม่ได้ต่อ ssh เอง': '両方空 = なし。ルームの agent がユーザー自身の鍵で ssh 接続します。サーバーは接続しません。',
+  'agent จะเปิดในโฟลเดอร์ของห้องบนเครื่องนี้ แล้วต่อ ssh ไปทำงานบนเครื่องนั้นเอง (ไม่มี git worktree)': 'agent はこのマシンのルームのフォルダで起動し、ssh でそのマシンに接続して作業します (git worktree なし)。'
 }
 
 var JA_PARTS = [
@@ -1581,5 +1592,14 @@ var JA_PARTS = [
   ['เปลี่ยนได้เฉพาะห้องของตัวเอง', '変更できるのは自分のルームだけです'],
   ['ระบุห้อง (room)', 'ルームを指定してください (room)'],
   ['ไม่มีห้องนี้', 'そのルームはありません'],
-  ['บันทึกไม่สำเร็จ', '保存できませんでした']
+  ['บันทึกไม่สำเร็จ', '保存できませんでした'],
+  ['host ต้องเป็นชื่อ Host ใน ssh config (A-Z a-z 0-9 . _ - ไม่เกิน 63 ตัว ขึ้นต้นด้วยตัวอักษรหรือตัวเลข)', 'host は ssh config の Host 名にしてください (A-Z a-z 0-9 . _ - 63 文字まで、先頭は英数字)'],
+  ['path ต้องเป็น path เต็มที่ขึ้นต้นด้วย / ใช้ได้เฉพาะ A-Z a-z 0-9 . _ / @ + - ไม่เกิน 200 ตัว', 'path は / で始まる絶対パスで、A-Z a-z 0-9 . _ / @ + - のみ、200 文字までです'],
+  ['path ห้ามมี .. หรือ . หรือ // ', 'path に .. . // を含めることはできません '],
+  ['ห้องนี้ไม่มี remote workspace', 'このルームには remote workspace がありません'],
+  ['remote workspace ที่ขอไม่ตรงกับที่ admin ตั้งไว้ให้ห้องนี้', '要求された remote workspace は admin がこのルームに設定したものと一致しません'],
+  ['remote workspace ใช้ git worktree ไม่ได้', 'remote workspace では git worktree は使えません'],
+  ['workspaceType ต้องเป็น local หรือ remote', 'workspaceType は local か remote にしてください'],
+  ['workspaceType ต้องเป็นข้อความ', 'workspaceType は文字列にしてください'],
+  ['ชื่อห้องไม่ถูกต้อง', 'ルーム名が正しくありません']
 ]
