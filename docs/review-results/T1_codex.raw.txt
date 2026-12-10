@@ -1,0 +1,3647 @@
+### Run 1 (original prompt, workspace-write, scratch copy): blocked mid-run, header + tail only
+OpenAI Codex v0.172.0
+--------
+workdir: /tmp/t1rev/codex
+model: gpt-6-astra
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR]
+reasoning effort: medium
+reasoning summaries: none
+...
+ERROR: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.
+ERROR: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.
+tokens used
+50,069
+
+### Run 2 (same scope, reworded as defensive review of own code; ONE retry): full output
+OpenAI Codex v0.172.0
+--------
+workdir: /tmp/t1rev/codex2
+model: gpt-6-astra
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR]
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a260c4-a38c-7991-9343-f63536d0c8f9
+--------
+user
+We are the authors of this code (branch feat/relay-noise-t1, commit 4fcff9f, in this scratch copy) and want a defensive code review of our own transport handler, as part of our own pre-merge checklist. Read docs/V6_RELAY_T1_NOTES.md, internal/relayclient/noisehandler.go, internal/relaycrypto/handshake.go (AllowDevice, AcceptReconnect), session.go and the tests. Diff: /tmp/t1rev/diff.txt.
+Check for correctness and robustness bugs, and where you suspect one write a small Go regression test in internal/relayclient/review_t1_test.go (must compile; run with: GOPROXY=off go test -race ./internal/relayclient ./internal/relaycrypto):
+1. Handler state: can NoiseHandler produce a reply without a completed handshake, after a failed frame, after Closed, or when a connId is reused?
+2. Duplicate handshake first messages: same message on another connId, and the cost of one duplicate; behaviour after the 4096-entry memory evicts.
+3. Frames fed back to the server (its own reply sent as a request).
+4. Counter/nonce handling: concurrent Serve on one connId, failed-then-good frame, seal after close.
+5. Token check: empty configured token, header duplicates, case folding, constant-time comparison, ordering of 404/405 vs token check.
+6. AllowDevice: key length, slice aliasing, interaction with Revoke and live sessions.
+7. Prologue/serverId binding.
+8. Does anything log key/token/payload material?
+Report a Markdown list of findings: severity (Critical/High/Medium/Low/Info), title, test name or command output, file:line, suggested fix; also list the checks that found nothing. End with "AI-assisted review, not an independent cryptographic audit". Keep the report concise.
+
+codex
+I’ll read the transport code, notes, and diff, add regression tests for suspected bugs, then run the requested race-enabled tests.
+
+exec
+/bin/zsh -lc "pwd; rg --files -g AGENTS.md -g '*noise*' -g '*handshake*' -g '*session*' -g '*test.go' internal docs; cat /tmp/t1rev/diff.txt" in /tmp/t1rev/codex2
+ succeeded in 0ms:
+/tmp/t1rev/codex2
+internal/orchestrator/envelope_test.go
+internal/orchestrator/orchestrator_test.go
+internal/orchestrator/verify_test.go
+internal/orchestrator/headless_test.go
+internal/orchestrator/gate_test.go
+internal/worker/worktree_test.go
+internal/worker/claude_test.go
+internal/worker/stream_test.go
+internal/worker/process_test.go
+internal/sandbox/sandbox_test.go
+internal/relaycrypto/relaycrypto_test.go
+internal/relaycrypto/helpers_test.go
+internal/relaycrypto/vectors_test.go
+internal/relaycrypto/session.go
+internal/relaycrypto/handshake.go
+internal/scan/runner_test.go
+internal/scan/normalize_test.go
+internal/scan/store_test.go
+internal/release/fetch_test.go
+internal/release/packages_test.go
+internal/release/release_test.go
+internal/relayclient/client_test.go
+internal/relayclient/e2e_noise_test.go
+internal/relayclient/noisehandler.go
+internal/relayclient/e2e_relay_test.go
+internal/relayclient/noisehandler_test.go
+internal/relayclient/testdevice_test.go
+internal/planner/thread_test.go
+internal/planner/cloud_test.go
+internal/planner/plan_test.go
+internal/taskstore/lifecycle_test.go
+internal/taskstore/delete_test.go
+internal/taskstore/attempts_test.go
+internal/taskstore/store_test.go
+internal/world/faces_test.go
+internal/world/pair_test.go
+internal/world/branchcleanup_test.go
+internal/world/channelmcp_test.go
+internal/world/selfupdate_release_test.go
+internal/world/quota_pace_test.go
+internal/world/review_jump_test.go
+internal/world/upload_zip_test.go
+internal/world/accounts_agy_test.go
+internal/world/push_test.go
+internal/world/roomduties_test.go
+internal/world/repogit_test.go
+internal/world/session_header_browser_test.go
+internal/world/delegations_test.go
+internal/world/devicegate_webactions_test.go
+internal/world/pm_session_test.go
+internal/world/agy_seed_test.go
+internal/world/sdk_live_test.go
+internal/world/review_send_test.go
+internal/world/userrules_test.go
+internal/world/clierror_browser_test.go
+internal/world/external_isolation_test.go
+internal/world/relay_dialog_test.go
+internal/world/quotafeed_test.go
+internal/world/adminlist_test.go
+internal/world/usage_subagents_test.go
+internal/world/sdk_wake_test.go
+internal/world/guide_page_test.go
+internal/world/relay_tall_test.go
+internal/world/devicegate_newsession_test.go
+internal/world/claude_precedence_loop_test.go
+internal/world/review_light_test.go
+internal/world/upload_text_test.go
+internal/world/ask_job_test.go
+internal/world/reviewcode_test.go
+internal/world/review_frame_state_test.go
+internal/world/tokenpair_test.go
+internal/world/agyinstall_test.go
+internal/world/names_legacy_test.go
+internal/world/submit_test.go
+internal/world/own_accounts_test.go
+internal/world/accounts_list_browser_test.go
+internal/world/autoapprove_test.go
+internal/world/agentmcp_test.go
+internal/world/hooks_edit_test.go
+internal/world/pm_session.go
+internal/world/events_test.go
+internal/world/autoclose_test.go
+internal/world/session_notices_browser_test.go
+internal/world/route_test.go
+internal/world/autoapprove_launchers_test.go
+internal/world/roomhooks_test.go
+internal/world/names_deferred_test.go
+internal/world/admin_model_test.go
+internal/world/remotews_multi_test.go
+internal/world/sessions_spawn_name_test.go
+internal/world/subagent_model_test.go
+internal/world/roomcodex_test.go
+internal/world/daemon_flaky_test.go
+internal/world/keys_test.go
+internal/world/ask_bg_peek_test.go
+internal/world/parked_test.go
+internal/world/selfupdate_test.go
+internal/world/adopt_test.go
+internal/world/roomadmin_home_test.go
+internal/world/wake_tmux_real_test.go
+internal/world/security_audit_test.go
+internal/world/jobdone_test.go
+internal/world/session_room_test.go
+internal/world/resume_test.go
+internal/world/accounts_external_browser_test.go
+internal/world/jobsession.go
+internal/world/sent_paths_test.go
+internal/world/trust_test.go
+internal/world/model_defaults_test.go
+internal/world/push_tiers_test.go
+internal/world/capabilities_test.go
+internal/world/daemon_done_test.go
+internal/world/userrules_followup_test.go
+internal/world/relay_garbled_test.go
+internal/world/userrules_room_test.go
+internal/world/runcap_test.go
+internal/world/handback_test.go
+internal/world/roomrules_packaging_test.go
+internal/world/modelrevert_test.go
+internal/world/lockout_test.go
+internal/world/model_picker_test.go
+internal/world/review_restore_test.go
+internal/world/world_test.go
+internal/world/looks_test.go
+internal/world/prompt_test.go
+internal/world/sendonce_test.go
+internal/world/agentpane_test.go
+internal/world/claude_account_test.go
+internal/world/version_test.go
+internal/world/clis_test.go
+internal/world/origin_counts_test.go
+internal/world/budget_test.go
+internal/world/daemon_stop_test.go
+internal/world/clierror_test.go
+internal/world/ask_test.go
+internal/world/reviews_items_test.go
+internal/world/review_readonly_test.go
+internal/world/agy_test.go
+internal/world/review_resend_test.go
+internal/world/dashboard_test.go
+internal/world/records_cli_test.go
+internal/world/menu_keypad_test.go
+internal/world/sent_test.go
+internal/world/stale_page_test.go
+internal/world/vault_test.go
+internal/world/agcmd_textlimit_test.go
+internal/world/dialog_hold_test.go
+internal/world/upload_zip_safety_test.go
+internal/world/device_test.go
+internal/world/osusers_test.go
+internal/world/review_supersede_test.go
+internal/world/origin_commands_test.go
+internal/world/headless_test.go
+internal/world/environments_test.go
+internal/world/stale_page_browser_test.go
+internal/world/roomclaude_test.go
+internal/world/devicegate_qr_test.go
+internal/world/room_review_view_test.go
+internal/world/childsessions_test.go
+internal/world/relay_done_test.go
+internal/world/taskreview_test.go
+internal/world/procinfo_test.go
+internal/world/sessionmode.go
+internal/world/roomspool_test.go
+internal/world/mission_spawn_test.go
+internal/world/browser_cdp_test.go
+internal/world/command_paths_test.go
+internal/world/roomagents_test.go
+internal/world/accounts_test.go
+internal/world/relay_trust_answer_test.go
+internal/world/codex_default_test.go
+internal/world/pm_test.go
+internal/world/setup_tmux_test.go
+internal/world/sessions_spawn_test.go
+internal/world/newsession_rooms_test.go
+internal/world/channels_test.go
+internal/world/ended_send_browser_test.go
+internal/world/outbox_test.go
+internal/world/push_done_test.go
+internal/world/channels_http_test.go
+internal/world/roles_test.go
+internal/world/wake_test.go
+internal/world/claude_keychain_test.go
+internal/world/sessionmode_test.go
+internal/world/tasks_test.go
+internal/world/policy_load_test.go
+internal/world/preview_test.go
+internal/world/menu_test.go
+internal/world/codex_trust_readonly_test.go
+internal/world/roomadmin_test.go
+internal/world/task_records_test.go
+internal/world/relay_trust_root_test.go
+internal/world/external_test.go
+internal/world/tasks_delete_test.go
+internal/world/userrules_topics_test.go
+internal/world/subagent_fold_test.go
+internal/world/room_flaky_test.go
+internal/world/agy_auto_test.go
+internal/world/sendlock_test.go
+internal/world/accounts_logout_test.go
+internal/world/dispatch_log_test.go
+internal/world/dashboard_browser_test.go
+internal/world/ended_send_test.go
+internal/world/subagent_tier_test.go
+internal/world/vault_room_test.go
+internal/world/remotews_test.go
+internal/world/session_loss_test.go
+internal/world/list_browser_test.go
+internal/world/origin_counts_crash_test.go
+internal/world/slash_test.go
+internal/world/pm_sow_test.go
+internal/world/proxystatus_test.go
+internal/world/loginqr_test.go
+internal/world/proxies_test.go
+internal/world/modeltiers_test.go
+internal/world/relay_held_test.go
+internal/world/web_polish_browser_test.go
+internal/world/setup_test.go
+internal/world/docs_security_test.go
+internal/world/relay_jobid_test.go
+internal/world/sharedmode_test.go
+internal/world/claude_precedence_test.go
+internal/world/jobmove_test.go
+internal/world/sessions_spawn.go
+internal/world/newsession_rooms_browser_test.go
+internal/world/rooms_test.go
+internal/world/sow_template_test.go
+internal/world/connect_test.go
+internal/world/childsessions.go
+internal/world/usage_ledger_test.go
+internal/world/accounts_agy_exit_test.go
+internal/world/ask_bg_test.go
+internal/world/delivery_test.go
+diff --git a/internal/relayclient/client.go b/internal/relayclient/client.go
+index d9b139f..6d476f7 100644
+--- a/internal/relayclient/client.go
++++ b/internal/relayclient/client.go
+@@ -74,6 +74,13 @@ type Handler interface {
+ 	Serve(connID uint32, payload []byte) (reply []byte, err error)
+ }
+ 
++// ConnCloser is an optional Handler extension: Closed is called once a relayed
++// connection ends (device left, relay said closed, handler error, or the relay
++// connection itself went down), so a handler can drop per-connection state.
++type ConnCloser interface {
++	Closed(connID uint32)
++}
++
+ // EchoHandler sends the payload back. It is the only v0 handler and exists for
+ // the transport measurements.
+ type EchoHandler struct{}
+@@ -268,6 +275,17 @@ func (c *Client) session(ctx context.Context, u, key string) error {
+ 		cancel()
+ 		conn.Close()
+ 		s.wg.Wait()
++		// connection ids are only meaningful within one relay connection
++		s.mu.Lock()
++		ids := make([]uint32, 0, len(s.conns))
++		for id := range s.conns {
++			ids = append(ids, id)
++		}
++		s.conns = map[uint32]*connState{}
++		s.mu.Unlock()
++		for _, id := range ids {
++			s.notifyClosed(id)
++		}
+ 	}()
+ 
+ 	devs := c.Allow
+@@ -380,12 +398,19 @@ func (s *session) drop(id uint32, notify bool) {
+ 	s.mu.Unlock()
+ 	if ok {
+ 		cs.cancel()
++		s.notifyClosed(id)
+ 	}
+ 	if ok && notify {
+ 		s.sendClose(id)
+ 	}
+ }
+ 
++func (s *session) notifyClosed(id uint32) {
++	if cc, ok := s.c.Handler.(ConnCloser); ok {
++		cc.Closed(id)
++	}
++}
++
+ func (s *session) sendClose(id uint32) {
+ 	b, _ := json.Marshal(struct {
+ 		Op   string `json:"op"`
+diff --git a/internal/relayclient/client_test.go b/internal/relayclient/client_test.go
+index bc7300c..9336061 100644
+--- a/internal/relayclient/client_test.go
++++ b/internal/relayclient/client_test.go
+@@ -782,3 +782,43 @@ func waitFor(t *testing.T, cond func() bool) {
+ 	}
+ 	t.Fatal("condition not reached")
+ }
++
++type closerHandler struct {
++	recHandler
++	cmu    sync.Mutex
++	closed []uint32
++}
++
++func (h *closerHandler) Closed(id uint32) {
++	h.cmu.Lock()
++	h.closed = append(h.closed, id)
++	h.cmu.Unlock()
++}
++func (h *closerHandler) closedIDs() []uint32 {
++	h.cmu.Lock()
++	defer h.cmu.Unlock()
++	return append([]uint32(nil), h.closed...)
++}
++
++// A handler that implements ConnCloser hears about every end of a relayed
++// connection: relay "closed", and the relay connection going away.
++func TestConnCloserHearsClosedAndSessionEnd(t *testing.T) {
++	fc := newFakeConn()
++	d, _ := fakeDialer(fc)
++	h := &closerHandler{}
++	c := newTestClient(t, d)
++	c.Handler = h
++	cancel, done := runBG(c)
++
++	fc.in <- ctl(`{"op":"open","conn":5,"device":"` + strings.Repeat("a", 64) + `"}`)
++	fc.in <- ctl(`{"op":"open","conn":6,"device":"` + strings.Repeat("b", 64) + `"}`)
++	fc.in <- ctl(`{"op":"closed","conn":5}`)
++	waitFor(t, func() bool { return len(h.closedIDs()) == 1 })
++	if got := h.closedIDs(); got[0] != 5 {
++		t.Fatalf("closed = %v, want [5]", got)
++	}
++	stop(t, cancel, done) // the relay connection ends: conn 6 is reported too
++	if got := h.closedIDs(); len(got) != 2 || got[1] != 6 {
++		t.Fatalf("closed = %v, want [5 6]", got)
++	}
++}
+diff --git a/internal/relayclient/e2e_noise_test.go b/internal/relayclient/e2e_noise_test.go
+new file mode 100644
+index 0000000..81c574e
+--- /dev/null
++++ b/internal/relayclient/e2e_noise_test.go
+@@ -0,0 +1,395 @@
++package relayclient
++
++import (
++	"context"
++	"fmt"
++	"net"
++	"net/http"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"syscall"
++	"testing"
++	"time"
++
++	"github.com/hotkhwan/aiagent/internal/relaycrypto"
++)
++
++// startWorker runs the real relay Worker locally (wrangler dev --local, temp
++// persistence, no account, no network resources) and returns its ws:// base.
++// It skips with a reason when node or the relay's wrangler is not installed
++// (cd relay && npm ci) or the Worker does not come up.
++func startWorker(t *testing.T) string {
++	t.Helper()
++	if testing.Short() {
++		t.Skip("skipping the local Worker test in -short mode")
++	}
++	if _, err := exec.LookPath("node"); err != nil {
++		t.Skip("node is not installed: cannot run the relay Worker locally (install Node, then cd relay && npm ci)")
++	}
++	relayDir, err := filepath.Abs("../../relay")
++	if err != nil {
++		t.Fatal(err)
++	}
++	wrangler := filepath.Join(relayDir, "node_modules", ".bin", "wrangler")
++	if _, err := os.Stat(wrangler); err != nil {
++		t.Skip("relay/node_modules/.bin/wrangler is missing: run `cd relay && npm ci` to enable this test")
++	}
++	ln, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Skipf("no free local port: %v", err)
++	}
++	port := ln.Addr().(*net.TCPAddr).Port
++	ln.Close()
++
++	tmp := t.TempDir()
++	logf, err := os.Create(filepath.Join(tmp, "wrangler.log"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	// The Worker's real config, with two edits for a local run: an absolute
++	// `main`, and a per-IP connection limit high enough for a test that opens
++	// dozens of sockets from 127.0.0.1 (the limit itself is covered by the
++	// vitest suite).
++	cfg, err := os.ReadFile(filepath.Join(relayDir, "wrangler.toml"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	local := strings.Replace(string(cfg), `main = "src/index.ts"`, fmt.Sprintf("main = %q", filepath.Join(relayDir, "src", "index.ts")), 1)
++	local = strings.Replace(local, "limit = 20,", "limit = 100000,", 1)
++	if local == string(cfg) || !strings.Contains(local, "limit = 100000,") {
++		t.Skip("relay/wrangler.toml changed shape: update startWorker")
++	}
++	cfgPath := filepath.Join(tmp, "wrangler.toml")
++	if err := os.WriteFile(cfgPath, []byte(local), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	cmd := exec.Command(wrangler, "dev", "--local", "-c", cfgPath, "--ip", "127.0.0.1", "--port", fmt.Sprint(port),
++		"--persist-to", filepath.Join(tmp, "state"))
++	cmd.Dir = relayDir
++	cmd.Env = append(os.Environ(), "CI=1", "WRANGLER_SEND_METRICS=false", "WRANGLER_LOG_PATH="+filepath.Join(tmp, "logs"),
++		"CLOUDFLARE_API_TOKEN=", "CLOUDFLARE_ACCOUNT_ID=")
++	cmd.Stdout, cmd.Stderr = logf, logf
++	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
++	if err := cmd.Start(); err != nil {
++		t.Skipf("cannot start wrangler: %v", err)
++	}
++	exited := make(chan struct{})
++	go func() { _ = cmd.Wait(); close(exited) }()
++	t.Cleanup(func() {
++		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
++		select {
++		case <-exited:
++		case <-time.After(5 * time.Second):
++			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
++			<-exited
++		}
++		logf.Close()
++	})
++
++	base := fmt.Sprintf("127.0.0.1:%d", port)
++	deadline := time.Now().Add(90 * time.Second)
++	for time.Now().Before(deadline) {
++		select {
++		case <-exited:
++			b, _ := os.ReadFile(logf.Name())
++			t.Skipf("the relay Worker exited at start-up: %s", tail(string(b)))
++		default:
++		}
++		if resp, err := http.Get("http://" + base + "/v0/server/aaaaaaaaaaaaaaaaaaaaaaaaaa"); err == nil {
++			resp.Body.Close()
++			return "ws://" + base
++		}
++		time.Sleep(300 * time.Millisecond)
++	}
++	t.Skip("the relay Worker did not become ready within 90 s")
++	return ""
++}
++
++func tail(s string) string {
++	if len(s) > 600 {
++		s = s[len(s)-600:]
++	}
++	return s
++}
++
++// noiseServer is one server side: identity, Noise allowlist, handler, relay
++// client, and a recorder of everything its WebSocket carries.
++type noiseServer struct {
++	id      *relaycrypto.ServerIdentity
++	sid     string
++	srv     *relaycrypto.Server
++	handler *NoiseHandler
++	rec     *recorder
++}
++
++// startServer starts the client against the Worker. relayAllow is the
++// allowlist handed to the relay; noiseAllow is the keys the Noise server
++// accepts. The probe device (relay-allowed only) proves the allowlist reached
++// the Worker before the test goes on.
++func startServer(t *testing.T, base, token string, relayAllow []string, noiseAllow ...[]byte) *noiseServer {
++	t.Helper()
++	id, err := relaycrypto.GenerateServerIdentity(nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	srv := relaycrypto.NewServer(id, relaycrypto.Options{})
++	for _, pub := range noiseAllow {
++		if _, err := srv.AllowDevice(pub); err != nil {
++			t.Fatal(err)
++		}
++	}
++	probeKey, _ := relaycrypto.GenerateDeviceKey(nil)
++	probe, _ := relaycrypto.NewDevice(probeKey, id.ServerID(), id.StaticPublic(), id.SigningPublic(), nil)
++	h := &NoiseHandler{Server: srv, Token: token}
++	s := &noiseServer{id: id, sid: id.ServerID(), srv: srv, handler: h, rec: &recorder{}}
++	c := &Client{
++		URL: base, ServerID: s.sid, KeyPath: filepath.Join(t.TempDir(), "relay-server.key"),
++		Handler: h, Allow: append(append([]string{}, relayAllow...), probe.Hash()), Dial: recordingDial(s.rec),
++	}
++	ctx, cancel := context.WithCancel(context.Background())
++	done := make(chan struct{})
++	go func() { _ = c.Run(ctx); close(done) }()
++	t.Cleanup(func() { cancel(); <-done })
++
++	deadline := time.Now().Add(15 * time.Second)
++	for time.Now().Before(deadline) {
++		if d, err := dialDevice(base, s.sid, probe, nil); err == nil {
++			d.close()
++			return s
++		}
++		time.Sleep(200 * time.Millisecond)
++	}
++	t.Fatal("the server never became reachable through the Worker")
++	return nil
++}
++
++func newDeviceFor(t *testing.T, s *noiseServer) (*relaycrypto.Device, []byte) {
++	t.Helper()
++	key, err := relaycrypto.GenerateDeviceKey(nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	dev, err := relaycrypto.NewDevice(key, s.id.ServerID(), s.id.StaticPublic(), s.id.SigningPublic(), nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	return dev, key.Public
++}
++
++// connect dials, handshakes and fails the test on error.
++func connect(t *testing.T, base string, s *noiseServer, dev *relaycrypto.Device, rec *recorder) *testDevice {
++	t.Helper()
++	d, err := dialDevice(base, s.sid, dev, rec)
++	if err != nil {
++		t.Fatalf("dial: %v", err)
++	}
++	t.Cleanup(d.close)
++	if err := d.handshake(); err != nil {
++		t.Fatalf("handshake: %v", err)
++	}
++	return d
++}
++
++func snapshotReq(token string) FrameRequest {
++	return FrameRequest{Method: "GET", Path: "/snapshot", Headers: map[string]string{"X-Aiagent-Token": token}}
++}
++
++// TestE2ENoiseSnapshotThroughRelay is slice T1 against the real Worker.
++func TestE2ENoiseSnapshotThroughRelay(t *testing.T) {
++	base := startWorker(t)
++	token := "t1-secret-token-" + strings.Repeat("7c", 8)
++
++	t.Run("right token gets the document, wrong token 401, nothing readable by the relay", func(t *testing.T) {
++		devKey, _ := relaycrypto.GenerateDeviceKey(nil)
++		// the device is built after the server so it can pin the server key
++		s := startServer(t, base, token, []string{relaycrypto.DeviceHash(devKey.Public)}, devKey.Public)
++		dev, _ := relaycrypto.NewDevice(devKey, s.id.ServerID(), s.id.StaticPublic(), s.id.SigningPublic(), nil)
++		devRec := &recorder{}
++		d := connect(t, base, s, dev, devRec)
++
++		r, err := d.send(snapshotReq(token))
++		if err != nil || r.Status != 200 || r.Body != TestSnapshotBody {
++			t.Fatalf("right token: %+v, %v", r, err)
++		}
++		if r, err := d.send(snapshotReq("wrong")); err != nil || r.Status != 401 || r.Body != "" {
++			t.Fatalf("wrong token: %+v, %v", r, err)
++		}
++		if r, err := d.send(FrameRequest{Method: "POST", Path: "/snapshot", Headers: map[string]string{"X-Aiagent-Token": token}}); err != nil || r.Status != 405 {
++			t.Fatalf("POST: %+v, %v", r, err)
++		}
++		if r, err := d.send(FrameRequest{Method: "GET", Path: "/sessions", Headers: map[string]string{"X-Aiagent-Token": token}}); err != nil || r.Status != 404 {
++			t.Fatalf("other path: %+v, %v", r, err)
++		}
++
++		// What the relay saw, on both of its sockets.
++		if !s.rec.contains(`"op":"allow"`) || devRec.size() == 0 {
++			t.Fatal("capture is empty: the check below would prove nothing")
++		}
++		for name, rec := range map[string]*recorder{"server side": s.rec, "device side": devRec} {
++			for _, secret := range []string{token, "noise-t1", `"test":true`, "/snapshot", "X-Aiagent-Token", "GET"} {
++				if rec.contains(secret) {
++					t.Fatalf("%s capture contains plaintext %q", name, secret)
++				}
++			}
++		}
++	})
++
++	t.Run("device not on the Noise allowlist is refused and gets no response", func(t *testing.T) {
++		okKey, _ := relaycrypto.GenerateDeviceKey(nil)
++		// the relay lets the stranger in (its relay list names it) but the Noise allowlist does not
++		strangerKey, _ := relaycrypto.GenerateDeviceKey(nil)
++		s2 := startServer(t, base, token, []string{relaycrypto.DeviceHash(strangerKey.Public)}, okKey.Public)
++		stranger, _ := relaycrypto.NewDevice(strangerKey, s2.id.ServerID(), s2.id.StaticPublic(), s2.id.SigningPublic(), nil)
++		d, err := dialDevice(base, s2.sid, stranger, nil)
++		if err != nil {
++			t.Fatalf("relay should admit it (relay-level allow): %v", err)
++		}
++		defer d.close()
++		if err := d.handshake(); err == nil {
++			t.Fatal("handshake must not complete for a device that is not allowlisted")
++		}
++		if _, out := s2.rec.counts(); out != 0 {
++			t.Fatalf("server wrote %d binary frames for a refused device, want 0", out)
++		}
++	})
++
++	t.Run("device unknown to the relay allowlist cannot even connect", func(t *testing.T) {
++		okKey, _ := relaycrypto.GenerateDeviceKey(nil)
++		s := startServer(t, base, token, nil, okKey.Public)
++		dev, _ := relaycrypto.NewDevice(okKey, s.id.ServerID(), s.id.StaticPublic(), s.id.SigningPublic(), nil)
++		if d, err := dialDevice(base, s.sid, dev, nil); err == nil {
++			d.close()
++			t.Fatal("relay admitted a device that is not on its allowlist")
++		}
++	})
++
++	t.Run("wrong server key: device pinned to another server fails at the handshake", func(t *testing.T) {
++		devKey, _ := relaycrypto.GenerateDeviceKey(nil)
++		s := startServer(t, base, token, []string{relaycrypto.DeviceHash(devKey.Public)}, devKey.Public)
++		other, _ := relaycrypto.GenerateServerIdentity(nil)
++		// pinned to `other`, but dialling s's endpoint
++		dev, _ := relaycrypto.NewDevice(devKey, other.ServerID(), other.StaticPublic(), other.SigningPublic(), nil)
++		d, err := dialDevice(base, s.sid, dev, nil)
++		if err != nil {
++			t.Fatal(err)
++		}
++		defer d.close()
++		if err := d.handshake(); err == nil {
++			t.Fatal("handshake must fail when the device pins a different server key")
++		}
++		if _, out := s.rec.counts(); out != 0 {
++			t.Fatalf("server answered a wrongly pinned device (%d binary frames)", out)
++		}
++	})
++
++	t.Run("tampered ciphertext closes the session", func(t *testing.T) {
++		devKey, _ := relaycrypto.GenerateDeviceKey(nil)
++		s := startServer(t, base, token, []string{relaycrypto.DeviceHash(devKey.Public)}, devKey.Public)
++		dev, _ := relaycrypto.NewDevice(devKey, s.id.ServerID(), s.id.StaticPublic(), s.id.SigningPublic(), nil)
++		d := connect(t, base, s, dev, nil)
++		if r, err := d.send(snapshotReq(token)); err != nil || r.Status != 200 {
++			t.Fatalf("baseline: %+v %v", r, err)
++		}
++		b, _ := jsonMarshal(snapshotReq(token))
++		frame, _ := d.sess.Seal(b)
++		frame[len(frame)/2] ^= 0x80
++		if err := d.writeBinary(frame); err != nil {
++			t.Fatal(err)
++		}
++		if err := d.expectClosed(3 * time.Second); err != nil {
++			t.Fatal(err)
++		}
++		// the connection is closed: a well-formed frame afterwards gets nothing
++		good, _ := d.sess.Seal(b)
++		_ = d.writeBinary(good)
++		if err := d.expectNoReply(2 * time.Second); err != nil {
++			t.Fatalf("after tamper: %v", err)
++		}
++	})
++
++	t.Run("replayed handshake message 1 creates no second session and no response", func(t *testing.T) {
++		devKey, _ := relaycrypto.GenerateDeviceKey(nil)
++		s := startServer(t, base, token, []string{relaycrypto.DeviceHash(devKey.Public)}, devKey.Public)
++		dev, _ := relaycrypto.NewDevice(devKey, s.id.ServerID(), s.id.StaticPublic(), s.id.SigningPublic(), nil)
++		d := connect(t, base, s, dev, nil)
++		if r, err := d.send(snapshotReq(token)); err != nil || r.Status != 200 {
++			t.Fatalf("baseline: %+v %v", r, err)
++		}
++		_, outBefore := s.rec.counts()
++
++		// the relay (or anyone on the path) replays M1 on a fresh connection
++		atk, err := dialDevice(base, s.sid, dev, nil)
++		if err != nil {
++			t.Fatal(err)
++		}
++		defer atk.close()
++		if err := atk.writeBinary(d.m1); err != nil {
++			t.Fatal(err)
++		}
++		if err := atk.expectClosed(3 * time.Second); err != nil {
++			t.Fatalf("replayed M1 on a new connection: %v", err)
++		}
++		// ... and on the established connection
++		_ = d.writeBinary(d.m1)
++		if err := d.expectNoReply(2 * time.Second); err != nil {
++			t.Fatalf("replayed M1 on the live connection: %v", err)
++		}
++		if _, outAfter := s.rec.counts(); outAfter != outBefore {
++			t.Fatalf("server wrote %d frames after replays, want 0 more", outAfter-outBefore)
++		}
++	})
++
++	t.Run("frame over 64 KiB closes the connection", func(t *testing.T) {
++		devKey, _ := relaycrypto.GenerateDeviceKey(nil)
++		s := startServer(t, base, token, []string{relaycrypto.DeviceHash(devKey.Public)}, devKey.Public)
++		dev, _ := relaycrypto.NewDevice(devKey, s.id.ServerID(), s.id.StaticPublic(), s.id.SigningPublic(), nil)
++
++		d := connect(t, base, s, dev, nil)
++		_ = d.writeBinary(make([]byte, MaxFrame+1)) // the Worker's limit
++		if err := d.expectClosed(3 * time.Second); err != nil {
++			t.Fatalf("frame of 64 KiB + 1: %v", err)
++		}
++
++		// exactly 64 KiB passes the Worker but is over the Noise frame limit:
++		// the server closes that connection
++		d2 := connect(t, base, s, dev, nil)
++		_ = d2.writeBinary(make([]byte, MaxFrame))
++		if err := d2.expectClosed(3 * time.Second); err != nil {
++			t.Fatalf("frame of exactly 64 KiB: %v", err)
++		}
++	})
++
++	t.Run("two serverIds do not cross", func(t *testing.T) {
++		devKey, _ := relaycrypto.GenerateDeviceKey(nil)
++		devHash := relaycrypto.DeviceHash(devKey.Public)
++		a := startServer(t, base, token, []string{devHash}, devKey.Public)
++		b := startServer(t, base, token, nil) // B allows nobody
++		devA, _ := relaycrypto.NewDevice(devKey, a.id.ServerID(), a.id.StaticPublic(), a.id.SigningPublic(), nil)
++
++		// A works
++		dA := connect(t, base, a, devA, nil)
++		if r, err := dA.send(snapshotReq(token)); err != nil || r.Status != 200 {
++			t.Fatalf("server A: %+v %v", r, err)
++		}
++		// at B: refused by the relay allowlist
++		if d, err := dialDevice(base, b.sid, devA, nil); err == nil {
++			d.close()
++			t.Fatal("device allowlisted at A was admitted at B")
++		}
++		// at B even if B's relay list named the device but B's Noise did not
++		b2 := startServer(t, base, token, []string{devHash})
++		d, err := dialDevice(base, b2.sid, devA, nil)
++		if err != nil {
++			t.Fatal(err)
++		}
++		defer d.close()
++		if err := d.handshake(); err == nil {
++			t.Fatal("device allowlisted at A completed a handshake at B")
++		}
++		if _, out := b2.rec.counts(); out != 0 {
++			t.Fatalf("server B answered with %d binary frames", out)
++		}
++	})
++}
+diff --git a/internal/relayclient/noisehandler.go b/internal/relayclient/noisehandler.go
+new file mode 100644
+index 0000000..2d6fd89
+--- /dev/null
++++ b/internal/relayclient/noisehandler.go
+@@ -0,0 +1,158 @@
++package relayclient
++
++import (
++	"crypto/sha256"
++	"crypto/subtle"
++	"encoding/json"
++	"errors"
++	"strings"
++	"sync"
++
++	"github.com/hotkhwan/aiagent/internal/relaycrypto"
++)
++
++// NoiseHandler is the relay v1 slice T1 handler: it terminates the Noise IK
++// handshake with a device and then serves exactly one framed request,
++// GET /snapshot, returning a fixed TEST document. It has no access to the API,
++// sessions, files or a shell, and it is not wired into cmd/aiagent.
++//
++// Per relayed connection: the first payload is IK message 1 (answered with
++// message 2), every later payload is one Noise transport frame holding a
++// request, answered with one frame holding the response. Any failure returns
++// an error, which closes that connection only. Nothing here logs keys,
++// tokens or payloads.
++type NoiseHandler struct {
++	// Server holds the identity and the allowlist (provisioned with
++	// Server.AllowDevice in T1).
++	Server *relaycrypto.Server
++	// Token is the value X-Aiagent-Token must carry.
++	Token string
++
++	mu    sync.Mutex
++	conns map[uint32]*relaycrypto.Session
++	seen  map[[32]byte]struct{}
++	order [][32]byte
++}
++
++// TestSnapshotBody is the fixed document served to a request with the right token.
++const TestSnapshotBody = `{"test":true,"relay":"noise-t1"}`
++
++const (
++	// maxSeenM1 bounds the replay memory (FIFO). A replayed message 1 older
++	// than this still cannot yield a response (the replayer lacks the device's
++	// ephemeral key); the memory only stops it from costing a session.
++	maxSeenM1 = 4096
++	// maxRequestJSON bounds what is parsed after decryption.
++	maxRequestJSON = 8 * 1024
++)
++
++// FrameRequest and FrameResponse are the JSON inside a Noise transport frame.
++type FrameRequest struct {
++	Method  string            `json:"method"`
++	Path    string            `json:"path"`
++	Headers map[string]string `json:"headers,omitempty"`
++}
++
++type FrameResponse struct {
++	Status int             `json:"status"`
++	Body   json.RawMessage `json:"body,omitempty"`
++}
++
++// Serve implements Handler.
++func (h *NoiseHandler) Serve(connID uint32, payload []byte) ([]byte, error) {
++	h.mu.Lock()
++	sess := h.conns[connID]
++	h.mu.Unlock()
++	if sess == nil {
++		return h.handshake(connID, payload)
++	}
++	pt, err := sess.Open(payload)
++	if err != nil {
++		h.Closed(connID)
++		return nil, err
++	}
++	resp := h.respond(pt)
++	b, err := json.Marshal(resp)
++	if err != nil {
++		h.Closed(connID)
++		return nil, err
++	}
++	frame, err := sess.Seal(b)
++	if err != nil {
++		h.Closed(connID)
++		return nil, err
++	}
++	return frame, nil
++}
++
++func (h *NoiseHandler) handshake(connID uint32, msg1 []byte) ([]byte, error) {
++	sum := sha256.Sum256(msg1)
++	h.mu.Lock()
++	if _, dup := h.seen[sum]; dup {
++		h.mu.Unlock()
++		return nil, errors.New("noise handler: handshake message replayed")
++	}
++	if h.seen == nil {
++		h.seen = map[[32]byte]struct{}{}
++	}
++	h.seen[sum] = struct{}{}
++	h.order = append(h.order, sum)
++	if len(h.order) > maxSeenM1 {
++		delete(h.seen, h.order[0])
++		h.order = h.order[1:]
++	}
++	h.mu.Unlock()
++
++	msg2, sess, err := h.Server.AcceptReconnect(msg1)
++	if err != nil {
++		return nil, err
++	}
++	h.mu.Lock()
++	if h.conns == nil {
++		h.conns = map[uint32]*relaycrypto.Session{}
++	}
++	h.conns[connID] = sess
++	h.mu.Unlock()
++	return msg2, nil
++}
++
++// Closed implements ConnCloser.
++func (h *NoiseHandler) Closed(connID uint32) {
++	h.mu.Lock()
++	sess := h.conns[connID]
++	delete(h.conns, connID)
++	h.mu.Unlock()
++	if sess != nil {
++		sess.Close()
++	}
++}
++
++func (h *NoiseHandler) respond(pt []byte) FrameResponse {
++	var req FrameRequest
++	if len(pt) > maxRequestJSON || json.Unmarshal(pt, &req) != nil {
++		return FrameResponse{Status: 400}
++	}
++	if req.Path != "/snapshot" {
++		return FrameResponse{Status: 404}
++	}
++	if req.Method != "GET" {
++		return FrameResponse{Status: 405}
++	}
++	var tok string
++	for k, v := range req.Headers {
++		if strings.EqualFold(k, "X-Aiagent-Token") {
++			tok = v
++			break
++		}
++	}
++	if !tokenEqual(tok, h.Token) || h.Token == "" {
++		return FrameResponse{Status: 401}
++	}
++	return FrameResponse{Status: 200, Body: json.RawMessage(TestSnapshotBody)}
++}
++
++// tokenEqual compares in constant time; hashing first hides the length too.
++func tokenEqual(got, want string) bool {
++	a, b := sha256.Sum256([]byte(got)), sha256.Sum256([]byte(want))
++	return subtle.ConstantTimeCompare(a[:], b[:]) == 1
++}
+diff --git a/internal/relayclient/noisehandler_test.go b/internal/relayclient/noisehandler_test.go
+new file mode 100644
+index 0000000..dd75375
+--- /dev/null
++++ b/internal/relayclient/noisehandler_test.go
+@@ -0,0 +1,176 @@
++package relayclient
++
++import (
++	"encoding/json"
++	"testing"
++
++	"github.com/hotkhwan/aiagent/internal/relaycrypto"
++)
++
++// handlerRig drives NoiseHandler directly (no relay, no sockets): the same
++// payloads the Worker would carry.
++type handlerRig struct {
++	h   *NoiseHandler
++	dev *relaycrypto.Device
++	srv *relaycrypto.Server
++	id  *relaycrypto.ServerIdentity
++}
++
++const testToken = "t1-test-token-4f9c1b"
++
++func newHandlerRig(t *testing.T) *handlerRig {
++	t.Helper()
++	id, err := relaycrypto.GenerateServerIdentity(nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	srv := relaycrypto.NewServer(id, relaycrypto.Options{})
++	key, err := relaycrypto.GenerateDeviceKey(nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err := srv.AllowDevice(key.Public); err != nil {
++		t.Fatal(err)
++	}
++	dev, err := relaycrypto.NewDevice(key, id.ServerID(), id.StaticPublic(), id.SigningPublic(), nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	return &handlerRig{h: &NoiseHandler{Server: srv, Token: testToken}, dev: dev, srv: srv, id: id}
++}
++
++func (r *handlerRig) open(t *testing.T, conn uint32) (*relaycrypto.Session, []byte) {
++	t.Helper()
++	rc, m1, err := r.dev.StartReconnect()
++	if err != nil {
++		t.Fatal(err)
++	}
++	m2, err := r.h.Serve(conn, m1)
++	if err != nil {
++		t.Fatalf("handshake: %v", err)
++	}
++	s, err := rc.Finish(m2)
++	if err != nil {
++		t.Fatal(err)
++	}
++	return s, m1
++}
++
++func (r *handlerRig) call(t *testing.T, conn uint32, s *relaycrypto.Session, req FrameRequest) (FrameResponse, error) {
++	t.Helper()
++	b, _ := json.Marshal(req)
++	f, _ := s.Seal(b)
++	out, err := r.h.Serve(conn, f)
++	if err != nil {
++		return FrameResponse{}, err
++	}
++	pt, err := s.Open(out)
++	if err != nil {
++		t.Fatal(err)
++	}
++	var resp FrameResponse
++	if err := json.Unmarshal(pt, &resp); err != nil {
++		t.Fatal(err)
++	}
++	return resp, nil
++}
++
++func TestNoiseHandlerRequests(t *testing.T) {
++	good := map[string]string{"X-Aiagent-Token": testToken}
++	cases := []struct {
++		name   string
++		req    FrameRequest
++		status int
++		body   string
++	}{
++		{"right token", FrameRequest{"GET", "/snapshot", good}, 200, TestSnapshotBody},
++		{"header name is case-insensitive", FrameRequest{"GET", "/snapshot", map[string]string{"x-aiagent-token": testToken}}, 200, TestSnapshotBody},
++		{"wrong token", FrameRequest{"GET", "/snapshot", map[string]string{"X-Aiagent-Token": "nope"}}, 401, ""},
++		{"no token", FrameRequest{"GET", "/snapshot", nil}, 401, ""},
++		{"empty token", FrameRequest{"GET", "/snapshot", map[string]string{"X-Aiagent-Token": ""}}, 401, ""},
++		{"prefix of token", FrameRequest{"GET", "/snapshot", map[string]string{"X-Aiagent-Token": testToken[:5]}}, 401, ""},
++		{"POST is 405", FrameRequest{"POST", "/snapshot", good}, 405, ""},
++		{"other path is 404", FrameRequest{"GET", "/sessions", good}, 404, ""},
++		{"other path wrong method is 404", FrameRequest{"DELETE", "/etc/passwd", good}, 404, ""},
++	}
++	for _, c := range cases {
++		t.Run(c.name, func(t *testing.T) {
++			r := newHandlerRig(t)
++			s, _ := r.open(t, 1)
++			resp, err := r.call(t, 1, s, c.req)
++			if err != nil {
++				t.Fatal(err)
++			}
++			if resp.Status != c.status || string(resp.Body) != c.body {
++				t.Fatalf("got %d %q, want %d %q", resp.Status, resp.Body, c.status, c.body)
++			}
++		})
++	}
++}
++
++func TestNoiseHandlerEmptyConfiguredTokenNeverMatches(t *testing.T) {
++	r := newHandlerRig(t)
++	r.h.Token = ""
++	s, _ := r.open(t, 1)
++	resp, _ := r.call(t, 1, s, FrameRequest{"GET", "/snapshot", map[string]string{"X-Aiagent-Token": ""}})
++	if resp.Status != 401 {
++		t.Fatalf("status %d, want 401 when no token is configured", resp.Status)
++	}
++}
++
++func TestNoiseHandlerReplayedM1IsRefused(t *testing.T) {
++	r := newHandlerRig(t)
++	_, m1 := r.open(t, 1)
++	if out, err := r.h.Serve(2, m1); err == nil || out != nil {
++		t.Fatalf("replayed message 1 on a new connection must fail with no reply, got %v %v", out, err)
++	}
++}
++
++func TestNoiseHandlerClosedForgetsTheSession(t *testing.T) {
++	r := newHandlerRig(t)
++	s, _ := r.open(t, 1)
++	r.h.Closed(1)
++	b, _ := json.Marshal(FrameRequest{"GET", "/snapshot", map[string]string{"X-Aiagent-Token": testToken}})
++	f, _ := s.Seal(b)
++	if out, err := r.h.Serve(1, f); err == nil || out != nil {
++		t.Fatal("a frame on a closed connection must not be answered")
++	}
++}
++
++func TestNoiseHandlerTamperedFrameClosesSession(t *testing.T) {
++	r := newHandlerRig(t)
++	s, _ := r.open(t, 1)
++	b, _ := json.Marshal(FrameRequest{"GET", "/snapshot", map[string]string{"X-Aiagent-Token": testToken}})
++	f, _ := s.Seal(b)
++	f[len(f)/2] ^= 0x01
++	if out, err := r.h.Serve(1, f); err == nil || out != nil {
++		t.Fatal("tampered frame must fail")
++	}
++	// the session is gone: even an honest next frame is not answered
++	f2, _ := s.Seal(b)
++	if out, err := r.h.Serve(1, f2); err == nil || out != nil {
++		t.Fatal("session must stay closed after a failed frame")
++	}
++}
++
++func TestNoiseHandlerOversizeFrameCloses(t *testing.T) {
++	r := newHandlerRig(t)
++	r.open(t, 1)
++	if out, err := r.h.Serve(1, make([]byte, MaxFrame)); err == nil || out != nil {
++		t.Fatal("a 64 KiB frame is over the Noise limit and must close the session")
++	}
++}
++
++func TestNoiseHandlerUnknownDeviceGetsNothing(t *testing.T) {
++	r := newHandlerRig(t)
++	key, _ := relaycrypto.GenerateDeviceKey(nil)
++	// same server pins, different device key that was never provisioned
++	other, err := relaycrypto.NewDevice(key, r.id.ServerID(), r.id.StaticPublic(), r.id.SigningPublic(), nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	_, m1, _ := other.StartReconnect()
++	if out, err := r.h.Serve(1, m1); err == nil || out != nil {
++		t.Fatal("device not on the allowlist must get no reply")
++	}
++}
+diff --git a/internal/relayclient/testdevice_test.go b/internal/relayclient/testdevice_test.go
+new file mode 100644
+index 0000000..ecd8cc6
+--- /dev/null
++++ b/internal/relayclient/testdevice_test.go
+@@ -0,0 +1,224 @@
++package relayclient
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"net/http"
++	"sync"
++	"time"
++
++	"github.com/hotkhwan/aiagent/internal/relaycrypto"
++)
++
++// recorder keeps every WebSocket message that crosses a connection it wraps,
++// in both directions: exactly what the relay Worker is handed or hands out
++// (decoded from the WebSocket frame, so masking cannot hide a plaintext).
++type recorder struct {
++	mu     sync.Mutex
++	all    bytes.Buffer
++	binIn  int // binary messages read
++	binOut int // binary messages written
++	m1     [][]byte
++}
++
++func (r *recorder) note(in bool, t MsgType, b []byte) {
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	r.all.Write(b)
++	r.all.WriteByte(0)
++	if t == Binary {
++		if in {
++			r.binIn++
++		} else {
++			r.binOut++
++		}
++	}
++}
++
++func (r *recorder) contains(s string) bool {
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	return bytes.Contains(r.all.Bytes(), []byte(s))
++}
++
++func (r *recorder) size() int {
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	return r.all.Len()
++}
++
++func (r *recorder) counts() (in, out int) {
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	return r.binIn, r.binOut
++}
++
++type recConn struct {
++	Conn
++	rec *recorder
++}
++
++func (c recConn) Read(ctx context.Context) (MsgType, []byte, error) {
++	t, b, err := c.Conn.Read(ctx)
++	if err == nil {
++		c.rec.note(true, t, b)
++	}
++	return t, b, err
++}
++
++func (c recConn) Write(ctx context.Context, t MsgType, b []byte) error {
++	c.rec.note(false, t, b)
++	return c.Conn.Write(ctx, t, b)
++}
++
++// recordingDial is a DialFunc for Client that records everything it carries.
++func recordingDial(rec *recorder) DialFunc {
++	return func(ctx context.Context, url string, h http.Header) (Conn, error) {
++		c, err := dialWebSocket(ctx, url, h)
++		if err != nil {
++			return nil, err
++		}
++		return recConn{c, rec}, nil
++	}
++}
++
++// testDevice is a Go device: it dials the device endpoint of the relay, runs
++// Noise IK and sends framed requests. Test helper only.
++type testDevice struct {
++	conn Conn
++	dev  *relaycrypto.Device
++	sess *relaycrypto.Session
++	m1   []byte
++}
++
++const deviceTimeout = 10 * time.Second
++
++// dialDevice opens the device WebSocket (no handshake yet).
++func dialDevice(base, sid string, dev *relaycrypto.Device, rec *recorder) (*testDevice, error) {
++	ctx, cancel := context.WithTimeout(context.Background(), deviceTimeout)
++	defer cancel()
++	c, err := dialWebSocket(ctx, fmt.Sprintf("%s/v0/device/%s?device=%s", base, sid, dev.Hash()), nil)
++	if err != nil {
++		return nil, err
++	}
++	if rec != nil {
++		c = recConn{c, rec}
++	}
++	return &testDevice{conn: c, dev: dev}, nil
++}
++
++// readBinary returns the next binary message, skipping relay control text.
++func (d *testDevice) readBinary() ([]byte, error) {
++	ctx, cancel := context.WithTimeout(context.Background(), deviceTimeout)
++	defer cancel()
++	for {
++		t, b, err := d.conn.Read(ctx)
++		if err != nil {
++			return nil, err
++		}
++		if t == Binary {
++			return b, nil
++		}
++	}
++}
++
++func (d *testDevice) writeBinary(b []byte) error {
++	ctx, cancel := context.WithTimeout(context.Background(), deviceTimeout)
++	defer cancel()
++	return d.conn.Write(ctx, Binary, b)
++}
++
++// handshake sends IK message 1 and finishes on message 2.
++func (d *testDevice) handshake() error {
++	rc, m1, err := d.dev.StartReconnect()
++	if err != nil {
++		return err
++	}
++	d.m1 = m1
++	if err := d.writeBinary(m1); err != nil {
++		return err
++	}
++	m2, err := d.readBinary()
++	if err != nil {
++		return fmt.Errorf("no handshake reply: %w", err)
++	}
++	d.sess, err = rc.Finish(m2)
++	return err
++}
++
++type reply struct {
++	Status int
++	Body   string
++}
++
++// send seals one request and returns the decrypted response.
++func (d *testDevice) send(req FrameRequest) (reply, error) {
++	b, _ := json.Marshal(req)
++	frame, err := d.sess.Seal(b)
++	if err != nil {
++		return reply{}, err
++	}
++	return d.sendRaw(frame)
++}
++
++// sendRaw sends an already-built frame and decrypts the answer.
++func (d *testDevice) sendRaw(frame []byte) (reply, error) {
++	if err := d.writeBinary(frame); err != nil {
++		return reply{}, err
++	}
++	enc, err := d.readBinary()
++	if err != nil {
++		return reply{}, err
++	}
++	pt, err := d.sess.Open(enc)
++	if err != nil {
++		return reply{}, err
++	}
++	var r FrameResponse
++	if err := json.Unmarshal(pt, &r); err != nil {
++		return reply{}, err
++	}
++	return reply{r.Status, string(r.Body)}, nil
++}
++
++func (d *testDevice) close() { _ = d.conn.Close() }
++
++// expectNoReply reports an error if a binary message arrives before the
++// connection is closed (or the short wait ends).
++func (d *testDevice) expectNoReply(wait time.Duration) error {
++	ctx, cancel := context.WithTimeout(context.Background(), wait)
++	defer cancel()
++	for {
++		t, _, err := d.conn.Read(ctx)
++		if err != nil {
++			return nil // closed or quiet: no response
++		}
++		if t == Binary {
++			return errors.New("received a binary response, expected none")
++		}
++	}
++}
++
++func jsonMarshal(v any) ([]byte, error) { return json.Marshal(v) }
++
++// expectClosed requires the relay to close this connection within wait, with
++// no binary response before that.
++func (d *testDevice) expectClosed(wait time.Duration) error {
++	ctx, cancel := context.WithTimeout(context.Background(), wait)
++	defer cancel()
++	for {
++		t, _, err := d.conn.Read(ctx)
++		if err != nil {
++			if ctx.Err() != nil {
++				return errors.New("connection still open after the wait")
++			}
++			return nil
++		}
++		if t == Binary {
++			return errors.New("received a binary response, expected none")
++		}
++	}
++}
+diff --git a/internal/relaycrypto/handshake.go b/internal/relaycrypto/handshake.go
+index 13a202b..c4eb56b 100644
+--- a/internal/relaycrypto/handshake.go
++++ b/internal/relaycrypto/handshake.go
+@@ -266,6 +266,21 @@ func (s *Server) Confirm(deviceHash, sas string) (*Session, error) {
+ 	return p.session, nil
+ }
+ 
++// AllowDevice puts a device's X25519 public key on the allowlist without a
++// pairing, for keys the operator or a test provisioned out of band (relay
++// slice T1). It does no key confirmation: whoever calls it vouches for the
++// key. Returns the deviceHash. Revoke undoes it.
++func (s *Server) AllowDevice(devicePub []byte) (string, error) {
++	if len(devicePub) != keyLen {
++		return "", errors.New("relaycrypto: device key must be 32 bytes")
++	}
++	dh := DeviceHash(devicePub)
++	s.mu.Lock()
++	s.allow[dh] = clone(devicePub)
++	s.mu.Unlock()
++	return dh, nil
++}
++
+ // AcceptReconnect reads IK message 1 from an allowlisted device and returns
+ // message 2 plus the server session. Message 1 is 0-RTT and replayable, so
+ // any payload in it is refused.
+diff --git a/internal/relaycrypto/relaycrypto_test.go b/internal/relaycrypto/relaycrypto_test.go
+index 5b18762..44fc4cf 100644
+--- a/internal/relaycrypto/relaycrypto_test.go
++++ b/internal/relaycrypto/relaycrypto_test.go
+@@ -631,3 +631,49 @@ func TestConcurrentTrafficAndRevoke(t *testing.T) {
+ 		t.Fatalf("after concurrent revoke: got %v, want ErrSessionClosed", err)
+ 	}
+ }
++
++// AllowDevice is the pre-provisioned allowlist entry used by the relay T1
++// slice (no pairing). It must admit exactly the key given, refuse malformed
++// keys, and be undone by Revoke.
++func TestAllowDeviceProvisionsAllowlist(t *testing.T) {
++	id, err := GenerateServerIdentity(nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	srv := NewServer(id, Options{})
++	devKey, _ := GenerateDeviceKey(nil)
++	otherKey, _ := GenerateDeviceKey(nil)
++
++	if _, err := srv.AllowDevice([]byte("short")); err == nil {
++		t.Fatal("a key that is not 32 bytes must be refused")
++	}
++	dh, err := srv.AllowDevice(devKey.Public)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if dh != DeviceHash(devKey.Public) || !srv.IsAllowed(dh) {
++		t.Fatal("device not on the allowlist after AllowDevice")
++	}
++
++	dev, _ := NewDevice(devKey, id.ServerID(), id.StaticPublic(), id.SigningPublic(), nil)
++	rc, m1, _ := dev.StartReconnect()
++	m2, sess, err := srv.AcceptReconnect(m1)
++	if err != nil {
++		t.Fatalf("provisioned device refused: %v", err)
++	}
++	if _, err := rc.Finish(m2); err != nil || sess == nil {
++		t.Fatalf("device finish: %v", err)
++	}
++
++	other, _ := NewDevice(otherKey, id.ServerID(), id.StaticPublic(), id.SigningPublic(), nil)
++	_, om1, _ := other.StartReconnect()
++	if _, _, err := srv.AcceptReconnect(om1); !errors.Is(err, ErrNotAllowed) {
++		t.Fatalf("device that was never provisioned: got %v, want ErrNotAllowed", err)
++	}
++
++	srv.Revoke(dh)
++	_, m1b, _ := dev.StartReconnect()
++	if _, _, err := srv.AcceptReconnect(m1b); !errors.Is(err, ErrNotAllowed) {
++		t.Fatalf("after Revoke: got %v, want ErrNotAllowed", err)
++	}
++}
+
+exec
+/bin/zsh -lc "rg --files -g AGENTS.md -g '"'!node_modules'"' -g '"'!vendor'"'; cat docs/V6_RELAY_T1_NOTES.md; nl -ba internal/relaycrypto/session.go; nl -ba internal/relaycrypto/handshake.go" in /tmp/t1rev/codex2
+ succeeded in 0ms:
+# V6 relay slice T1: Noise IK through the real Worker
+
+Status: built on branch `feat/relay-noise-t1` (from v1.32.12 + V6 docs). Server and Worker side only.
+Not wired into `cmd/aiagent`, no CLI flag, no app change, no pairing contract change. Gate G1 applies:
+test payloads only. AI-assisted work, not an independent cryptographic audit.
+
+## What it is
+
+- `internal/relayclient/noisehandler.go`: `NoiseHandler`, a `relayclient.Handler`. Per relayed connection:
+  first payload = Noise IK message 1, answered with message 2; every later payload = one Noise transport
+  frame holding one request, answered with one frame holding the response.
+- Request (JSON, inside the frame): `{"method":"GET","path":"/snapshot","headers":{"X-Aiagent-Token":"..."}}`.
+  Response: `{"status":200,"body":{"test":true,"relay":"noise-t1"}}`.
+  200 only if the token equals the configured token (SHA-256 of both, then `subtle.ConstantTimeCompare`;
+  an empty configured token never matches), 401 otherwise, 404 for any other path, 405 for a non-GET on
+  `/snapshot`, 400 for unparsable JSON. Order: path, method, token.
+- Any handshake or frame error returns an error: that one connection is closed (the client sends `close`
+  to the Worker). Nothing logs keys, tokens or payloads. The handler imports no `internal/world`, no API,
+  no files, no shell.
+- Replay memory: SHA-256 of every message 1 seen (4096, FIFO). A repeated M1 is refused before any
+  handshake work, so it creates no session and no reply.
+- `relayclient.ConnCloser` (optional Handler extension) lets the handler drop per-connection state when
+  a connection ends, including when the whole relay connection drops (connIds are only valid inside one
+  relay connection, so stale state must not survive a reconnect).
+- Test device: `internal/relayclient/testdevice_test.go` (dials `/v0/device/<sid>?device=<hash>`, runs IK
+  with `relaycrypto.Device`, seals requests). Recorder wraps both WebSockets and keeps every message in
+  both directions, decoded from the WebSocket frame (so WebSocket masking cannot hide plaintext).
+
+## Changes to `internal/relaycrypto` (for the crypto reviewers)
+
+Only one, plus its test:
+
+- `handshake.go`: `func (s *Server) AllowDevice(devicePub []byte) (string, error)`. Adds a 32-byte X25519
+  key to the allowlist without pairing (T1 has no pairing); returns the deviceHash. Why: the allowlist map
+  is private and pairing is the only other way in. It does no key confirmation: the caller vouches for the
+  key. `Revoke` undoes it. No handshake, cipher or key-schedule code was touched.
+- `relaycrypto_test.go`: `TestAllowDeviceProvisionsAllowlist` (admits the provisioned key, refuses a
+  short key, refuses an unprovisioned device, refuses again after `Revoke`).
+
+Also `internal/relayclient/client.go`: `ConnCloser` hook (called from `drop` and when a relay session
+ends). The Worker (`relay/`) is unchanged.
+
+## How to run
+
+```
+cd relay && npm ci                                  # once; provides wrangler 4.135.0
+go test -race ./internal/relaycrypto ./internal/relayclient
+go test -race -run 'E2ENoise|NoiseHandler' -v ./internal/relayclient
+```
+
+`TestE2ENoiseSnapshotThroughRelay` starts `relay/node_modules/.bin/wrangler dev --local` on a free
+127.0.0.1 port with temp persistence (`--persist-to`, `WRANGLER_SEND_METRICS=false`, no account token) and
+kills it at the end. It skips with a reason when node or relay/node_modules is missing, in `-short`, or if
+the Worker cannot start in 90 s. It never runs `wrangler deploy` and touches no account resource.
+One deviation from the real config, in a temp copy of `relay/wrangler.toml`: the per-IP connection limit is
+raised from 20/min to 100000/min (the test opens dozens of sockets from 127.0.0.1; the limit itself is
+covered by `relay/test`). The preview Worker run is for the owner.
+
+## Wire, one request (bytes the Worker carries)
+
+Device WebSocket (binary messages, no prefix) and server WebSocket (binary messages, 4-byte big-endian
+connId prefix; text messages are relay control JSON).
+
+1. Server -> Worker (text): `{"op":"allow","devices":["<deviceHash>",...]}` (plaintext, relay-level allowlist).
+2. Device -> Worker: GET `/v0/device/<serverId>?device=<deviceHash>` (WebSocket upgrade; hash visible).
+3. Worker -> Server (text): `{"op":"open","conn":N,"device":"<hash>"}`.
+4. Device -> Worker -> Server: **M1** = Noise `IK` message 1, 96 bytes (`e` 32 + encrypted `s` 48 + encrypted empty payload 16), prologue `aiagent-relay-v1\0<serverId>`; server side gets `[connId(4)] ++ M1`.
+5. Server -> Worker -> Device: `[connId(4)] ++ M2`, M2 = 48 bytes (`e` 32 + 16 tag). Both sides now hold two ChaChaPoly CipherStates (implicit counters).
+6. Device -> server: frame = `AEAD(JSON request) ` = len(JSON)+16 bytes, e.g. request JSON ~90 bytes -> ~106 bytes.
+7. Server -> device: frame = `AEAD(JSON response)`, response JSON `{"status":200,"body":{"test":true,"relay":"noise-t1"}}` (~55 bytes) -> ~71 bytes.
+8. Close: either side; Worker sends `{"op":"closed","conn":N}` or the server sends `{"op":"close","conn":N}`.
+
+The relay sees: serverId, deviceHash, sizes, timing, the allow list, M1/M2 (public keys and ciphertext) and
+opaque frames. It must not see the token, the path, the method or the body (the test greps for them).
+
+## Test table (all real, against the Worker unless noted)
+
+| Test | What it proves |
+|---|---|
+| right token / wrong token / POST / other path (subtest 1) | 200 + fixed body; 401 with no body; 405; 404 |
+| same subtest, capture | token, `noise-t1`, `"test":true`, `/snapshot`, `GET`, header name appear in NO byte either WebSocket carried; positive control: capture is non-empty and contains the plaintext `"op":"allow"` |
+| device not on the Noise allowlist (relay lets it in) | no M2, no binary frame ever written by the server |
+| device not on the relay allowlist | upgrade refused (403) |
+| wrong server key (device pinned to another server) | handshake fails, server writes nothing |
+| tampered ciphertext (one byte flipped) | connection closed, no reply; a later valid frame also gets nothing |
+| replayed M1 (new connection and live connection) | new connection closed, no M2, server wrote 0 more frames |
+| frame of 64 KiB + 1 (Worker limit) and exactly 64 KiB (over Noise limit) | connection closed, no reply |
+| two serverIds | device allowlisted at A works at A, is refused at B by the relay list, and with B's relay list naming it, fails B's handshake |
+| `NoiseHandler*` unit tests (no relay) | same cases at handler level incl. case-insensitive header, empty/prefix token, empty configured token, closed connection forgets session |
+| `TestConnCloserHearsClosedAndSessionEnd` | hook fires on `closed` and at relay session end |
+
+Mutation check done by hand: disabling the M1 replay memory fails the replay tests; the dedicated checks
+do detect it.
+
+## Known gaps vs the plan (nothing here is production)
+
+- No pairing (IKpsk2 + SAS): keys are provisioned by the test via `AllowDevice`.
+- No mux: one request per round trip; no streams, no flow control, no SSE.
+- No revocation wiring: `Server.Revoke` exists in relaycrypto but nothing calls it from the handler, and
+  the relay-level allowlist is only what the client sent at connect time.
+- GET only, one path, fixed document; no real `X-Aiagent-Token` store, no `devicegate` routes (A5).
+- Replay memory is in-process and bounded (4096); a restart forgets it (a replayed M1 still cannot yield
+  a response: the replayer lacks the device ephemeral key, it can only cost one handshake).
+- Server identity in the test is generated in memory; `LoadOrCreateServerIdentity` is not exercised here.
+- Preview Worker run (owner), interop with Node/Dart clients (X1), rate-limit/DoS review (review pack 7).
+
+G1 items still open: P1 review pack zero open High; owner signature; `--relay-noise` flag (default off)
+does not exist yet; no real customer data over the relay.
+     1	package relaycrypto
+     2	
+     3	import (
+     4		"errors"
+     5		"sync"
+     6		"sync/atomic"
+     7	
+     8		"github.com/flynn/noise"
+     9	)
+    10	
+    11	const (
+    12		// MaxFrameLen is the largest encrypted frame: Noise's 65535-byte message
+    13		// limit, which keeps every frame under the relay's 64 KiB cap.
+    14		MaxFrameLen = noise.MaxMsgLen
+    15		tagLen      = 16
+    16		// MaxPlaintextLen is the largest payload one frame can carry.
+    17		MaxPlaintextLen = MaxFrameLen - tagLen
+    18	)
+    19	
+    20	var (
+    21		ErrFrameTooLarge = errors.New("relaycrypto: frame larger than 64 KiB")
+    22		ErrFrameAuth     = errors.New("relaycrypto: frame failed authentication (tampered, replayed, reordered or reflected)")
+    23		ErrSessionClosed = errors.New("relaycrypto: session closed")
+    24	)
+    25	
+    26	// Session is one direction pair of Noise transport CipherStates. Nonces are
+    27	// implicit counters, so frames must arrive exactly once and in order (the
+    28	// WebSocket gives that); anything else fails authentication. Any failure on
+    29	// Open closes the session: fail closed, start a new handshake.
+    30	type Session struct {
+    31		sendMu sync.Mutex
+    32		send   *noise.CipherState
+    33		recvMu sync.Mutex
+    34		recv   *noise.CipherState
+    35	
+    36		closed    atomic.Bool
+    37		closeOnce sync.Once
+    38		onClose   func()
+    39	
+    40		handshakeHash []byte
+    41		deviceHash    string
+    42	}
+    43	
+    44	func newSession(send, recv *noise.CipherState, h []byte, deviceHash string) *Session {
+    45		return &Session{send: send, recv: recv, handshakeHash: clone(h), deviceHash: deviceHash}
+    46	}
+    47	
+    48	// Seal encrypts one frame.
+    49	func (s *Session) Seal(plaintext []byte) ([]byte, error) {
+    50		if len(plaintext) > MaxPlaintextLen {
+    51			return nil, ErrFrameTooLarge
+    52		}
+    53		s.sendMu.Lock()
+    54		defer s.sendMu.Unlock()
+    55		if s.closed.Load() {
+    56			return nil, ErrSessionClosed
+    57		}
+    58		return s.send.Encrypt(nil, nil, plaintext)
+    59	}
+    60	
+    61	// Open authenticates and decrypts the next frame.
+    62	func (s *Session) Open(frame []byte) ([]byte, error) {
+    63		s.recvMu.Lock()
+    64		defer s.recvMu.Unlock()
+    65		if s.closed.Load() {
+    66			return nil, ErrSessionClosed
+    67		}
+    68		if len(frame) > MaxFrameLen {
+    69			s.Close()
+    70			return nil, ErrFrameTooLarge
+    71		}
+    72		pt, err := s.recv.Decrypt(nil, nil, frame)
+    73		if err != nil {
+    74			s.Close()
+    75			return nil, ErrFrameAuth
+    76		}
+    77		return pt, nil
+    78	}
+    79	
+    80	// Close ends the session; later Seal/Open return ErrSessionClosed.
+    81	func (s *Session) Close() {
+    82		s.closeOnce.Do(func() {
+    83			s.closed.Store(true)
+    84			if s.onClose != nil {
+    85				s.onClose()
+    86			}
+    87		})
+    88	}
+    89	
+    90	// HandshakeHash is the Noise handshake hash h (channel binding).
+    91	func (s *Session) HandshakeHash() []byte { return clone(s.handshakeHash) }
+    92	
+    93	// DeviceHash names the device on the other end (server side) or this
+    94	// device (device side).
+    95	func (s *Session) DeviceHash() string { return s.deviceHash }
+     1	package relaycrypto
+     2	
+     3	import (
+     4		"crypto/ed25519"
+     5		"crypto/rand"
+     6		"crypto/sha256"
+     7		"crypto/subtle"
+     8		"encoding/binary"
+     9		"errors"
+    10		"fmt"
+    11		"io"
+    12		"sync"
+    13		"time"
+    14	
+    15		"github.com/flynn/noise"
+    16	)
+    17	
+    18	// Cipher suite: X25519, ChaCha20-Poly1305, SHA-256 (spec 41 §4.3). SHA-256
+    19	// over BLAKE2s because WebCrypto has SHA-256 natively and every Dart/JS
+    20	// crypto package has it, so the later web and Flutter ports need no extra
+    21	// hash implementation; Noise allows either.
+    22	var suite = noise.NewCipherSuite(noise.DH25519, noise.CipherChaChaPoly, noise.HashSHA256)
+    23	
+    24	const (
+    25		// ProtocolPairing and ProtocolReconnect are the full Noise protocol names.
+    26		ProtocolPairing   = "Noise_IKpsk2_25519_ChaChaPoly_SHA256"
+    27		ProtocolReconnect = "Noise_IK_25519_ChaChaPoly_SHA256"
+    28	
+    29		// PairingWindow is how long a pairing secret P is valid.
+    30		PairingWindow = 10 * time.Minute
+    31	
+    32		pskPlacement = 2
+    33		prologueBase = "aiagent-relay-v1\x00"
+    34		sasLabel     = "aiagent-relay-sas-v1\x00"
+    35		// pairConfirmLabel is the device's first transport frame after IKpsk2.
+    36		// Under psk2 the server cannot tell a wrong P from message 1; only a
+    37		// device that knew P can produce this frame.
+    38		pairConfirmLabel = "aiagent-pair-confirm-v1"
+    39	)
+    40	
+    41	var (
+    42		ErrNoPairing        = errors.New("relaycrypto: no pairing window open (expired, used or never opened)")
+    43		ErrHandshake        = errors.New("relaycrypto: handshake failed")
+    44		ErrNotAllowed       = errors.New("relaycrypto: device is not on the allowlist")
+    45		ErrSASMismatch      = errors.New("relaycrypto: confirmation code does not match")
+    46		ErrPairingExpired   = errors.New("relaycrypto: pairing window expired before confirmation")
+    47		ErrUnknownDevice    = errors.New("relaycrypto: no pending pairing for this device")
+    48		ErrServerIDMismatch = errors.New("relaycrypto: serverId does not match the server public key")
+    49		ErrEarlyData        = errors.New("relaycrypto: handshake message carries a payload; 0-RTT data is refused")
+    50	)
+    51	
+    52	// Prologue binds every handshake to the protocol version and the serverId.
+    53	func Prologue(serverID string) []byte { return []byte(prologueBase + serverID) }
+    54	
+    55	// deriveSAS turns the handshake hash into 6 decimal digits. In IKpsk2 the
+    56	// hash has P mixed in (MixKeyAndHash(psk)), so a relay without P cannot
+    57	// compute it. The 64-bit to 10^6 reduction bias is about 2^-44.
+    58	func deriveSAS(h []byte) string {
+    59		m := sha256.Sum256(append([]byte(sasLabel), h...))
+    60		return fmt.Sprintf("%06d", binary.BigEndian.Uint64(m[:8])%1_000_000)
+    61	}
+    62	
+    63	// --- server ---------------------------------------------------------------
+    64	
+    65	// Options are the server's injectable dependencies.
+    66	type Options struct {
+    67		Now  func() time.Time // nil: time.Now
+    68		Rand io.Reader        // nil: crypto/rand
+    69	}
+    70	
+    71	// PairingTicket is what goes into the QR code / link fragment.
+    72	type PairingTicket struct {
+    73		ServerID            string
+    74		ServerPublic        []byte            // X25519, pinned for Noise
+    75		ServerSigningPublic ed25519.PublicKey // Ed25519, part of serverId
+    76		Secret              []byte            // P, 32 bytes
+    77		ExpiresAt           time.Time
+    78	}
+    79	
+    80	type pairWindow struct {
+    81		secret  []byte
+    82		expires time.Time
+    83	}
+    84	
+    85	type pendingDevice struct {
+    86		pub     []byte
+    87		sas     string
+    88		expires time.Time
+    89		session *Session
+    90	}
+    91	
+    92	// Server holds the server identity, the one open pairing window, devices
+    93	// waiting for Confirm, the allowlist and the live sessions per device.
+    94	type Server struct {
+    95		id   *ServerIdentity
+    96		now  func() time.Time
+    97		rand io.Reader
+    98	
+    99		mu      sync.Mutex
+   100		window  *pairWindow
+   101		pending map[string]*pendingDevice
+   102		allow   map[string][]byte
+   103		live    map[string]map[*Session]struct{}
+   104	}
+   105	
+   106	// NewServer makes a server; it is in-memory only (the prototype does not
+   107	// persist the allowlist).
+   108	func NewServer(id *ServerIdentity, o Options) *Server {
+   109		if o.Now == nil {
+   110			o.Now = time.Now
+   111		}
+   112		if o.Rand == nil {
+   113			o.Rand = rand.Reader
+   114		}
+   115		return &Server{
+   116			id: id, now: o.Now, rand: o.Rand,
+   117			pending: map[string]*pendingDevice{},
+   118			allow:   map[string][]byte{},
+   119			live:    map[string]map[*Session]struct{}{},
+   120		}
+   121	}
+   122	
+   123	// OpenPairing creates a fresh one-time P valid for PairingWindow. It
+   124	// replaces any earlier unused P.
+   125	func (s *Server) OpenPairing() (PairingTicket, error) {
+   126		p := make([]byte, keyLen)
+   127		if _, err := io.ReadFull(s.rand, p); err != nil {
+   128			return PairingTicket{}, fmt.Errorf("relaycrypto: %w", err)
+   129		}
+   130		s.mu.Lock()
+   131		defer s.mu.Unlock()
+   132		if s.window != nil {
+   133			clear(s.window.secret)
+   134		}
+   135		exp := s.now().Add(PairingWindow)
+   136		s.window = &pairWindow{secret: clone(p), expires: exp}
+   137		return PairingTicket{
+   138			ServerID: s.id.ServerID(), ServerPublic: s.id.StaticPublic(), ServerSigningPublic: s.id.SigningPublic(),
+   139			Secret: p, ExpiresAt: exp,
+   140		}, nil
+   141	}
+   142	
+   143	// takeWindow consumes the open P, whatever happens next.
+   144	func (s *Server) takeWindow() (*pairWindow, error) {
+   145		s.mu.Lock()
+   146		defer s.mu.Unlock()
+   147		w := s.window
+   148		s.window = nil
+   149		if w == nil {
+   150			return nil, ErrNoPairing
+   151		}
+   152		if !s.now().Before(w.expires) {
+   153			clear(w.secret)
+   154			return nil, ErrNoPairing
+   155		}
+   156		return w, nil
+   157	}
+   158	
+   159	func (s *Server) responder(psk []byte) (*noise.HandshakeState, error) {
+   160		cfg := noise.Config{
+   161			CipherSuite:   suite,
+   162			Random:        s.rand,
+   163			Pattern:       noise.HandshakeIK,
+   164			Initiator:     false,
+   165			Prologue:      Prologue(s.id.ServerID()),
+   166			StaticKeypair: s.id.dh,
+   167		}
+   168		if psk != nil {
+   169			cfg.PresharedKey = psk
+   170			cfg.PresharedKeyPlacement = pskPlacement
+   171		}
+   172		return noise.NewHandshakeState(cfg)
+   173	}
+   174	
+   175	// ServerPairing is a pairing handshake the server answered but the device
+   176	// has not yet proven it knew P.
+   177	type ServerPairing struct {
+   178		srv        *Server
+   179		deviceHash string
+   180		devicePub  []byte
+   181		sas        string
+   182		expires    time.Time
+   183		session    *Session
+   184	}
+   185	
+   186	// AcceptPairing reads IKpsk2 message 1 and returns message 2. P is consumed
+   187	// by this call whether or not the handshake later succeeds.
+   188	func (s *Server) AcceptPairing(msg1 []byte) ([]byte, *ServerPairing, error) {
+   189		w, err := s.takeWindow()
+   190		if err != nil {
+   191			return nil, nil, err
+   192		}
+   193		defer clear(w.secret)
+   194		hs, err := s.responder(w.secret)
+   195		if err != nil {
+   196			return nil, nil, err
+   197		}
+   198		payload, _, _, err := hs.ReadMessage(nil, msg1)
+   199		if err != nil {
+   200			return nil, nil, ErrHandshake
+   201		}
+   202		if len(payload) != 0 {
+   203			return nil, nil, ErrEarlyData
+   204		}
+   205		msg2, cs1, cs2, err := hs.WriteMessage(nil, nil)
+   206		if err != nil || cs1 == nil {
+   207			return nil, nil, ErrHandshake
+   208		}
+   209		pub := clone(hs.PeerStatic())
+   210		dh := DeviceHash(pub)
+   211		h := hs.ChannelBinding()
+   212		return msg2, &ServerPairing{
+   213			srv: s, deviceHash: dh, devicePub: pub, sas: deriveSAS(h), expires: w.expires,
+   214			session: newSession(cs2, cs1, h, dh),
+   215		}, nil
+   216	}
+   217	
+   218	// DeviceHash names the device that sent message 1.
+   219	func (p *ServerPairing) DeviceHash() string { return p.deviceHash }
+   220	
+   221	// Complete checks the device's key-confirmation frame (proof it knew P) and
+   222	// parks the device until the owner calls Server.Confirm. The device is NOT
+   223	// on the allowlist yet.
+   224	func (p *ServerPairing) Complete(confirmFrame []byte) error {
+   225		pt, err := p.session.Open(confirmFrame)
+   226		if err != nil || subtle.ConstantTimeCompare(pt, []byte(pairConfirmLabel)) != 1 {
+   227			p.session.Close()
+   228			return ErrHandshake
+   229		}
+   230		s := p.srv
+   231		s.mu.Lock()
+   232		defer s.mu.Unlock()
+   233		if !s.now().Before(p.expires) {
+   234			p.session.Close()
+   235			return ErrPairingExpired
+   236		}
+   237		if old := s.pending[p.deviceHash]; old != nil {
+   238			old.session.Close()
+   239		}
+   240		s.pending[p.deviceHash] = &pendingDevice{pub: p.devicePub, sas: p.sas, expires: p.expires, session: p.session}
+   241		return nil
+   242	}
+   243	
+   244	// Confirm is the owner typing the 6 digits shown on the phone into aiagent.
+   245	// A match adds the device to the allowlist and returns the server side of
+   246	// the pairing session. One attempt only: a mismatch drops the pending device
+   247	// and it must pair again with a new P.
+   248	func (s *Server) Confirm(deviceHash, sas string) (*Session, error) {
+   249		s.mu.Lock()
+   250		defer s.mu.Unlock()
+   251		p := s.pending[deviceHash]
+   252		if p == nil {
+   253			return nil, ErrUnknownDevice
+   254		}
+   255		delete(s.pending, deviceHash)
+   256		if !s.now().Before(p.expires) {
+   257			p.session.Close()
+   258			return nil, ErrPairingExpired
+   259		}
+   260		if subtle.ConstantTimeCompare([]byte(sas), []byte(p.sas)) != 1 {
+   261			p.session.Close()
+   262			return nil, ErrSASMismatch
+   263		}
+   264		s.allow[deviceHash] = p.pub
+   265		s.trackLocked(deviceHash, p.session)
+   266		return p.session, nil
+   267	}
+   268	
+   269	// AllowDevice puts a device's X25519 public key on the allowlist without a
+   270	// pairing, for keys the operator or a test provisioned out of band (relay
+   271	// slice T1). It does no key confirmation: whoever calls it vouches for the
+   272	// key. Returns the deviceHash. Revoke undoes it.
+   273	func (s *Server) AllowDevice(devicePub []byte) (string, error) {
+   274		if len(devicePub) != keyLen {
+   275			return "", errors.New("relaycrypto: device key must be 32 bytes")
+   276		}
+   277		dh := DeviceHash(devicePub)
+   278		s.mu.Lock()
+   279		s.allow[dh] = clone(devicePub)
+   280		s.mu.Unlock()
+   281		return dh, nil
+   282	}
+   283	
+   284	// AcceptReconnect reads IK message 1 from an allowlisted device and returns
+   285	// message 2 plus the server session. Message 1 is 0-RTT and replayable, so
+   286	// any payload in it is refused.
+   287	func (s *Server) AcceptReconnect(msg1 []byte) ([]byte, *Session, error) {
+   288		hs, err := s.responder(nil)
+   289		if err != nil {
+   290			return nil, nil, err
+   291		}
+   292		payload, _, _, err := hs.ReadMessage(nil, msg1)
+   293		if err != nil {
+   294			return nil, nil, ErrHandshake
+   295		}
+   296		pub := hs.PeerStatic()
+   297		dh := DeviceHash(pub)
+   298		s.mu.Lock()
+   299		known, ok := s.allow[dh]
+   300		s.mu.Unlock()
+   301		if !ok || subtle.ConstantTimeCompare(known, pub) != 1 {
+   302			return nil, nil, ErrNotAllowed
+   303		}
+   304		if len(payload) != 0 {
+   305			return nil, nil, ErrEarlyData
+   306		}
+   307		msg2, cs1, cs2, err := hs.WriteMessage(nil, nil)
+   308		if err != nil || cs1 == nil {
+   309			return nil, nil, ErrHandshake
+   310		}
+   311		sess := newSession(cs2, cs1, hs.ChannelBinding(), dh)
+   312		s.mu.Lock()
+   313		defer s.mu.Unlock()
+   314		if _, still := s.allow[dh]; !still { // revoked while we were answering
+   315			return nil, nil, ErrNotAllowed
+   316		}
+   317		s.trackLocked(dh, sess)
+   318		return msg2, sess, nil
+   319	}
+   320	
+   321	func (s *Server) trackLocked(dh string, sess *Session) {
+   322		if s.live[dh] == nil {
+   323			s.live[dh] = map[*Session]struct{}{}
+   324		}
+   325		s.live[dh][sess] = struct{}{}
+   326		sess.onClose = func() {
+   327			s.mu.Lock()
+   328			delete(s.live[dh], sess)
+   329			if len(s.live[dh]) == 0 {
+   330				delete(s.live, dh)
+   331			}
+   332			s.mu.Unlock()
+   333		}
+   334	}
+   335	
+   336	// IsAllowed reports whether deviceHash is on the allowlist.
+   337	func (s *Server) IsAllowed(deviceHash string) bool {
+   338		s.mu.Lock()
+   339		defer s.mu.Unlock()
+   340		_, ok := s.allow[deviceHash]
+   341		return ok
+   342	}
+   343	
+   344	// Revoke removes a device from the allowlist and pending list and closes its
+   345	// live sessions at once, without asking the relay. Reports whether the
+   346	// device was known.
+   347	func (s *Server) Revoke(deviceHash string) bool {
+   348		s.mu.Lock()
+   349		_, allowed := s.allow[deviceHash]
+   350		p := s.pending[deviceHash]
+   351		delete(s.allow, deviceHash)
+   352		delete(s.pending, deviceHash)
+   353		var live []*Session
+   354		for sess := range s.live[deviceHash] {
+   355			live = append(live, sess)
+   356		}
+   357		delete(s.live, deviceHash)
+   358		s.mu.Unlock()
+   359		if p != nil {
+   360			p.session.Close()
+   361		}
+   362		for _, sess := range live {
+   363			sess.Close()
+   364		}
+   365		return allowed || p != nil
+   366	}
+   367	
+   368	// --- device ---------------------------------------------------------------
+   369	
+   370	// Device is the phone/web side: its static key and the pinned server
+   371	// identity (both public keys and the serverId derived from them).
+   372	type Device struct {
+   373		static        noise.DHKey
+   374		serverPub     []byte
+   375		serverSignPub ed25519.PublicKey
+   376		serverID      string
+   377		rand          io.Reader
+   378	}
+   379	
+   380	// NewDevice pins the server identity from the pairing link. The serverId
+   381	// must be derived from BOTH public keys, so a link (or relay) cannot pair
+   382	// the victim's X25519 key with a different Ed25519 key, or either key under
+   383	// someone else's id. rng nil means crypto/rand.
+   384	func NewDevice(static noise.DHKey, serverID string, serverPub []byte, serverSignPub ed25519.PublicKey, rng io.Reader) (*Device, error) {
+   385		if len(serverPub) != keyLen || len(static.Private) != keyLen || len(static.Public) != keyLen {
+   386			return nil, errors.New("relaycrypto: keys must be 32 bytes")
+   387		}
+   388		if len(serverSignPub) != ed25519.PublicKeySize {
+   389			return nil, errors.New("relaycrypto: server signing key must be 32 bytes")
+   390		}
+   391		if ServerID(serverPub, serverSignPub) != serverID {
+   392			return nil, ErrServerIDMismatch
+   393		}
+   394		if rng == nil {
+   395			rng = rand.Reader
+   396		}
+   397		return &Device{
+   398			static: static, serverPub: clone(serverPub), serverSignPub: clone(serverSignPub),
+   399			serverID: serverID, rand: rng,
+   400		}, nil
+   401	}
+   402	
+   403	// ServerSigningPublic is the pinned server Ed25519 key.
+   404	func (d *Device) ServerSigningPublic() ed25519.PublicKey { return clone(d.serverSignPub) }
+   405	
+   406	// Hash is this device's deviceHash.
+   407	func (d *Device) Hash() string { return DeviceHash(d.static.Public) }
+   408	
+   409	func (d *Device) initiator(psk []byte) (*noise.HandshakeState, error) {
+   410		cfg := noise.Config{
+   411			CipherSuite:   suite,
+   412			Random:        d.rand,
+   413			Pattern:       noise.HandshakeIK,
+   414			Initiator:     true,
+   415			Prologue:      Prologue(d.serverID),
+   416			StaticKeypair: d.static,
+   417			PeerStatic:    d.serverPub,
+   418		}
+   419		if psk != nil {
+   420			cfg.PresharedKey = psk
+   421			cfg.PresharedKeyPlacement = pskPlacement
+   422		}
+   423		return noise.NewHandshakeState(cfg)
+   424	}
+   425	
+   426	// deviceHandshake is an in-flight device handshake.
+   427	type deviceHandshake struct {
+   428		d  *Device
+   429		hs *noise.HandshakeState
+   430	}
+   431	
+   432	// DevicePairing is an in-flight IKpsk2 pairing on the device.
+   433	type DevicePairing struct{ deviceHandshake }
+   434	
+   435	// DeviceReconnect is an in-flight IK reconnect on the device.
+   436	type DeviceReconnect struct{ deviceHandshake }
+   437	
+   438	// StartPairing writes IKpsk2 message 1 using P from the pairing link.
+   439	func (d *Device) StartPairing(secret []byte) (*DevicePairing, []byte, error) {
+   440		if len(secret) != keyLen {
+   441			return nil, nil, errors.New("relaycrypto: pairing secret must be 32 bytes")
+   442		}
+   443		h, msg1, err := d.start(secret)
+   444		if err != nil {
+   445			return nil, nil, err
+   446		}
+   447		return &DevicePairing{h}, msg1, nil
+   448	}
+   449	
+   450	// StartReconnect writes IK message 1 (no payload).
+   451	func (d *Device) StartReconnect() (*DeviceReconnect, []byte, error) {
+   452		h, msg1, err := d.start(nil)
+   453		if err != nil {
+   454			return nil, nil, err
+   455		}
+   456		return &DeviceReconnect{h}, msg1, nil
+   457	}
+   458	
+   459	func (d *Device) start(psk []byte) (deviceHandshake, []byte, error) {
+   460		hs, err := d.initiator(psk)
+   461		if err != nil {
+   462			return deviceHandshake{}, nil, err
+   463		}
+   464		msg1, _, _, err := hs.WriteMessage(nil, nil)
+   465		if err != nil {
+   466			return deviceHandshake{}, nil, err
+   467		}
+   468		return deviceHandshake{d: d, hs: hs}, msg1, nil
+   469	}
+   470	
+   471	func (h *deviceHandshake) finish(msg2 []byte) (*Session, error) {
+   472		payload, cs1, cs2, err := h.hs.ReadMessage(nil, msg2)
+   473		if err != nil || cs1 == nil {
+   474			return nil, ErrHandshake
+   475		}
+   476		if len(payload) != 0 {
+   477			return nil, ErrHandshake
+   478		}
+   479		return newSession(cs1, cs2, h.hs.ChannelBinding(), h.d.Hash()), nil
+   480	}
+   481	
+   482	// Finish (pairing) reads message 2 and returns the session, the 6-digit code
+   483	// to show the owner, and the key-confirmation frame to send to the server.
+   484	func (h *DevicePairing) Finish(msg2 []byte) (*Session, string, []byte, error) {
+   485		sess, err := h.finish(msg2)
+   486		if err != nil {
+   487			return nil, "", nil, err
+   488		}
+   489		frame, err := sess.Seal([]byte(pairConfirmLabel))
+   490		if err != nil {
+   491			return nil, "", nil, err
+   492		}
+   493		return sess, deriveSAS(sess.handshakeHash), frame, nil
+   494	}
+   495	
+   496	// Finish (reconnect) reads IK message 2.
+   497	func (h *DeviceReconnect) Finish(msg2 []byte) (*Session, error) { return h.finish(msg2) }
+
+exec
+/bin/zsh -lc "nl -ba internal/relayclient/noisehandler.go; sed -n '320,530p' internal/relayclient/client.go; rg -n '"'^func Test|[Ll]og|Printf'"' internal/relaycrypto internal/relayclient; git status --short; cat go.mod" in /tmp/t1rev/codex2
+ succeeded in 0ms:
+     1	package relayclient
+     2	
+     3	import (
+     4		"crypto/sha256"
+     5		"crypto/subtle"
+     6		"encoding/json"
+     7		"errors"
+     8		"strings"
+     9		"sync"
+    10	
+    11		"github.com/hotkhwan/aiagent/internal/relaycrypto"
+    12	)
+    13	
+    14	// NoiseHandler is the relay v1 slice T1 handler: it terminates the Noise IK
+    15	// handshake with a device and then serves exactly one framed request,
+    16	// GET /snapshot, returning a fixed TEST document. It has no access to the API,
+    17	// sessions, files or a shell, and it is not wired into cmd/aiagent.
+    18	//
+    19	// Per relayed connection: the first payload is IK message 1 (answered with
+    20	// message 2), every later payload is one Noise transport frame holding a
+    21	// request, answered with one frame holding the response. Any failure returns
+    22	// an error, which closes that connection only. Nothing here logs keys,
+    23	// tokens or payloads.
+    24	type NoiseHandler struct {
+    25		// Server holds the identity and the allowlist (provisioned with
+    26		// Server.AllowDevice in T1).
+    27		Server *relaycrypto.Server
+    28		// Token is the value X-Aiagent-Token must carry.
+    29		Token string
+    30	
+    31		mu    sync.Mutex
+    32		conns map[uint32]*relaycrypto.Session
+    33		seen  map[[32]byte]struct{}
+    34		order [][32]byte
+    35	}
+    36	
+    37	// TestSnapshotBody is the fixed document served to a request with the right token.
+    38	const TestSnapshotBody = `{"test":true,"relay":"noise-t1"}`
+    39	
+    40	const (
+    41		// maxSeenM1 bounds the replay memory (FIFO). A replayed message 1 older
+    42		// than this still cannot yield a response (the replayer lacks the device's
+    43		// ephemeral key); the memory only stops it from costing a session.
+    44		maxSeenM1 = 4096
+    45		// maxRequestJSON bounds what is parsed after decryption.
+    46		maxRequestJSON = 8 * 1024
+    47	)
+    48	
+    49	// FrameRequest and FrameResponse are the JSON inside a Noise transport frame.
+    50	type FrameRequest struct {
+    51		Method  string            `json:"method"`
+    52		Path    string            `json:"path"`
+    53		Headers map[string]string `json:"headers,omitempty"`
+    54	}
+    55	
+    56	type FrameResponse struct {
+    57		Status int             `json:"status"`
+    58		Body   json.RawMessage `json:"body,omitempty"`
+    59	}
+    60	
+    61	// Serve implements Handler.
+    62	func (h *NoiseHandler) Serve(connID uint32, payload []byte) ([]byte, error) {
+    63		h.mu.Lock()
+    64		sess := h.conns[connID]
+    65		h.mu.Unlock()
+    66		if sess == nil {
+    67			return h.handshake(connID, payload)
+    68		}
+    69		pt, err := sess.Open(payload)
+    70		if err != nil {
+    71			h.Closed(connID)
+    72			return nil, err
+    73		}
+    74		resp := h.respond(pt)
+    75		b, err := json.Marshal(resp)
+    76		if err != nil {
+    77			h.Closed(connID)
+    78			return nil, err
+    79		}
+    80		frame, err := sess.Seal(b)
+    81		if err != nil {
+    82			h.Closed(connID)
+    83			return nil, err
+    84		}
+    85		return frame, nil
+    86	}
+    87	
+    88	func (h *NoiseHandler) handshake(connID uint32, msg1 []byte) ([]byte, error) {
+    89		sum := sha256.Sum256(msg1)
+    90		h.mu.Lock()
+    91		if _, dup := h.seen[sum]; dup {
+    92			h.mu.Unlock()
+    93			return nil, errors.New("noise handler: handshake message replayed")
+    94		}
+    95		if h.seen == nil {
+    96			h.seen = map[[32]byte]struct{}{}
+    97		}
+    98		h.seen[sum] = struct{}{}
+    99		h.order = append(h.order, sum)
+   100		if len(h.order) > maxSeenM1 {
+   101			delete(h.seen, h.order[0])
+   102			h.order = h.order[1:]
+   103		}
+   104		h.mu.Unlock()
+   105	
+   106		msg2, sess, err := h.Server.AcceptReconnect(msg1)
+   107		if err != nil {
+   108			return nil, err
+   109		}
+   110		h.mu.Lock()
+   111		if h.conns == nil {
+   112			h.conns = map[uint32]*relaycrypto.Session{}
+   113		}
+   114		h.conns[connID] = sess
+   115		h.mu.Unlock()
+   116		return msg2, nil
+   117	}
+   118	
+   119	// Closed implements ConnCloser.
+   120	func (h *NoiseHandler) Closed(connID uint32) {
+   121		h.mu.Lock()
+   122		sess := h.conns[connID]
+   123		delete(h.conns, connID)
+   124		h.mu.Unlock()
+   125		if sess != nil {
+   126			sess.Close()
+   127		}
+   128	}
+   129	
+   130	func (h *NoiseHandler) respond(pt []byte) FrameResponse {
+   131		var req FrameRequest
+   132		if len(pt) > maxRequestJSON || json.Unmarshal(pt, &req) != nil {
+   133			return FrameResponse{Status: 400}
+   134		}
+   135		if req.Path != "/snapshot" {
+   136			return FrameResponse{Status: 404}
+   137		}
+   138		if req.Method != "GET" {
+   139			return FrameResponse{Status: 405}
+   140		}
+   141		var tok string
+   142		for k, v := range req.Headers {
+   143			if strings.EqualFold(k, "X-Aiagent-Token") {
+   144				tok = v
+   145				break
+   146			}
+   147		}
+   148		if !tokenEqual(tok, h.Token) || h.Token == "" {
+   149			return FrameResponse{Status: 401}
+   150		}
+   151		return FrameResponse{Status: 200, Body: json.RawMessage(TestSnapshotBody)}
+   152	}
+   153	
+   154	// tokenEqual compares in constant time; hashing first hides the length too.
+   155	func tokenEqual(got, want string) bool {
+   156		a, b := sha256.Sum256([]byte(got)), sha256.Sum256([]byte(want))
+   157		return subtle.ConstantTimeCompare(a[:], b[:]) == 1
+   158	}
+		if err := s.c.HeartbeatSleep(s.ctx, heartbeatEvery); err != nil {
+			return
+		}
+		if s.c.Now().UnixNano()-s.lastRecv.Load() >= int64(deadAfter) {
+			s.c.Logger.Printf("no pong or traffic for %s; dropping the connection", deadAfter)
+			s.conn.Close()
+			s.cancel()
+			return
+		}
+		if err := s.write(Text, []byte("ping")); err != nil {
+			s.cancel()
+			return
+		}
+	}
+}
+
+func (s *session) readLoop() error {
+	for {
+		t, b, err := s.conn.Read(s.ctx)
+		if err != nil {
+			return err
+		}
+		s.touch()
+		switch t {
+		case Text:
+			s.control(b)
+		case Binary:
+			if len(b) > MaxFrame+4 {
+				return errors.New("frame over 64 KiB")
+			}
+			if len(b) < 4 {
+				continue
+			}
+			s.dispatch(binary.BigEndian.Uint32(b), b[4:])
+		}
+	}
+}
+
+func (s *session) control(b []byte) {
+	if string(b) == "pong" || len(b) > 1024 {
+		return
+	}
+	var m struct {
+		Op   string  `json:"op"`
+		Conn *uint32 `json:"conn"`
+	}
+	if json.Unmarshal(b, &m) != nil || m.Conn == nil {
+		return
+	}
+	switch m.Op {
+	case "open":
+		s.open(*m.Conn)
+	case "closed":
+		s.drop(*m.Conn, false)
+	}
+}
+
+func (s *session) open(id uint32) {
+	s.drop(id, false) // a reused id replaces the old state
+	s.mu.Lock()
+	if len(s.conns) >= maxOpenConns {
+		s.mu.Unlock()
+		s.sendClose(id)
+		return
+	}
+	cctx, cancel := context.WithCancel(s.ctx)
+	cs := &connState{q: make(chan []byte, s.c.QueueLen), cancel: cancel}
+	s.conns[id] = cs
+	s.mu.Unlock()
+	s.wg.Add(1)
+	go s.worker(cctx, id, cs)
+}
+
+// drop forgets a connection; with notify it also tells the relay to close it.
+func (s *session) drop(id uint32, notify bool) {
+	s.mu.Lock()
+	cs, ok := s.conns[id]
+	delete(s.conns, id)
+	s.mu.Unlock()
+	if ok {
+		cs.cancel()
+		s.notifyClosed(id)
+	}
+	if ok && notify {
+		s.sendClose(id)
+	}
+}
+
+func (s *session) notifyClosed(id uint32) {
+	if cc, ok := s.c.Handler.(ConnCloser); ok {
+		cc.Closed(id)
+	}
+}
+
+func (s *session) sendClose(id uint32) {
+	b, _ := json.Marshal(struct {
+		Op   string `json:"op"`
+		Conn uint32 `json:"conn"`
+	}{"close", id})
+	if err := s.write(Text, b); err != nil {
+		s.cancel()
+	}
+}
+
+// dispatch never blocks the read loop: a full queue drops that connection.
+func (s *session) dispatch(id uint32, payload []byte) {
+	s.mu.Lock()
+	cs := s.conns[id]
+	s.mu.Unlock()
+	if cs == nil || s.c.Handler == nil {
+		return
+	}
+	select {
+	case cs.q <- append([]byte(nil), payload...):
+	default:
+		s.c.Logger.Printf("connection %d is too slow; closing it", id)
+		s.drop(id, true)
+	}
+}
+
+func (s *session) worker(ctx context.Context, id uint32, cs *connState) {
+	defer s.wg.Done()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case p := <-cs.q:
+			reply, err := s.c.Handler.Serve(id, p)
+			if err != nil || len(reply) > MaxFrame {
+				s.c.Logger.Printf("connection %d: handler failed or reply too large; closing it", id)
+				s.drop(id, true)
+				return
+			}
+			if len(reply) == 0 {
+				continue
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			frame := make([]byte, 4, 4+len(reply))
+			binary.BigEndian.PutUint32(frame, id)
+			if err := s.write(Binary, append(frame, reply...)); err != nil {
+				s.cancel()
+				return
+			}
+		}
+	}
+}
+
+// Options are what cmd/aiagent passes in.
+type Options struct {
+	URL      string
+	ServerID string
+	Echo     bool
+	StateDir string
+	Allow    []string
+	Logger   *log.Logger
+}
+
+// KeyFileName is the server key's file in the state directory.
+const KeyFileName = "relay-server.key"
+
+// Start validates the options and runs the client in its own goroutine until
+// ctx is done. With no URL it does nothing. It returns without waiting for the
+// relay, so an unreachable relay can never delay or stop local serving.
+func Start(ctx context.Context, o Options) error {
+	if o.URL == "" {
+		return nil
+	}
+	if err := ValidateURL(o.URL); err != nil {
+		return err
+	}
+	if err := ValidateServerID(o.ServerID); err != nil {
+		return err
+	}
+	if err := validateAllow(o.Allow); err != nil {
+		return err
+	}
+	if o.StateDir == "" {
+		return errors.New("relay: no state directory for the server key")
+	}
+	if o.Logger == nil {
+		o.Logger = newLogger(log.Writer())
+	}
+	c := &Client{URL: o.URL, ServerID: o.ServerID, KeyPath: filepath.Join(o.StateDir, KeyFileName), Allow: o.Allow, Logger: o.Logger}
+	if o.Echo {
+		c.Handler = EchoHandler{}
+	}
+	go func() {
+		if err := c.Run(ctx); err != nil && ctx.Err() == nil {
+			o.Logger.Printf("stopped: %v", err)
+		}
+	}()
+	return nil
+}
+internal/relayclient/client_test.go:167:func TestKeyFileCreated0600AndReused(t *testing.T) {
+internal/relayclient/client_test.go:189:func TestKeyFileLooseModeOrGarbageRejected(t *testing.T) {
+internal/relayclient/client_test.go:208:func TestKeyFileConcurrentCreateAllAgree(t *testing.T) {
+internal/relayclient/client_test.go:246:func TestDialSendsHeaderPathAndAllow(t *testing.T) {
+internal/relayclient/client_test.go:292:func TestEmptyAllowIsEmptyArray(t *testing.T) {
+internal/relayclient/client_test.go:301:func TestKeyHeaderNeverLogged(t *testing.T) {
+internal/relayclient/client_test.go:306:	c.Logger = newLogger(&buf)
+internal/relayclient/client_test.go:315:		t.Fatal("key leaked into logs")
+internal/relayclient/client_test.go:321:func TestBackoffSequenceBoundedAndJittered(t *testing.T) {
+internal/relayclient/client_test.go:361:func TestBackoffDefaultJitterInRange(t *testing.T) {
+internal/relayclient/client_test.go:378:func TestBackoffResetsAfterLongConnection(t *testing.T) {
+internal/relayclient/client_test.go:426:func TestHeartbeatPingsThenDropsDeadPeer(t *testing.T) {
+internal/relayclient/client_test.go:498:func TestOpenClosedAndUnknownConnHandling(t *testing.T) {
+internal/relayclient/client_test.go:525:func TestOversizeInboundFrameDropsConnection(t *testing.T) {
+internal/relayclient/client_test.go:542:func TestOversizeReplyClosesThatConnOnly(t *testing.T) {
+internal/relayclient/client_test.go:570:func TestSlowConnOverflowDropsOnlyThatConn(t *testing.T) {
+internal/relayclient/client_test.go:598:func TestEchoEndToEndOverRealWebSocket(t *testing.T) {
+internal/relayclient/client_test.go:638:func TestReconnectsAfterServerDrop(t *testing.T) {
+internal/relayclient/client_test.go:662:func TestCancelStopsWithoutLeakedGoroutines(t *testing.T) {
+internal/relayclient/client_test.go:687:func TestValidateConfig(t *testing.T) {
+internal/relayclient/client_test.go:725:func TestStartIsOffByDefaultAndRejectsBadFlags(t *testing.T) {
+internal/relayclient/client_test.go:745:func TestRelayDownDoesNotAffectLocalServing(t *testing.T) {
+internal/relayclient/client_test.go:805:func TestConnCloserHearsClosedAndSessionEnd(t *testing.T) {
+internal/relaycrypto/relaycrypto_test.go:132:func TestServerIDIsSelfCertifying(t *testing.T) {
+internal/relaycrypto/relaycrypto_test.go:160:func TestLoadOrCreateServerIdentityPersists0600(t *testing.T) {
+internal/relaycrypto/relaycrypto_test.go:186:func TestLoadServerIdentityRefusesLooseMode(t *testing.T) {
+internal/relaycrypto/relaycrypto_test.go:199:func TestRelayChallenge(t *testing.T) {
+internal/relaycrypto/relaycrypto_test.go:219:func TestSquatterWithOwnSigningKeyIsRejected(t *testing.T) {
+internal/relaycrypto/relaycrypto_test.go:246:func TestPairConfirmAndExchangeFrames(t *testing.T) {
+internal/relaycrypto/relaycrypto_test.go:260:func TestReconnectWithIK(t *testing.T) {
+internal/relaycrypto/relaycrypto_test.go:273:func TestPairingWrongSecretFails(t *testing.T) {
+internal/relaycrypto/relaycrypto_test.go:301:func TestPairingExpiredSecretFails(t *testing.T) {
+internal/relaycrypto/relaycrypto_test.go:315:func TestPairingSecretReusedFails(t *testing.T) {
+internal/relaycrypto/relaycrypto_test.go:360:func TestSASMismatchNeverAddsDevice(t *testing.T) {
+internal/relaycrypto/relaycrypto_test.go:398:func TestUnconfirmedDeviceCannotIK(t *testing.T) {
+internal/relaycrypto/relaycrypto_test.go:424:func TestRevokedDeviceCannotIK(t *testing.T) {
+internal/relaycrypto/relaycrypto_test.go:449:func TestDeviceRejectsServerIDMismatch(t *testing.T) {
+internal/relaycrypto/relaycrypto_test.go:476:func TestTamperedFrameRejected(t *testing.T) {
+internal/relaycrypto/relaycrypto_test.go:491:func TestReplayedFrameRejected(t *testing.T) {
+internal/relaycrypto/relaycrypto_test.go:503:func TestReorderedFrameRejected(t *testing.T) {
+internal/relaycrypto/relaycrypto_test.go:514:func TestReflectedFrameRejected(t *testing.T) {
+internal/relaycrypto/relaycrypto_test.go:524:func TestFrameOver64KiBRejected(t *testing.T) {
+internal/relaycrypto/relaycrypto_test.go:555:func TestReplayedFirstIKMessage(t *testing.T) {
+internal/relaycrypto/relaycrypto_test.go:596:func TestConcurrentTrafficAndRevoke(t *testing.T) {
+internal/relaycrypto/relaycrypto_test.go:638:func TestAllowDeviceProvisionsAllowlist(t *testing.T) {
+internal/relayclient/e2e_noise_test.go:47:	logf, err := os.Create(filepath.Join(tmp, "wrangler.log"))
+internal/relayclient/e2e_noise_test.go:71:	cmd.Env = append(os.Environ(), "CI=1", "WRANGLER_SEND_METRICS=false", "WRANGLER_LOG_PATH="+filepath.Join(tmp, "logs"),
+internal/relayclient/e2e_noise_test.go:73:	cmd.Stdout, cmd.Stderr = logf, logf
+internal/relayclient/e2e_noise_test.go:88:		logf.Close()
+internal/relayclient/e2e_noise_test.go:96:			b, _ := os.ReadFile(logf.Name())
+internal/relayclient/e2e_noise_test.go:200:func TestE2ENoiseSnapshotThroughRelay(t *testing.T) {
+internal/relayclient/noisehandler.go:22:// an error, which closes that connection only. Nothing here logs keys,
+internal/relaycrypto/vectors_test.go:46:	Prologue             string          `json:"prologue"`
+internal/relaycrypto/vectors_test.go:148:			"prologue = 'aiagent-relay-v1' || 0x00 || serverId. Regenerate: go test ./internal/relaycrypto -run TestVectors -update",
+internal/relaycrypto/vectors_test.go:153:		DeviceHash: dev.Hash(), Prologue: hex.EncodeToString(Prologue(id.ServerID())),
+internal/relaycrypto/vectors_test.go:187:func TestVectors(t *testing.T) {
+internal/relaycrypto/vectors_test.go:218:func TestVectorsIndependentCheck(t *testing.T) {
+internal/relaycrypto/handshake.go:33:	prologueBase = "aiagent-relay-v1\x00"
+internal/relaycrypto/handshake.go:52:// Prologue binds every handshake to the protocol version and the serverId.
+internal/relaycrypto/handshake.go:53:func Prologue(serverID string) []byte { return []byte(prologueBase + serverID) }
+internal/relaycrypto/handshake.go:165:		Prologue:      Prologue(s.id.ServerID()),
+internal/relaycrypto/handshake.go:415:		Prologue:      Prologue(d.serverID),
+internal/relayclient/client.go:16:	"log"
+internal/relayclient/client.go:68:// never be logged.
+internal/relayclient/client.go:104:	Logger         *log.Logger
+internal/relayclient/client.go:110:func newLogger(w io.Writer) *log.Logger { return log.New(w, "relay: ", log.LstdFlags) }
+internal/relayclient/client.go:140:		if c.Logger == nil {
+internal/relayclient/client.go:141:			c.Logger = newLogger(io.Discard)
+internal/relayclient/client.go:238:		c.Logger.Printf("disconnected (%v); retrying in %s", err, d.Round(time.Millisecond))
+internal/relayclient/client.go:324:			s.c.Logger.Printf("no pong or traffic for %s; dropping the connection", deadAfter)
+internal/relayclient/client.go:435:		s.c.Logger.Printf("connection %d is too slow; closing it", id)
+internal/relayclient/client.go:449:				s.c.Logger.Printf("connection %d: handler failed or reply too large; closing it", id)
+internal/relayclient/client.go:476:	Logger   *log.Logger
+internal/relayclient/client.go:501:	if o.Logger == nil {
+internal/relayclient/client.go:502:		o.Logger = newLogger(log.Writer())
+internal/relayclient/client.go:504:	c := &Client{URL: o.URL, ServerID: o.ServerID, KeyPath: filepath.Join(o.StateDir, KeyFileName), Allow: o.Allow, Logger: o.Logger}
+internal/relayclient/client.go:510:			o.Logger.Printf("stopped: %v", err)
+internal/relayclient/e2e_relay_test.go:37:func TestE2EEchoThroughRelay(t *testing.T) {
+internal/relayclient/e2e_relay_test.go:68:		t.Logf("server side up for %v: sid=%s device=%s", hold, sid, device)
+internal/relayclient/e2e_relay_test.go:113:	t.Logf("relay echo through %s: n=%d payload=%dB p50=%v p95=%v max=%v", base, n, len("probe-000-")+200, rtts[n/2], rtts[n*95/100], rtts[n-1])
+internal/relayclient/noisehandler_test.go:78:func TestNoiseHandlerRequests(t *testing.T) {
+internal/relayclient/noisehandler_test.go:111:func TestNoiseHandlerEmptyConfiguredTokenNeverMatches(t *testing.T) {
+internal/relayclient/noisehandler_test.go:121:func TestNoiseHandlerReplayedM1IsRefused(t *testing.T) {
+internal/relayclient/noisehandler_test.go:129:func TestNoiseHandlerClosedForgetsTheSession(t *testing.T) {
+internal/relayclient/noisehandler_test.go:140:func TestNoiseHandlerTamperedFrameClosesSession(t *testing.T) {
+internal/relayclient/noisehandler_test.go:156:func TestNoiseHandlerOversizeFrameCloses(t *testing.T) {
+internal/relayclient/noisehandler_test.go:164:func TestNoiseHandlerUnknownDeviceGetsNothing(t *testing.T) {
+internal/relaycrypto/testdata/vectors.json:2:  "comment": "aiagent relay E2EE PROTOTYPE vectors (NOT reviewed). All byte fields are lowercase hex. Noise per noiseprotocol.org rev 34; psk placement 2; empty handshake payloads; transport AD empty. sas = decimal(uint64_be(SHA-256(sasLabel || handshakeHash)[0:8]) mod 1000000), zero-padded to 6. serverId = lowercase(base32_nopad(SHA-256(serverIdLabel || serverStaticPublic || serverEd25519Public)))[0:26]; deviceHash = hex(SHA-256(deviceStaticPublic)). prologue = 'aiagent-relay-v1' || 0x00 || serverId. Regenerate: go test ./internal/relaycrypto -run TestVectors -update",
+internal/relaycrypto/testdata/vectors.json:11:  "prologue": "61696167656e742d72656c61792d763100616d6f6865786f7961666c74636b36636e77786e7a7235627171",
+internal/relayclient/transport.go:20:// key is never logged.
+fatal: not a git repository (or any of the parent directories): .git
+module github.com/hotkhwan/aiagent
+
+go 1.26.11
+
+require (
+	github.com/coder/websocket v1.8.15
+	github.com/flynn/noise v1.1.0
+	github.com/gofiber/fiber/v3 v3.6.1
+	golang.org/x/text v0.43.0
+	rsc.io/qr v0.2.0
+)
+
+require (
+	github.com/gofiber/schema v1.8.8 // indirect
+	github.com/gofiber/utils/v2 v2.6.2 // indirect
+	github.com/google/uuid v1.6.0 // indirect
+	github.com/klauspost/compress v1.20.3 // indirect
+	github.com/mattn/go-colorable v0.1.16 // indirect
+	github.com/mattn/go-isatty v0.0.24 // indirect
+	github.com/molecule-man/go-brrr v1.3.0 // indirect
+	github.com/philhofer/fwd v1.2.0 // indirect
+	github.com/tinylib/msgp v1.6.5 // indirect
+	github.com/valyala/bytebufferpool v1.0.0 // indirect
+	github.com/valyala/fasthttp v1.75.0 // indirect
+	golang.org/x/crypto v0.58.0 // indirect
+	golang.org/x/net v0.61.0 // indirect
+	golang.org/x/sys v0.49.0 // indirect
+)
+
+codex
+The handler can install a session after `Closed` has run while the handshake was in flight. I’ll test that interleaving and connId reuse. I also found ambiguous handling of duplicate token headers and will check replay-cache eviction.
+
+exec
+/bin/zsh -lc "sed -n '60,85p' internal/relayclient/client.go; sed -n '424,638p' internal/relaycrypto/relaycrypto_test.go; cat internal/relayclient/transport.go; sed -n '200,320p' internal/relayclient/client.go; ls /tmp/t1rev; go version" in /tmp/t1rev/codex2
+ succeeded in 0ms:
+type Conn interface {
+	Read(ctx context.Context) (MsgType, []byte, error)
+	Write(ctx context.Context, t MsgType, b []byte) error
+	// Close tears the connection down at once (no close handshake).
+	Close() error
+}
+
+// DialFunc opens the connection. The header carries the server key; it must
+// never be logged.
+type DialFunc func(ctx context.Context, url string, h http.Header) (Conn, error)
+
+// Handler serves one payload from one relayed connection. A non-empty reply is
+// sent back on the same connection; an error closes that connection only.
+type Handler interface {
+	Serve(connID uint32, payload []byte) (reply []byte, err error)
+}
+
+// ConnCloser is an optional Handler extension: Closed is called once a relayed
+// connection ends (device left, relay said closed, handler error, or the relay
+// connection itself went down), so a handler can drop per-connection state.
+type ConnCloser interface {
+	Closed(connID uint32)
+}
+
+// EchoHandler sends the payload back. It is the only v0 handler and exists for
+// the transport measurements.
+func TestRevokedDeviceCannotIK(t *testing.T) {
+	srv, _ := newTestServer(t)
+	p := pairAndConfirm(t, srv)
+	devSess, srvSess, err := reconnect(t, srv, p.dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !srv.Revoke(p.dev.Hash()) {
+		t.Fatal("Revoke reported the device unknown")
+	}
+	if _, _, err := reconnect(t, srv, p.dev); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("revoked IK: got %v, want ErrNotAllowed", err)
+	}
+	// Live sessions end at once too, not just future handshakes.
+	for name, s := range map[string]*Session{"pairing": p.srvSess, "reconnect": srvSess} {
+		if _, err := s.Seal([]byte("x")); !errors.Is(err, ErrSessionClosed) {
+			t.Fatalf("%s server session after revoke: got %v, want ErrSessionClosed", name, err)
+		}
+	}
+	ct, _ := devSess.Seal([]byte("still there?"))
+	if _, err := srvSess.Open(ct); !errors.Is(err, ErrSessionClosed) {
+		t.Fatalf("Open on revoked session: got %v, want ErrSessionClosed", err)
+	}
+}
+
+func TestDeviceRejectsServerIDMismatch(t *testing.T) {
+	real, _ := GenerateServerIdentity(nil)
+	other, _ := GenerateServerIdentity(nil)
+	key, _ := GenerateDeviceKey(nil)
+	if _, err := NewDevice(key, other.ServerID(), real.StaticPublic(), real.SigningPublic(), nil); !errors.Is(err, ErrServerIDMismatch) {
+		t.Fatalf("mismatched serverId: got %v, want ErrServerIDMismatch", err)
+	}
+	if _, err := NewDevice(key, real.ServerID(), other.StaticPublic(), real.SigningPublic(), nil); !errors.Is(err, ErrServerIDMismatch) {
+		t.Fatalf("swapped X25519 key: got %v, want ErrServerIDMismatch", err)
+	}
+	if _, err := NewDevice(key, real.ServerID(), real.StaticPublic()[:31], real.SigningPublic(), nil); err == nil {
+		t.Fatal("short server key accepted")
+	}
+	if _, err := NewDevice(key, real.ServerID(), real.StaticPublic(), real.SigningPublic()[:31], nil); err == nil {
+		t.Fatal("short signing key accepted")
+	}
+	d, err := NewDevice(key, real.ServerID(), real.StaticPublic(), real.SigningPublic(), nil)
+	if err != nil {
+		t.Fatalf("matching link refused: %v", err)
+	}
+	if !bytes.Equal(d.ServerSigningPublic(), real.SigningPublic()) {
+		t.Fatal("device does not pin the server's Ed25519 key")
+	}
+}
+
+// --- transport negatives --------------------------------------------------
+
+func TestTamperedFrameRejected(t *testing.T) {
+	srv, _ := newTestServer(t)
+	p := pairAndConfirm(t, srv)
+	ct, _ := p.devSess.Seal([]byte("rm -rf nothing"))
+	ct[len(ct)/2] ^= 0x01
+	if _, err := p.srvSess.Open(ct); !errors.Is(err, ErrFrameAuth) {
+		t.Fatalf("tampered frame: got %v, want ErrFrameAuth", err)
+	}
+	// Fail closed: the session is dead after an authentication failure.
+	good, _ := p.devSess.Seal([]byte("next"))
+	if _, err := p.srvSess.Open(good); !errors.Is(err, ErrSessionClosed) {
+		t.Fatalf("after tamper: got %v, want ErrSessionClosed", err)
+	}
+}
+
+func TestReplayedFrameRejected(t *testing.T) {
+	srv, _ := newTestServer(t)
+	p := pairAndConfirm(t, srv)
+	ct, _ := p.devSess.Seal([]byte("delete session 7"))
+	if _, err := p.srvSess.Open(ct); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.srvSess.Open(ct); !errors.Is(err, ErrFrameAuth) {
+		t.Fatalf("replayed frame: got %v, want ErrFrameAuth", err)
+	}
+}
+
+func TestReorderedFrameRejected(t *testing.T) {
+	srv, _ := newTestServer(t)
+	p := pairAndConfirm(t, srv)
+	first, _ := p.devSess.Seal([]byte("one"))
+	second, _ := p.devSess.Seal([]byte("two"))
+	_ = first
+	if _, err := p.srvSess.Open(second); !errors.Is(err, ErrFrameAuth) {
+		t.Fatalf("reordered frame: got %v, want ErrFrameAuth", err)
+	}
+}
+
+func TestReflectedFrameRejected(t *testing.T) {
+	srv, _ := newTestServer(t)
+	p := pairAndConfirm(t, srv)
+	ct, _ := p.devSess.Seal([]byte("to server"))
+	// A relay bouncing the device's own frame back must not decrypt.
+	if _, err := p.devSess.Open(ct); !errors.Is(err, ErrFrameAuth) {
+		t.Fatalf("reflected frame: got %v, want ErrFrameAuth", err)
+	}
+}
+
+func TestFrameOver64KiBRejected(t *testing.T) {
+	srv, _ := newTestServer(t)
+	p := pairAndConfirm(t, srv)
+	if MaxFrameLen > 64*1024 {
+		t.Fatalf("MaxFrameLen %d exceeds 64 KiB", MaxFrameLen)
+	}
+	if _, err := p.devSess.Seal(make([]byte, MaxPlaintextLen+1)); !errors.Is(err, ErrFrameTooLarge) {
+		t.Fatalf("oversized plaintext: got %v, want ErrFrameTooLarge", err)
+	}
+	ct, err := p.devSess.Seal(make([]byte, MaxPlaintextLen))
+	if err != nil {
+		t.Fatalf("max-size plaintext refused: %v", err)
+	}
+	if len(ct) != MaxFrameLen {
+		t.Fatalf("max frame is %d bytes, want %d", len(ct), MaxFrameLen)
+	}
+	if _, err := p.srvSess.Open(ct); err != nil {
+		t.Fatalf("max-size frame refused: %v", err)
+	}
+	if _, err := p.srvSess.Open(make([]byte, 64*1024+1)); !errors.Is(err, ErrFrameTooLarge) {
+		t.Fatalf("frame > 64 KiB: got %v, want ErrFrameTooLarge", err)
+	}
+}
+
+// TestReplayedFirstIKMessage answers reviewer question 7.1. IK's first
+// message is 0-RTT: it carries no freshness from the server, so a relay that
+// recorded it can replay it and the server WILL answer with a new msg2. What
+// stops this mattering: (1) the server refuses any 0-RTT payload, so a replay
+// triggers no action; (2) the replayer lacks the device's ephemeral and
+// static private keys, so it cannot read msg2 or any server frame, and
+// cannot produce a single frame the server accepts.
+func TestReplayedFirstIKMessage(t *testing.T) {
+	srv, _ := newTestServer(t)
+	p := pairAndConfirm(t, srv)
+	dr, msg1, _ := p.dev.StartReconnect()
+	msg2, srvSess, err := srv.AcceptReconnect(msg1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	devSess, err := dr.Finish(msg2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exchange(t, devSess, srvSess, "genuine")
+
+	// The relay replays msg1 later.
+	_, replaySess, err := srv.AcceptReconnect(msg1)
+	if err != nil {
+		t.Fatalf("documented property changed: replayed IK msg1 now refused (%v); update the doc", err)
+	}
+	// The replayer can only resend frames it has seen; they fail on the new keys.
+	seen, _ := devSess.Seal([]byte("captured frame"))
+	if _, err := replaySess.Open(seen); !errors.Is(err, ErrFrameAuth) {
+		t.Fatalf("captured frame on replayed session: got %v, want ErrFrameAuth", err)
+	}
+	// What the server sends on the replayed session is unreadable to the original keys.
+	out, _ := (func() ([]byte, error) {
+		_, s2, _ := srv.AcceptReconnect(msg1)
+		return s2.Seal([]byte("secret reply"))
+	})()
+	if _, err := devSess.Open(out); err == nil {
+		t.Fatal("old session decrypted a frame from a replayed handshake")
+	}
+
+	// 0-RTT data is refused outright, so a replay cannot carry an action.
+	if _, _, err := srv.AcceptReconnect(p.dev.unsafeReconnectWithEarlyData(t, []byte("POST /api/x"))); !errors.Is(err, ErrEarlyData) {
+		t.Fatalf("IK msg1 with payload: got %v, want ErrEarlyData", err)
+	}
+}
+
+// TestConcurrentTrafficAndRevoke gives -race something to check: frames
+// flow both ways on several goroutines while the device is revoked.
+func TestConcurrentTrafficAndRevoke(t *testing.T) {
+	srv, _ := newTestServer(t)
+	p := pairAndConfirm(t, srv)
+	frames := make(chan []byte, 64)
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() { // device -> server sender
+		defer wg.Done()
+		defer close(frames)
+		for i := 0; i < 50; i++ {
+			ct, err := p.devSess.Seal([]byte("tick"))
+			if err != nil {
+				return
+			}
+			frames <- ct
+		}
+	}()
+	go func() { // server receiver
+		defer wg.Done()
+		for ct := range frames {
+			if _, err := p.srvSess.Open(ct); err != nil && !errors.Is(err, ErrSessionClosed) {
+				t.Errorf("Open: %v", err)
+			}
+		}
+	}()
+	go func() { // server sender, then revoke
+		defer wg.Done()
+		for i := 0; i < 20; i++ {
+			_, _ = p.srvSess.Seal([]byte("tock"))
+			_ = srv.IsAllowed(p.dev.Hash())
+		}
+		srv.Revoke(p.dev.Hash())
+	}()
+	wg.Wait()
+	if _, err := p.srvSess.Seal([]byte("x")); !errors.Is(err, ErrSessionClosed) {
+		t.Fatalf("after concurrent revoke: got %v, want ErrSessionClosed", err)
+	}
+}
+
+// AllowDevice is the pre-provisioned allowlist entry used by the relay T1
+// slice (no pairing). It must admit exactly the key given, refuse malformed
+// keys, and be undone by Revoke.
+func TestAllowDeviceProvisionsAllowlist(t *testing.T) {
+package relayclient
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/coder/websocket"
+)
+
+// LoadOrCreateKey returns the 64-hex server key stored at path, creating it
+// (0600, crypto/rand) on first use. A key file readable by others, or one that
+// is not 64 lowercase hex characters, is refused rather than repaired. The
+// key is never logged.
+func LoadOrCreateKey(path string) (string, error) {
+	if path == "" {
+		return "", errors.New("relay key: no path")
+	}
+	if k, err := readKey(path); err == nil || !errors.Is(err, os.ErrNotExist) {
+		return k, err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", fmt.Errorf("relay key: %w", err)
+	}
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", fmt.Errorf("relay key: %w", err)
+	}
+	key := hex.EncodeToString(raw)
+	// Write the whole key to a temp file (0600), then hard-link it into place.
+	// The link appears complete or not at all and never replaces an existing
+	// file, so a concurrent start never reads a half-written key.
+	f, err := os.CreateTemp(filepath.Dir(path), ".relay-key-*")
+	if err != nil {
+		return "", fmt.Errorf("relay key: %w", err)
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.WriteString(key + "\n"); err != nil {
+		f.Close()
+		return "", fmt.Errorf("relay key: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return "", fmt.Errorf("relay key: %w", err)
+	}
+	if err := os.Link(f.Name(), path); errors.Is(err, os.ErrExist) { // another start won the race
+		return readKey(path)
+	} else if err != nil {
+		return "", fmt.Errorf("relay key: %w", err)
+	}
+	return key, nil
+}
+
+func readKey(path string) (string, error) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	if !st.Mode().IsRegular() {
+		return "", errors.New("relay key: not a regular file")
+	}
+	if st.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf("relay key: %s is readable by others; chmod 600 it", path)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	k := strings.TrimSpace(string(b))
+	if !hex64Re.MatchString(k) {
+		return "", fmt.Errorf("relay key: %s is not 64 lowercase hex characters", path)
+	}
+	return k, nil
+}
+
+type wsConn struct{ c *websocket.Conn }
+
+func (w wsConn) Read(ctx context.Context) (MsgType, []byte, error) {
+	t, b, err := w.c.Read(ctx)
+	if err != nil {
+		return 0, nil, err
+	}
+	if t == websocket.MessageText {
+		return Text, b, nil
+	}
+	return Binary, b, nil
+}
+
+func (w wsConn) Write(ctx context.Context, t MsgType, b []byte) error {
+	mt := websocket.MessageBinary
+	if t == Text {
+		mt = websocket.MessageText
+	}
+	return w.c.Write(ctx, mt, b)
+}
+
+func (w wsConn) Close() error { return w.c.CloseNow() }
+
+// dialWebSocket is the real DialFunc. The read limit makes the library itself
+// close a connection that sends more than a 64 KiB payload plus its id.
+func dialWebSocket(ctx context.Context, url string, h http.Header) (Conn, error) {
+	// No redirects: the server key header must only ever go to the host the
+	// operator named.
+	hc := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	c, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: h, HTTPClient: hc})
+	if err != nil {
+		return nil, err
+	}
+	c.SetReadLimit(MaxFrame + 4)
+	return wsConn{c}, nil
+}
+	}
+	return nil
+}
+
+// Run connects and reconnects until ctx is done, then returns ctx's error once
+// every goroutine it started has stopped. A configuration error returns at once.
+func (c *Client) Run(ctx context.Context) error {
+	c.defaults()
+	if err := ValidateURL(c.URL); err != nil {
+		return err
+	}
+	if err := ValidateServerID(c.ServerID); err != nil {
+		return err
+	}
+	if err := validateAllow(c.Allow); err != nil {
+		return err
+	}
+	key, err := LoadOrCreateKey(c.KeyPath)
+	if err != nil {
+		return err
+	}
+	u := strings.TrimRight(c.URL, "/") + "/v0/server/" + c.ServerID
+
+	attempt := 0
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		began := c.Now()
+		err := c.session(ctx, u, key)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if c.Now().Sub(began) > healthyAfter {
+			attempt = 0
+		}
+		d := c.backoff(attempt)
+		attempt++
+		c.Logger.Printf("disconnected (%v); retrying in %s", err, d.Round(time.Millisecond))
+		if err := c.Sleep(ctx, d); err != nil {
+			return err
+		}
+	}
+}
+
+type connState struct {
+	q      chan []byte
+	cancel context.CancelFunc
+}
+
+type session struct {
+	c        *Client
+	conn     Conn
+	ctx      context.Context
+	cancel   context.CancelFunc
+	wmu      sync.Mutex
+	mu       sync.Mutex
+	conns    map[uint32]*connState
+	lastRecv atomic.Int64 // unix nanos of the last frame received
+	wg       sync.WaitGroup
+}
+
+func (c *Client) session(ctx context.Context, u, key string) error {
+	h := http.Header{}
+	h.Set("X-Relay-Server-Key", key)
+	dctx, dcancel := context.WithTimeout(ctx, dialTimeout)
+	conn, err := c.Dial(dctx, u, h)
+	dcancel()
+	if err != nil {
+		return err
+	}
+	sctx, cancel := context.WithCancel(ctx)
+	s := &session{c: c, conn: conn, ctx: sctx, cancel: cancel, conns: map[uint32]*connState{}}
+	s.touch()
+	defer func() {
+		cancel()
+		conn.Close()
+		s.wg.Wait()
+		// connection ids are only meaningful within one relay connection
+		s.mu.Lock()
+		ids := make([]uint32, 0, len(s.conns))
+		for id := range s.conns {
+			ids = append(ids, id)
+		}
+		s.conns = map[uint32]*connState{}
+		s.mu.Unlock()
+		for _, id := range ids {
+			s.notifyClosed(id)
+		}
+	}()
+
+	devs := c.Allow
+	if devs == nil {
+		devs = []string{}
+	}
+	allow, _ := json.Marshal(struct {
+		Op      string   `json:"op"`
+		Devices []string `json:"devices"`
+	}{"allow", devs})
+	if err := s.write(Text, allow); err != nil {
+		return err
+	}
+	s.wg.Add(1)
+	go s.heartbeat()
+	return s.readLoop()
+}
+
+func (s *session) touch() { s.lastRecv.Store(s.c.Now().UnixNano()) }
+
+func (s *session) write(t MsgType, b []byte) error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	wctx, cancel := context.WithTimeout(s.ctx, writeTimeout)
+	defer cancel()
+	return s.conn.Write(wctx, t, b)
+}
+
+func (s *session) heartbeat() {
+	defer s.wg.Done()
+	for {
+		if err := s.c.HeartbeatSleep(s.ctx, heartbeatEvery); err != nil {
+agy
+codex
+codex.out
+codex2
+codex2.out
+codex2_prompt.txt
+codex_prompt.txt
+diff.txt
+review-tests.log
+go version go1.27.4 darwin/arm64
+
+exec
+/bin/zsh -lc 'GOCACHE=/tmp/t1rev/review-go-cache GOPROXY=off go test -race ./internal/relayclient ./internal/relaycrypto' in /tmp/t1rev/codex2
+exec
+/bin/zsh -lc "sed -n '1,160p' internal/relayclient/client_test.go; sed -n '1,130p' internal/relaycrypto/helpers_test.go; sed -n '218,290p' internal/relaycrypto/vectors_test.go; nl -ba internal/relayclient/client.go | sed -n '375,470p'; ls /tmp/t1rev/review-go-cache | head" in /tmp/t1rev/codex2
+ succeeded in 0ms:
+package relayclient
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+const testID = "abcdefghijklmnopqrstuvwxyz"
+
+var hex64 = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// ---- fakes ----
+
+type fakeConn struct {
+	in     chan frame
+	mu     sync.Mutex
+	out    []frame
+	closed chan struct{}
+	once   sync.Once
+	onRead func()
+}
+
+type frame struct {
+	t MsgType
+	b []byte
+}
+
+func newFakeConn() *fakeConn {
+	return &fakeConn{in: make(chan frame, 256), closed: make(chan struct{})}
+}
+
+func (f *fakeConn) Read(ctx context.Context) (MsgType, []byte, error) {
+	if f.onRead != nil {
+		f.onRead()
+	}
+	select {
+	case fr := <-f.in:
+		return fr.t, fr.b, nil
+	case <-ctx.Done():
+		return 0, nil, ctx.Err()
+	case <-f.closed:
+		return 0, nil, errors.New("closed")
+	}
+}
+
+func (f *fakeConn) Write(ctx context.Context, t MsgType, b []byte) error {
+	select {
+	case <-f.closed:
+		return errors.New("closed")
+	default:
+	}
+	f.mu.Lock()
+	f.out = append(f.out, frame{t, append([]byte(nil), b...)})
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeConn) Close() error { f.once.Do(func() { close(f.closed) }); return nil }
+
+func (f *fakeConn) isClosed() bool {
+	select {
+	case <-f.closed:
+		return true
+	default:
+		return false
+	}
+}
+
+func (f *fakeConn) written() []frame {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]frame(nil), f.out...)
+}
+
+func (f *fakeConn) waitWritten(t *testing.T, pred func(frame) bool) frame {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, fr := range f.written() {
+			if pred(fr) {
+				return fr
+			}
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Fatalf("expected frame never written; got %d frames", len(f.written()))
+	return frame{}
+}
+
+func bin(id uint32, payload string) []byte {
+	b := make([]byte, 4, 4+len(payload))
+	binary.BigEndian.PutUint32(b, id)
+	return append(b, payload...)
+}
+
+func ctl(v string) frame { return frame{Text, []byte(v)} }
+
+func isText(s string) func(frame) bool {
+	return func(f frame) bool { return f.t == Text && string(f.b) == s }
+}
+
+func newTestClient(t *testing.T, d DialFunc) *Client {
+	t.Helper()
+	return &Client{
+		URL:      "ws://127.0.0.1:1",
+		ServerID: testID,
+		KeyPath:  filepath.Join(t.TempDir(), "relay.key"),
+		Dial:     d,
+		Sleep:    func(ctx context.Context, d time.Duration) error { <-ctx.Done(); return ctx.Err() },
+		// heartbeat never fires unless a test says so
+		HeartbeatSleep: func(ctx context.Context, d time.Duration) error { <-ctx.Done(); return ctx.Err() },
+	}
+}
+
+func runBG(c *Client) (cancel func(), done chan error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done = make(chan error, 1)
+	go func() { done <- c.Run(ctx) }()
+	return cancel, done
+}
+
+func stop(t *testing.T, cancel func(), done chan error) {
+	t.Helper()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Run did not return after cancel")
+	}
+}
+
+func fakeDialer(conns ...*fakeConn) (DialFunc, *[]http.Header) {
+	var mu sync.Mutex
+	hdrs := &[]http.Header{}
+	i := 0
+	return func(ctx context.Context, url string, h http.Header) (Conn, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		*hdrs = append(*hdrs, h.Clone())
+		if i >= len(conns) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		c := conns[i]
+		i++
+package relaycrypto
+
+import "testing"
+
+// unsafeReconnectWithEarlyData builds an IK message 1 that carries a 0-RTT
+// payload, which the real Device API never does. Test-only.
+func (d *Device) unsafeReconnectWithEarlyData(t *testing.T, payload []byte) []byte {
+	t.Helper()
+	hs, err := d.initiator(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg1, _, _, err := hs.WriteMessage(nil, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return msg1
+}
+func TestVectorsIndependentCheck(t *testing.T) {
+	raw, err := os.ReadFile(vectorsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v vectorFile
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatal(err)
+	}
+	pub, _ := hex.DecodeString(v.ServerStaticPublic)
+	edPub, _ := hex.DecodeString(v.ServerEd25519Public)
+	if ServerID(pub, edPub) != v.ServerID {
+		t.Fatal("serverId in file does not match its public key")
+	}
+	dpub, _ := hex.DecodeString(v.DeviceStaticPublic)
+	if DeviceHash(dpub) != v.DeviceHash {
+		t.Fatal("deviceHash in file does not match its public key")
+	}
+	h, _ := hex.DecodeString(v.Pairing.HandshakeHash)
+	if deriveSAS(h) != v.Pairing.Sas {
+		t.Fatal("SAS in file does not match its handshake hash")
+	}
+	if v.Pairing.Protocol != "Noise_IKpsk2_25519_ChaChaPoly_SHA256" || v.Reconnect.Protocol != "Noise_IK_25519_ChaChaPoly_SHA256" {
+		t.Fatal("protocol names changed")
+	}
+}
+   375	}
+   376	
+   377	func (s *session) open(id uint32) {
+   378		s.drop(id, false) // a reused id replaces the old state
+   379		s.mu.Lock()
+   380		if len(s.conns) >= maxOpenConns {
+   381			s.mu.Unlock()
+   382			s.sendClose(id)
+   383			return
+   384		}
+   385		cctx, cancel := context.WithCancel(s.ctx)
+   386		cs := &connState{q: make(chan []byte, s.c.QueueLen), cancel: cancel}
+   387		s.conns[id] = cs
+   388		s.mu.Unlock()
+   389		s.wg.Add(1)
+   390		go s.worker(cctx, id, cs)
+   391	}
+   392	
+   393	// drop forgets a connection; with notify it also tells the relay to close it.
+   394	func (s *session) drop(id uint32, notify bool) {
+   395		s.mu.Lock()
+   396		cs, ok := s.conns[id]
+   397		delete(s.conns, id)
+   398		s.mu.Unlock()
+   399		if ok {
+   400			cs.cancel()
+   401			s.notifyClosed(id)
+   402		}
+   403		if ok && notify {
+   404			s.sendClose(id)
+   405		}
+   406	}
+   407	
+   408	func (s *session) notifyClosed(id uint32) {
+   409		if cc, ok := s.c.Handler.(ConnCloser); ok {
+   410			cc.Closed(id)
+   411		}
+   412	}
+   413	
+   414	func (s *session) sendClose(id uint32) {
+   415		b, _ := json.Marshal(struct {
+   416			Op   string `json:"op"`
+   417			Conn uint32 `json:"conn"`
+   418		}{"close", id})
+   419		if err := s.write(Text, b); err != nil {
+   420			s.cancel()
+   421		}
+   422	}
+   423	
+   424	// dispatch never blocks the read loop: a full queue drops that connection.
+   425	func (s *session) dispatch(id uint32, payload []byte) {
+   426		s.mu.Lock()
+   427		cs := s.conns[id]
+   428		s.mu.Unlock()
+   429		if cs == nil || s.c.Handler == nil {
+   430			return
+   431		}
+   432		select {
+   433		case cs.q <- append([]byte(nil), payload...):
+   434		default:
+   435			s.c.Logger.Printf("connection %d is too slow; closing it", id)
+   436			s.drop(id, true)
+   437		}
+   438	}
+   439	
+   440	func (s *session) worker(ctx context.Context, id uint32, cs *connState) {
+   441		defer s.wg.Done()
+   442		for {
+   443			select {
+   444			case <-ctx.Done():
+   445				return
+   446			case p := <-cs.q:
+   447				reply, err := s.c.Handler.Serve(id, p)
+   448				if err != nil || len(reply) > MaxFrame {
+   449					s.c.Logger.Printf("connection %d: handler failed or reply too large; closing it", id)
+   450					s.drop(id, true)
+   451					return
+   452				}
+   453				if len(reply) == 0 {
+   454					continue
+   455				}
+   456				if ctx.Err() != nil {
+   457					return
+   458				}
+   459				frame := make([]byte, 4, 4+len(reply))
+   460				binary.BigEndian.PutUint32(frame, id)
+   461				if err := s.write(Binary, append(frame, reply...)); err != nil {
+   462					s.cancel()
+   463					return
+   464				}
+   465			}
+   466		}
+   467	}
+   468	
+   469	// Options are what cmd/aiagent passes in.
+   470	type Options struct {
+00
+01
+02
+03
+04
+05
+06
+07
+08
+09
+
+ exited 1 in 8646ms:
+--- FAIL: TestDialSendsHeaderPathAndAllow (0.00s)
+panic: httptest: failed to listen on a port: listen tcp6 [::1]:0: bind: operation not permitted [recovered, repanicked]
+
+goroutine 1625 [running]:
+testing.tRunner.func1.2({0x105147678, 0xc00063a560})
+	/opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2125 +0x2b8
+testing.tRunner.func1()
+	/opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2128 +0x438
+panic({0x105147678?, 0xc00063a560?})
+	/opt/homebrew/Cellar/go/1.27.4/libexec/src/runtime/panic.go:859 +0x120
+net/http/httptest.newLocalListener()
+	/opt/homebrew/Cellar/go/1.27.4/libexec/src/net/http/httptest/server.go:226 +0x13c
+net/http/httptest.NewUnstartedServer(...)
+	/opt/homebrew/Cellar/go/1.27.4/libexec/src/net/http/httptest/server.go:284
+net/http/httptest.NewServer({0x1051a3c38, 0xc00063a520})
+	/opt/homebrew/Cellar/go/1.27.4/libexec/src/net/http/httptest/server.go:267 +0x30
+github.com/hotkhwan/aiagent/internal/relayclient.TestDialSendsHeaderPathAndAllow(0xc000166488)
+	/tmp/t1rev/codex2/internal/relayclient/client_test.go:252 +0xa8
+testing.tRunner(0xc000166488, 0x1051a8318)
+	/opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2195 +0x168
+created by testing.(*T).Run in goroutine 1
+	/opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2260 +0x7c0
+FAIL	github.com/hotkhwan/aiagent/internal/relayclient	0.842s
+ok  	github.com/hotkhwan/aiagent/internal/relaycrypto	1.880s
+FAIL
+
+exec
+/bin/zsh -lc "python3 - <<'PY'
+p='internal/relayclient/review_t1_test.go'
+s=open(p).read().replace('import (\\n', 'import (\\n\\t\"context\"\\n',1).replace('\"github.com/hotkhwan/aiagent/internal/relaycrypto\"','\"github.com/hotkhwan/aiagent/internal/relaycrypto\"\\n \"github.com/flynn/noise\"',1)
+open(p,'w').write(s)
+PY
+cat >> internal/relayclient/review_t1_test.go <<'EOF'
+
+// An old worker returning an error must not drop the replacement generation.
+type reviewBlockedHandler struct { entered, release chan struct{} }
+func (h *reviewBlockedHandler) Serve(uint32, []byte) ([]byte,error) {
+ close(h.entered)
+ <-h.release
+ return nil, errors.New(\"old connection failed\")
+}
+func TestReviewOldWorkerCannotDropReusedID(t *testing.T) {
+ h:=&reviewBlockedHandler{make(chan struct{}),make(chan struct{})}
+ c:=&Client{Handler:h}
+ c.defaults()
+ ctx,cancel:=context.WithCancel(context.Background())
+ defer cancel()
+ s:=&session{c:c,conn:newFakeConn(),ctx:ctx,cancel:cancel,conns:map[uint32]*connState{}}
+ s.open(7)
+ s.dispatch(7,[]byte(\"old\"))
+ select { case <-h.entered: case <-time.After(5*time.Second): close(h.release); t.Fatal(\"worker did not start\") }
+ s.open(7)
+ s.mu.Lock(); replacement:=s.conns[7]; s.mu.Unlock()
+ // Stop the replacement worker so Wait joins both generations.
+ replacement.cancel()
+ close(h.release)
+ s.wg.Wait()
+ s.mu.Lock(); current:=s.conns[7]; s.mu.Unlock()
+ if current"'!=replacement { t.Fatal("old worker'"'s error dropped the replacement connId\") }
+ s.drop(7,false)
+}
+
+func TestReviewWrongPrologueRejected(t *testing.T) {
+ r:=newHandlerRig(t)
+ k,err:=relaycrypto.GenerateDeviceKey(nil)
+ if err"'!=nil { t.Fatal(err) }
+ if _,err=r.srv.AllowDevice(k.Public); err!=nil { t.Fatal(err) }
+ for _,prologue:=range [][]byte{nil,relaycrypto.Prologue("wrong-server-id"),[]byte("aiagent-relay-v2'"\\x00\"+r.id.ServerID())} {
+  hs,err:=noise.NewHandshakeState(noise.Config{
+   CipherSuite:noise.NewCipherSuite(noise.DH25519,noise.CipherChaChaPoly,noise.HashSHA256),
+   Pattern:noise.HandshakeIK,Initiator:true,StaticKeypair:k,PeerStatic:r.id.StaticPublic(),Prologue:prologue,
+  })
+  if err"'!=nil { t.Fatal(err) }
+  m1,_,_,err:=hs.WriteMessage(nil,nil)
+  if err!=nil { t.Fatal(err) }
+  if out,err:=r.h.Serve(1,m1); err==nil || out!=nil { t.Fatal("wrong prologue answered") }
+ }
+}
+
+func TestReviewTokenRoutingOrder(t *testing.T) {
+ h:=&NoiseHandler{Token:[REDACTED_SECRET]
+ for _,tc:=range []struct{method,path string; want int}{{"GET","/missing",404},{"POST","/snapshot",405},{"GET","/snapshot",401}} {
+  b,_:=json.Marshal(FrameRequest{tc.method,tc.path,nil})
+  if got:=h.respond(b).Status; got!=tc.want { t.Errorf("%s %s without token: %d, want %d",tc.method,tc.path,got,tc.want) }
+ }
+}
+EOF
+gofmt -w internal/relayclient/review_t1_test.go' in /tmp/t1rev/codex2
+ succeeded in 0ms:
+codex
+The added tests cover close/reuse races, duplicate headers, replay cost and eviction, reflection, counters, revocation, and prologue binding. The full run was blocked by the sandbox’s TCP-listener restriction; `relaycrypto` passed. I’m running the socket-free handler tests separately to check the regressions.
+
+exec
+/bin/zsh -lc "GOCACHE=/tmp/t1rev/review-go-cache GOPROXY=off go test -race -run 'TestReview|TestNoiseHandler|TestConnCloser' -v ./internal/relayclient" in /tmp/t1rev/codex2
+ exited 1 in 996ms:
+=== RUN   TestConnCloserHearsClosedAndSessionEnd
+--- PASS: TestConnCloserHearsClosedAndSessionEnd (0.01s)
+=== RUN   TestNoiseHandlerRequests
+=== RUN   TestNoiseHandlerRequests/right_token
+=== RUN   TestNoiseHandlerRequests/header_name_is_case-insensitive
+=== RUN   TestNoiseHandlerRequests/wrong_token
+=== RUN   TestNoiseHandlerRequests/no_token
+=== RUN   TestNoiseHandlerRequests/empty_token
+=== RUN   TestNoiseHandlerRequests/prefix_of_token
+=== RUN   TestNoiseHandlerRequests/POST_is_405
+=== RUN   TestNoiseHandlerRequests/other_path_is_404
+=== RUN   TestNoiseHandlerRequests/other_path_wrong_method_is_404
+--- PASS: TestNoiseHandlerRequests (0.11s)
+    --- PASS: TestNoiseHandlerRequests/right_token (0.02s)
+    --- PASS: TestNoiseHandlerRequests/header_name_is_case-insensitive (0.01s)
+    --- PASS: TestNoiseHandlerRequests/wrong_token (0.01s)
+    --- PASS: TestNoiseHandlerRequests/no_token (0.01s)
+    --- PASS: TestNoiseHandlerRequests/empty_token (0.01s)
+    --- PASS: TestNoiseHandlerRequests/prefix_of_token (0.01s)
+    --- PASS: TestNoiseHandlerRequests/POST_is_405 (0.01s)
+    --- PASS: TestNoiseHandlerRequests/other_path_is_404 (0.01s)
+    --- PASS: TestNoiseHandlerRequests/other_path_wrong_method_is_404 (0.01s)
+=== RUN   TestNoiseHandlerEmptyConfiguredTokenNeverMatches
+--- PASS: TestNoiseHandlerEmptyConfiguredTokenNeverMatches (0.01s)
+=== RUN   TestNoiseHandlerReplayedM1IsRefused
+--- PASS: TestNoiseHandlerReplayedM1IsRefused (0.01s)
+=== RUN   TestNoiseHandlerClosedForgetsTheSession
+--- PASS: TestNoiseHandlerClosedForgetsTheSession (0.01s)
+=== RUN   TestNoiseHandlerTamperedFrameClosesSession
+--- PASS: TestNoiseHandlerTamperedFrameClosesSession (0.01s)
+=== RUN   TestNoiseHandlerOversizeFrameCloses
+--- PASS: TestNoiseHandlerOversizeFrameCloses (0.01s)
+=== RUN   TestNoiseHandlerUnknownDeviceGetsNothing
+--- PASS: TestNoiseHandlerUnknownDeviceGetsNothing (0.01s)
+=== RUN   TestReviewCloseDuringHandshake
+=== RUN   TestReviewCloseDuringHandshake/closed
+    review_t1_test.go:95: closed handshake returned 48-byte reply, err=<nil>
+    review_t1_test.go:98: late handshake resurrected/overwrote connection state
+=== RUN   TestReviewCloseDuringHandshake/reused
+    review_t1_test.go:95: closed handshake returned 48-byte reply, err=<nil>
+    review_t1_test.go:98: late handshake resurrected/overwrote connection state
+--- FAIL: TestReviewCloseDuringHandshake (0.03s)
+    --- FAIL: TestReviewCloseDuringHandshake/closed (0.01s)
+    --- FAIL: TestReviewCloseDuringHandshake/reused (0.02s)
+=== RUN   TestReviewDuplicateTokenHeaders
+    review_t1_test.go:114: duplicate JSON header accepted: status=200
+    review_t1_test.go:126: ambiguous case-folded headers accepted; status counts=map[200:224 401:32]
+--- FAIL: TestReviewDuplicateTokenHeaders (0.00s)
+=== RUN   TestReviewReplayCostAndEviction
+    review_t1_test.go:169: cached duplicate: no RNG/session/reply; after 4096 invalid M1s: one handshake, 48-byte M2, no application replay
+--- PASS: TestReviewReplayCostAndEviction (0.04s)
+=== RUN   TestReviewReflectionFailureCloseAndReuse
+--- PASS: TestReviewReflectionFailureCloseAndReuse (0.02s)
+=== RUN   TestReviewAllowDeviceCopiesAndRevoke
+--- PASS: TestReviewAllowDeviceCopiesAndRevoke (0.01s)
+=== RUN   TestReviewConcurrentDuplicateFrame
+--- PASS: TestReviewConcurrentDuplicateFrame (0.01s)
+=== RUN   TestReviewOldWorkerCannotDropReusedID
+    review_t1_test.go:312: old worker's error dropped the replacement connId
+--- FAIL: TestReviewOldWorkerCannotDropReusedID (0.00s)
+=== RUN   TestReviewWrongPrologueRejected
+--- PASS: TestReviewWrongPrologueRejected (0.01s)
+=== RUN   TestReviewTokenRoutingOrder
+--- PASS: TestReviewTokenRoutingOrder (0.00s)
+FAIL
+FAIL	github.com/hotkhwan/aiagent/internal/relayclient	0.715s
+FAIL
+
+codex
+Added compiling regression tests in [review_t1_test.go](/tmp/t1rev/codex2/internal/relayclient/review_t1_test.go). Three test groups reproduce bugs:
+
+- **Medium — Handshake completion resurrects closed connections or overwrites reused IDs.** `TestReviewCloseDuringHandshake` fails: a paused handshake returns a 48-byte M2 and installs its session after `Closed`; with reuse, it overwrites the replacement session without closing it. **Location:** `internal/relayclient/noisehandler.go:106–116`. **Fix:** reserve per-connection generations before handshake work; reject stale completion and close its session.
+
+- **Medium — An old worker can close a replacement connection.** `TestReviewOldWorkerCannotDropReusedID` fails: the canceled worker’s eventual error calls `drop(id)` against the new connection. **Location:** `internal/relayclient/client.go:450`, `:394`. **Fix:** make worker cleanup conditional on matching the original `connState`/generation; apply generation checks to handler cleanup too.
+
+- **Low — Duplicate token headers have ambiguous authentication semantics.** `TestReviewDuplicateTokenHeaders` fails: identical JSON keys use the last value; differently cased keys produced both 200 and 401 for identical input. A valid token is still required—this does not demonstrate a tokenless bypass. **Location:** `internal/relayclient/noisehandler.go:132`, `:142–146`. **Fix:** reject duplicate header names after ASCII case normalization, including duplicates encountered during JSON decoding.
+
+- **Info — Invalid messages can flush replay protection.** `TestReviewReplayCostAndEviction` passes: 4096 distinct four-byte invalid messages evict a recorded M1. Replaying it then costs a full handshake, allocates a session, and returns M2; captured application ciphertext still fails. **Location:** `internal/relayclient/noisehandler.go:98–106`. **Fix:** separate validated replay history from invalid-input throttling; clarify that eviction prevents neither handshake replies nor their cost.
+
+Checks that found no additional bug:
+
+- Plaintext requests before handshake, server-reply reflection, failed-then-good frames, and old frames after close receive no application reply. Fresh handshakes work on sequentially reused IDs.
+- Cached duplicate M1 on another ID creates no reply/session or responder ephemeral key; lookup still hashes the input.
+- Concurrent duplicate-frame `Serve` accepts the nonce at most once; subsequent `Seal` after close fails. No race-detector reports occurred in the exercised tests. Normal transport requests are serialized per worker.
+- Empty configured tokens fail closed; ordinary header case folding works. Digest comparison is constant-time, although SHA-256 processing remains length-dependent. Tokenless 404/405 precede authentication as documented.
+- `AllowDevice` rejects incorrect lengths, copies the supplied slice, and `Revoke` closes live sessions and rejects reconnects.
+- Incorrect prologue/version/serverId binding is rejected.
+- No key/token/application-payload logging found in the reviewed paths.
+
+Validation: the focused race-enabled tests compiled and reproduced the three failures above; `relaycrypto` passed. The full requested run required a writable `GOCACHE`, then hit the sandbox restriction: `httptest: ... bind: operation not permitted`. Full socket-based validation remains incomplete.
+
+AI-assisted review, not an independent cryptographic audit
+tokens used
+52,980
+Added compiling regression tests in [review_t1_test.go](/tmp/t1rev/codex2/internal/relayclient/review_t1_test.go). Three test groups reproduce bugs:
+
+- **Medium — Handshake completion resurrects closed connections or overwrites reused IDs.** `TestReviewCloseDuringHandshake` fails: a paused handshake returns a 48-byte M2 and installs its session after `Closed`; with reuse, it overwrites the replacement session without closing it. **Location:** `internal/relayclient/noisehandler.go:106–116`. **Fix:** reserve per-connection generations before handshake work; reject stale completion and close its session.
+
+- **Medium — An old worker can close a replacement connection.** `TestReviewOldWorkerCannotDropReusedID` fails: the canceled worker’s eventual error calls `drop(id)` against the new connection. **Location:** `internal/relayclient/client.go:450`, `:394`. **Fix:** make worker cleanup conditional on matching the original `connState`/generation; apply generation checks to handler cleanup too.
+
+- **Low — Duplicate token headers have ambiguous authentication semantics.** `TestReviewDuplicateTokenHeaders` fails: identical JSON keys use the last value; differently cased keys produced both 200 and 401 for identical input. A valid token is still required—this does not demonstrate a tokenless bypass. **Location:** `internal/relayclient/noisehandler.go:132`, `:142–146`. **Fix:** reject duplicate header names after ASCII case normalization, including duplicates encountered during JSON decoding.
+
+- **Info — Invalid messages can flush replay protection.** `TestReviewReplayCostAndEviction` passes: 4096 distinct four-byte invalid messages evict a recorded M1. Replaying it then costs a full handshake, allocates a session, and returns M2; captured application ciphertext still fails. **Location:** `internal/relayclient/noisehandler.go:98–106`. **Fix:** separate validated replay history from invalid-input throttling; clarify that eviction prevents neither handshake replies nor their cost.
+
+Checks that found no additional bug:
+
+- Plaintext requests before handshake, server-reply reflection, failed-then-good frames, and old frames after close receive no application reply. Fresh handshakes work on sequentially reused IDs.
+- Cached duplicate M1 on another ID creates no reply/session or responder ephemeral key; lookup still hashes the input.
+- Concurrent duplicate-frame `Serve` accepts the nonce at most once; subsequent `Seal` after close fails. No race-detector reports occurred in the exercised tests. Normal transport requests are serialized per worker.
+- Empty configured tokens fail closed; ordinary header case folding works. Digest comparison is constant-time, although SHA-256 processing remains length-dependent. Tokenless 404/405 precede authentication as documented.
+- `AllowDevice` rejects incorrect lengths, copies the supplied slice, and `Revoke` closes live sessions and rejects reconnects.
+- Incorrect prologue/version/serverId binding is rejected.
+- No key/token/application-payload logging found in the reviewed paths.
+
+Validation: the focused race-enabled tests compiled and reproduced the three failures above; `relaycrypto` passed. The full requested run required a writable `GOCACHE`, then hit the sandbox restriction: `httptest: ... bind: operation not permitted`. Full socket-based validation remains incomplete.
+
+AI-assisted review, not an independent cryptographic audit

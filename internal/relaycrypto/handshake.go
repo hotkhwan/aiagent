@@ -266,6 +266,21 @@ func (s *Server) Confirm(deviceHash, sas string) (*Session, error) {
 	return p.session, nil
 }
 
+// AllowDevice puts a device's X25519 public key on the allowlist without a
+// pairing, for keys the operator or a test provisioned out of band (relay
+// slice T1). It does no key confirmation: whoever calls it vouches for the
+// key. Returns the deviceHash. Revoke undoes it.
+func (s *Server) AllowDevice(devicePub []byte) (string, error) {
+	if len(devicePub) != keyLen {
+		return "", errors.New("relaycrypto: device key must be 32 bytes")
+	}
+	dh := DeviceHash(devicePub)
+	s.mu.Lock()
+	s.allow[dh] = clone(devicePub)
+	s.mu.Unlock()
+	return dh, nil
+}
+
 // AcceptReconnect reads IK message 1 from an allowlisted device and returns
 // message 2 plus the server session. Message 1 is 0-RTT and replayable, so
 // any payload in it is refused.

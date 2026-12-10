@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## Unreleased
+
+- feat(relay): slice T1 of the V6 relay, server and Worker side only (no app, pairing, login or paywall change; nothing is wired into `cmd/aiagent`). New `relayclient.NoiseHandler` ends a Noise IK handshake (keys provisioned, one allowlisted device) and serves one framed `GET /snapshot` that checks `X-Aiagent-Token` and returns a fixed test document. `relaycrypto.Server.AllowDevice` provisions an allowlist entry without pairing; `relayclient.ConnCloser` lets a handler drop per-connection state. Tested against the real Worker (`wrangler dev --local`) with negative tests; see `docs/V6_RELAY_T1_NOTES.md`.
+
 ## v1.32.12 (2026-12-10)
 
 - feat(remote): a room may have up to 10 remote workspaces, and one host may have several paths (`bravo-vms:/home/bravo_vms`, `bravo-vms:/home/bravo_vms_api`, another host). Each entry is `{host, path, label?}` (same strict validators as before; no repeated host+path; order kept; a label is at most 40 characters of `A-Za-z0-9 ._-`). The rules file reads the v1.32.8 single `{host, path}` of a room as a list of one and writes the list on its next save; a stored entry that fails the validators, a repeat or an 11th is dropped on read. API (admin and admin-duty only, audited with counts and no host or path): `GET /rooms/:room/remote-workspaces` (and the old singular path) answers `remoteWorkspaces` plus, for old clients, the first entry as `remoteWorkspace` and `host`/`path`; `PUT .../remote-workspaces {entries:[...]}` replaces the list (empty = none), `POST` adds one, `DELETE .../remote-workspaces/:index` or `DELETE .../remote-workspaces?host=&path=` removes one, `DELETE` clears all; the old `PUT .../remote-workspace {host, path}` replaces the list with that one entry.

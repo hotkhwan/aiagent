@@ -1,0 +1,518 @@
+### agy run 1: --mode plan, file access: read many files, then ended with no report (see tail)
+I will start by reading the T1 notes, the Go relay client and test harness files, and inspecting the `relay/` directory structure to understand the T1 Noise relay architecture and existing end-to-end tests.
+Now I will read `testdevice_test.go`, `noisehandler.go`, `client.go`, `transport.go`, and `noisehandler_test.go` in `internal/relayclient`, as well as check `docs/` for the review pack document.
+Next, I will read the TypeScript Worker source (`relay/src/*.ts`), the Wrangler configurations (`wrangler.toml` and `wrangler.test.toml`), the `internal/relaycrypto` implementation (`handshake.go`, `session.go`), and the review pack rows in `docs/V6_RELAY_PHASE1.md`.
+I will now read `docs/V6_RELAY_PHASE1_BACKLOG.md` (which contains the review pack rows 3, 6, 7, 9), the Worker test suite in `relay/test/`, and `client_test.go` / `e2e_relay_test.go`.
+I will finish reading the remainder of `client_test.go` and `identity.go`, and run a read-only environment check (`git status`, `node -v`, and existing `go test` results) to see how the test harness currently behaves in this workspace.
+
+### agy run 2: --mode accept-edits: auto-denied
+jetski: no output produced — a tool required the "command" permission that headless mode cannot prompt for, so it was auto-denied. Add an allow-rule under permissions.allow in settings.json (e.g. command(<target>)). Alternatively, re-run with --dangerously-skip-permissions to auto-approve all tools.
+
+### agy run 3: --mode plan, diff + notes inline (fallback). Full output
+# V6 Relay Slice T1 Adversarial & Test-Harness Review (Headless Pure-Reading Report)
+
+> **Execution status:** Pure reading review from the inline diff and `docs/V6_RELAY_T1_NOTES.md` only (`not run` for all commands, tests, and mutations below; `relay/src/*.ts`, `relay/test`, and `relay/wrangler.toml` were unchanged in this branch and not inline in the diff, so Worker behavior is evaluated from the wire contract, `startWorker`, and E2E harness).
+
+---
+
+## Findings
+
+- **Severity:** Medium
+  - **Title:** Unauthenticated `M1` replay-cache pollution lets 4,096 junk frames flush `NoiseHandler.seen` and replay a captured `M1` to allocate a second session and emit a second `M2`
+  - **Attempt:** Acted as a malicious relay trying to make `NoiseHandler` accept a captured `M1` twice. In `NoiseHandler.handshake`, `sha256(msg1)` is inserted into `h.seen` and `h.order` (`maxSeenM1 = 4096`) *before* `h.Server.AcceptReconnect(msg1)` checks the message length (96 bytes) or authenticates the initiator. Sending 4,096 distinct 4-byte garbage frames (`16 KiB` total, zero X25519 work because `AcceptReconnect` fails immediately) completely evicts `h.seen`. Replaying the victim's original `M1` on a fresh `connID` then passes `h.seen`, succeeds in `AcceptReconnect(msg1)`, stores a second `*relaycrypto.Session` in `h.conns[newConnID]`, and writes a second `M2` response frame (contrary to the subtest claim `"replayed handshake message 1 creates no second session and no response"`). Because `AcceptReconnect` generates a fresh server ephemeral key for the second `M2`, replayed transport frames from the first session still fail AEAD decryption and no `GET /snapshot` response is produced twice.
+  - **Failing test / command & output (`not run`):**
+    - Test: `TestReviewT1AdversarialRelay/replay_m1_after_4096_junk_evicts_seen` in [internal/relayclient/review_t1_test.go](file:///tmp/t1rev/internal/relayclient/review_t1_test.go) (`not run`)
+    - Command: `go test -race -run TestReviewT1AdversarialRelay/replay_m1_after_4096_junk_evicts_seen ./internal/relayclient` (`not run`)
+    - Expected output: `review_t1_test.go: replayed M1 after 4096 junk frames produced a 48-byte M2 and a second session, want error and nil reply`
+  - **File:line:** [internal/relayclient/noisehandler.go:88-107](file:///tmp/t1rev/internal/relayclient/noisehandler.go#L88-L107)
+  - **Suggested fix:** Check `h.seen[sum]` under `h.mu` before calling `AcceptReconnect(msg1)` (and reject `len(msg1) != 96` early), but **only insert `sum` into `h.seen` / `h.order` after `AcceptReconnect(msg1)` succeeds**, re-checking `h.seen[sum]` under `h.mu` when storing `h.conns[connID] = sess` (and calling `sess.Close()` if a concurrent duplicate `M1` won the race). That way only valid, Noise-authenticated `M1`s from allowlisted devices can advance the 4,096-entry FIFO.
+
+- **Severity:** Medium
+  - **Title:** `Closed(connID)` vs. `handshake(connID)` race permanently leaks `*relaycrypto.Session` in `NoiseHandler.conns` and breaks `connID` reuse after relay reconnect
+  - **Attempt:** Traced per-connection state lifecycles when a malicious relay sends `M1` on `conn=7` and immediately sends `{"op":"closed","conn":7}` while `Serve(7, msg1)` is executing `h.Server.AcceptReconnect(msg1)` with `h.mu` unlocked.
+    1. `s.drop(7, false)` deletes `7` from `s.conns` and immediately calls `s.notifyClosed(7)` -> `h.Closed(7)`. At that moment `h.conns[7]` is still `nil`, so `h.Closed(7)` is a no-op.
+    2. `AcceptReconnect` finishes and writes `h.conns[7] = sess`.
+    3. Because `7` was already deleted from `Client`'s `s.conns`, when the relay WebSocket later disconnects, the session-teardown loop (`for id := range s.conns { s.notifyClosed(id) }`) **never notifies `NoiseHandler` about `7`**. The `*relaycrypto.Session` (and its unzeroed symmetric keys, since `sess.Close()` is never called) leaks for the lifetime of `NoiseHandler`.
+    4. Worse, on the next relay WebSocket connection `connID`s restart from small integers; when legitimate `conn=7` arrives on the new relay session, `NoiseHandler.Serve(7, newM1)` sees stale `h.conns[7] != nil`, passes `newM1` to `sess.Open` instead of `handshake`, fails AEAD, and kills the new connection. Also, if `handshake` ever writes `h.conns[connID] = sess` over a non-nil entry, it overwrites without calling `old.Close()`.
+  - **Failing test / command & output (`not run`):**
+    - Test: `TestReviewT1CloseDuringHandshakeLeaksSession` in [internal/relayclient/review_t1_test.go](file:///tmp/t1rev/internal/relayclient/review_t1_test.go) (`not run`)
+    - Command: `go test -race -run TestReviewT1CloseDuringHandshakeLeaksSession ./internal/relayclient` (`not run`)
+    - Expected output: `review_t1_test.go: len(h.conns) = 1 after Closed(7) and relay session end, want 0`
+  - **File:line:** [internal/relayclient/noisehandler.go:104-128](file:///tmp/t1rev/internal/relayclient/noisehandler.go#L104-L128), [internal/relayclient/client.go:278-288](file:///tmp/t1rev/internal/relayclient/client.go#L278-L288), [internal/relayclient/client.go:398-404](file:///tmp/t1rev/internal/relayclient/client.go#L398-L404)
+  - **Suggested fix:** Wait for the per-connection `Serve` goroutine to exit before invoking `s.notifyClosed(id)` in `s.drop`, track an in-flight/tombstone state per `connID` in `NoiseHandler` (so `Closed(connID)` during `AcceptReconnect` causes `handshake` to immediately `sess.Close()` and discard the result), close any overwritten `old := h.conns[connID]`, and add a `Reset()` (or `SessionClosed()`) method on `ConnCloser` called on relay disconnect to `Close()` and clear every entry in `h.conns` unconditionally.
+
+- **Severity:** Medium
+  - **Title:** "Relay sees only ciphertext" recorder misses HTTP upgrade URLs/headers, WebSocket Text frames on error paths, close reasons, and unencrypted error/rejected-token leaks
+  - **Attempt:** Evaluated Question 1 against `recorder`, `recConn`, `recordingDial`, `dialDevice`, and the plaintext grep in `TestE2ENoiseSnapshotThroughRelay`:
+    1. **Connection HTTP upgrade not wrapped:** Both `recordingDial` and `dialDevice` invoke `dialWebSocket(ctx, url, h)` *before* wrapping `Conn` in `recConn`. Neither `url` (path + query string) nor `h` (`http.Header`) nor HTTP upgrade response headers/bodies are recorded in `recorder`. **Variant A:** If `Client` or `dialDevice` adds `h.Set("X-Aiagent-Token", token)` or appends `&token=` + `token` to the WebSocket URL, `s.rec` and `devRec` record zero bytes of it and `TestE2ENoiseSnapshotThroughRelay` **still passes**.
+    2. **Text vs. Binary blind spot:** `recorder.counts()` only increments `binIn`/`binOut` when `t == Binary`. Simultaneously, `readBinary()`, `expectNoReply()`, and `expectClosed()` all ignore `t == Text` frames (`if t == Binary`). **Variant B:** In subtests 2, 4, 6, and 8 (where `devRec` is `nil` and no `rec.contains` grep runs!), if the server or Worker emits a plaintext **Text** WebSocket frame leaking an unencrypted error, token, or key diagnostic before closing, `s.rec.counts()` still reports `out == 0` and `expectNoReply` / `expectClosed` both return `nil`.
+    3. **Close frames & `err != nil` reads missed:** `recConn.Read` only calls `c.rec.note` when `err == nil`, and `Conn.Close()` is not intercepted; any plaintext leaked in a WebSocket Close reason (up to 123 bytes RFC 6455 §5.5.1) or alongside a read error is unrecorded.
+    4. **Grep gaps & NUL separator:** Subtest 1 only greps for `{token, "noise-t1", "\"test\":true", "/snapshot", "X-Aiagent-Token", "GET"}`. It does **not** grep for the rejected token `"wrong"`, `"/sessions"`, `"POST"`, `"401"`, `"404"`, `"405"`, `"status"`, lowercase/base64 encodings (e.g. Go `json.Marshal` of `[]byte`), or a secret split across two WebSocket frames (where `r.all.WriteByte(0)` inserts a `\x00` byte between chunks, breaking `bytes.Contains`). **Variant C:** Sending an unencrypted error frame `{"op":"err","detail":"bad auth: wrong on POST /sessions -> 401"}` passes every check in Subtest 1.
+  - **Failing test / command & output (`not run`):**
+    - Test: `TestReviewT1RecorderBlindSpots` in [internal/relayclient/review_t1_test.go](file:///tmp/t1rev/internal/relayclient/review_t1_test.go) (`not run`)
+    - Command: `go test -race -run TestE2ENoiseSnapshotThroughRelay ./internal/relayclient` with Variant A (`h.Set("X-Aiagent-Token", token)` in `dialDevice`), Variant B (Text error frame), or Variant C (unencrypted `"wrong"`/`"/sessions"` error) applied (`not run`)
+    - Expected output: `PASS` (false negative — existing E2E test fails to catch all three plaintext leak variants)
+  - **File:line:** [internal/relayclient/testdevice_test.go:27-39](file:///tmp/t1rev/internal/relayclient/testdevice_test.go#L27-L39), [internal/relayclient/testdevice_test.go:64-86](file:///tmp/t1rev/internal/relayclient/testdevice_test.go#L64-L86), [internal/relayclient/testdevice_test.go:100-126](file:///tmp/t1rev/internal/relayclient/testdevice_test.go#L100-L126), [internal/relayclient/testdevice_test.go:191-224](file:///tmp/t1rev/internal/relayclient/testdevice_test.go#L191-L224), [internal/relayclient/e2e_noise_test.go:227-236](file:///tmp/t1rev/internal/relayclient/e2e_noise_test.go#L227-L236)
+  - **Suggested fix:** Record the full dial `url` and serialized `http.Header` in `recordingDial` and `dialDevice`; record `b` and `err.Error()` even when `err != nil`; move beyond blacklist grepping by **whitelisting** exact expected wire messages (verify every `Text` message parses solely as expected relay control JSON `allow`/`open`/`close`/`closed` with valid hex hashes, and verify every `Binary` message has exact expected byte lengths `96`, `48`, or AEAD ciphertext passing Shannon-entropy / known-frame-count assertions, plus expand the canary grep list to include `"wrong"`, `"/sessions"`, `"POST"`, `"401"`, `"status"`, and base64 variants across all subtests); and fail `expectNoReply`/`expectClosed` on unexpected `Text` frames too.
+
+- **Severity:** Medium
+  - **Title:** Oversize-frame tests (`64 KiB + 1` and `64 KiB`) send unauthenticated zero bytes, surviving removal of both the Worker 64 KiB limit and Noise's 65,535-byte limit (and `maxRequestJSON` is untested)
+  - **Attempt:** Mutated the oversize-frame guards for Question 3:
+    1. In `e2e_noise_test.go:350`, `_ = d.writeBinary(make([]byte, MaxFrame+1))` discards the write error and passes no `recorder` to verify the Worker dropped the frame before forwarding it to the server. If the Worker's `64 KiB` limit in `relay/src/*.ts` is removed, the Worker forwards `[connId(4)] || zeros(65537)` to the server, where `Client` or `sess.Open` rejects it and sends `{"op":"close"}`—so `d.expectClosed(3 * time.Second)` **still passes**.
+    2. In `e2e_noise_test.go:358` and `noisehandler_test.go:159`, `make([]byte, MaxFrame)` (`65,536` zero bytes) is **not** a validly sealed AEAD ciphertext. If Noise's `65,535`-byte frame size check in `relaycrypto` (`Session.Open`) is deleted, `sess.Open(make([]byte, 65536))` **still fails Poly1305 tag verification** on the all-zero buffer and closes the connection—so **both tests still pass**.
+    3. In `noisehandler.go:46,132`, `maxRequestJSON = 8 * 1024` has no unit or E2E test at all; deleting `len(pt) > maxRequestJSON` survives the entire test suite.
+  - **Failing test / command & output (`not run`):**
+    - Command: Mutate `relay/src/*.ts` to raise max binary frame > 64 KiB, mutate `internal/relaycrypto` `Session.Open` to remove the 65,535-byte check, and mutate `internal/relayclient/noisehandler.go:132` to remove `len(pt) > maxRequestJSON ||`, then run `go test -race -run 'TestE2ENoiseSnapshotThroughRelay/frame_over_64_KiB|TestNoiseHandlerOversizeFrameCloses' ./internal/relayclient` (`not run`)
+    - Expected output: `PASS` (surviving mutants — tests do not fail when the guarded size checks are removed)
+  - **File:line:** [internal/relayclient/e2e_noise_test.go:344-362](file:///tmp/t1rev/internal/relayclient/e2e_noise_test.go#L344-L362), [internal/relayclient/noisehandler_test.go:156-162](file:///tmp/t1rev/internal/relayclient/noisehandler_test.go#L156-L162), [internal/relayclient/noisehandler.go:46](file:///tmp/t1rev/internal/relayclient/noisehandler.go#L46), [internal/relayclient/noisehandler.go:132](file:///tmp/t1rev/internal/relayclient/noisehandler.go#L132)
+  - **Suggested fix:** (1) Check `err := d.writeBinary(...)` instead of discarding it, and for `MaxFrame + 1` assert `s.rec.counts()` saw `binIn == 1` (only `M1`, proving the Worker dropped the `64 KiB + 1` frame before forwarding it to the server). (2) Seal a real `65,536`-byte AEAD ciphertext using the test session's cipher key/nonce (or assert `errors.Is(err, relaycrypto.ErrFrameTooLarge)` in `relaycrypto` unit tests) so removing the length check causes decryption to succeed and fail the test. (3) Add a unit test sealing a valid `FrameRequest` JSON > `8 KiB` (e.g. with a 9 KiB header value) asserting `Status == 400`.
+
+- **Severity:** Medium
+  - **Title:** `startWorker` calls `t.Skip` instead of `t.Fatal` when `wrangler.toml` drifts or the Worker crashes on startup
+  - **Attempt:** Inspected `startWorker` failure modes in `e2e_noise_test.go`. While skipping when `node` or `node_modules/.bin/wrangler` is uninstalled is intentional, lines 61-63 call `t.Skip("relay/wrangler.toml changed shape: update startWorker")` if `strings.Replace(..., "limit = 20,", "limit = 100000,", 1)` fails to match (e.g. someone edits `limit = 20,` to `limit = 30,` or reformats `wrangler.toml`), and lines 95-106 call `t.Skipf` / `t.Skip` if the Worker process **crashes at startup** (e.g., a TypeScript compile/runtime error in `relay/src/index.ts`) or hangs for 90 s. In CI where Node and Wrangler *are* installed, breaking the Worker or editing `limit = 20,` silently turns the whole E2E Noise test suite into `SKIP` (`exit 0`).
+  - **Failing test / command & output (`not run`):**
+    - Command: Edit `relay/wrangler.toml` (`limit = 20,` -> `limit = 25,`) or introduce a syntax error in `relay/src/index.ts`, then run `go test -v -run TestE2ENoiseSnapshotThroughRelay ./internal/relayclient` (`not run`)
+    - Expected output: `--- SKIP: TestE2ENoiseSnapshotThroughRelay ... PASS` (CI exits 0 despite broken Worker / config)
+  - **File:line:** [internal/relayclient/e2e_noise_test.go:59-63](file:///tmp/t1rev/internal/relayclient/e2e_noise_test.go#L59-L63), [internal/relayclient/e2e_noise_test.go:95-106](file:///tmp/t1rev/internal/relayclient/e2e_noise_test.go#L95-L106)
+  - **Suggested fix:** Keep `t.Skip` only for `-short` and missing `node`/`wrangler` binary prerequisites; change `wrangler.toml` replacement mismatch, Worker process crash (`<-exited`), and 90 s readiness timeout after `cmd.Start()` to `t.Fatal` / `t.Fatalf`.
+
+- **Severity:** Low
+  - **Title:** Vacuous `expectNoReply` calls in `tampered` and `replayed M1`, plus surviving device-side `M2`-auth and prologue-`serverId` mutants
+  - **Attempt:** Audited `expectNoReply` / `expectClosed` vacuousness and mutation coverage for Question 3:
+    1. **100% vacuous post-tamper check (`e2e_noise_test.go:301-309`):** `d.expectClosed(3 * time.Second)` reads until `d.conn` is already closed. Immediately afterward, `_ = d.writeBinary(good)` writes to that **already-closed** `d.conn` (discarding the local write error without transmitting anything), and `d.expectNoReply(2 * time.Second)` calls `d.conn.Read(ctx)` on the closed socket, immediately hitting `if err != nil { return nil }` in 0 ns. It proves nothing about server state.
+    2. **Timeout-passing & non-replay path (`e2e_noise_test.go:335-338`):** `_ = d.writeBinary(d.m1)` on the *established* connection `d` never touches `NoiseHandler`'s `seen` replay table (`h.conns[connID] != nil`, so `d.m1` is passed to `sess.Open(d.m1)` and fails AEAD). Furthermore, `expectNoReply(2 * time.Second)` returns `nil` on `context.DeadlineExceeded` (`if err != nil { return nil }`), so if a bug left `d` open instead of closing the connection on invalid input, `expectNoReply` **passes on timeout** after 2 s instead of failing (it should be `expectClosed`).
+    3. **Surviving mutants in `wrong key` and `two serverIds`:**
+       - In `wrong server key` (`e2e_noise_test.go:268-285`), `dev` encrypts `M1` to `other.StaticPublic()`, so honest server `s` fails to decrypt `M1` and sends nothing; mutating device-side `rc.Finish(m2)` to skip authenticating `M2` **still passes** because no malicious relay injects a forged 48-byte `M2`.
+       - In `two serverIds do not cross` (`e2e_noise_test.go:364-394`), `a` and `b2` generate different X25519 static keys, so mutating the Noise prologue in `relaycrypto` to omit `<serverId>` **still passes** because `es` DH already fails under different static keys.
+  - **Failing test / command & output (`not run`):**
+    - Command: Replace `d.expectNoReply(2 * time.Second)` at `e2e_noise_test.go:336` after mutating `NoiseHandler.Serve` to return `nil, nil` (leaving connection open on `sess.Open` failure); run `go test -run TestE2ENoiseSnapshotThroughRelay/replayed_handshake ./internal/relayclient` (`not run`)
+    - Expected output: `PASS` after a 2 s timeout even though the live connection stayed open on an unauthenticated frame
+  - **File:line:** [internal/relayclient/e2e_noise_test.go:268-285](file:///tmp/t1rev/internal/relayclient/e2e_noise_test.go#L268-L285), [internal/relayclient/e2e_noise_test.go:301-309](file:///tmp/t1rev/internal/relayclient/e2e_noise_test.go#L301-L309), [internal/relayclient/e2e_noise_test.go:335-338](file:///tmp/t1rev/internal/relayclient/e2e_noise_test.go#L335-L338), [internal/relayclient/e2e_noise_test.go:364-394](file:///tmp/t1rev/internal/relayclient/e2e_noise_test.go#L364-L394), [internal/relayclient/testdevice_test.go:191-203](file:///tmp/t1rev/internal/relayclient/testdevice_test.go#L191-L203)
+  - **Suggested fix:** Replace `d.expectNoReply` at line 336 with `d.expectClosed(3 * time.Second)` (and assert `d` cannot perform `d.send(...)`); remove or move the post-tamper check to the in-process `NoiseHandler` rig / custom relay where a second frame can actually be delivered on the same `connID`; add an E2E/relay test that injects a forged 48-byte `M2` to test device `Finish(m2)` rejection, and a prologue cross-`serverId` test using the same static key bytes under a different `serverId`.
+
+- **Severity:** Low
+  - **Title:** Unbounded `NoiseHandler.conns` growth when a malicious relay withholds `"op":"closed"` across many `connID`s
+  - **Attempt:** Evaluated memory/resource exhaustion in `NoiseHandler` when a long-lived server WebSocket stays connected to a malicious (or buggy) relay that assigns monotonically increasing `connID`s (`1..N`) over days/weeks and suppresses `{"op":"closed","conn":i}` messages when devices leave. While `h.seen` is capped at `maxSeenM1 = 4096`, neither `NoiseHandler.conns` nor `Client`'s `s.conns` enforces a maximum concurrent connection cap or idle session TTL. Every completed handshake from an allowlisted device remains in `h.conns[connID]` (retaining active cipher keys in RAM without `sess.Close()`) until the server's outer relay WebSocket eventually drops. (Minor note: `h.order = h.order[1:]` with `append` also reallocates a ~256 KiB backing array every 4,096 handshakes instead of using a fixed `[maxSeenM1][32]byte` ring buffer.)
+  - **Failing test / command & output (`not run`):**
+    - Test: `TestReviewT1ManyConnIDsWithoutClosed` in [internal/relayclient/review_t1_test.go](file:///tmp/t1rev/internal/relayclient/review_t1_test.go) (`not run`)
+    - Command: `go test -race -run TestReviewT1ManyConnIDsWithoutClosed ./internal/relayclient` (`not run`)
+    - Expected output: `NoiseHandler.conns` grows linearly with every unclosed `connID` without eviction or rejection (`len(h.conns) == 10000`)
+  - **File:line:** [internal/relayclient/noisehandler.go:29-33](file:///tmp/t1rev/internal/relayclient/noisehandler.go#L29-L33), [internal/relayclient/noisehandler.go:98-115](file:///tmp/t1rev/internal/relayclient/noisehandler.go#L98-L115)
+  - **Suggested fix:** Cap concurrent entries in `NoiseHandler.conns` (and `Client` `s.conns`, e.g. `maxActiveConns = 256` or LRU/idle-TTL eviction calling `sess.Close()`), and replace `order [][32]byte` with a fixed-size `[maxSeenM1][32]byte` ring buffer and cursor index.
+
+- **Severity:** Low
+  - **Title:** Missing E2E test for server-key cross-tenant hijacking/squatting, decoupled relay `KeyPath` vs. Noise `ServerID`, and `5000x` rate-limit override without 429 test
+  - **Attempt:** Audited Worker tenant isolation and rate-limit configuration in `e2e_noise_test.go`:
+    1. **Server key of A taking B's socket:** `startServer` derives `s.sid = id.ServerID()` from `relaycrypto.ServerIdentity`, but gives `Client` a fresh independent `KeyPath: filepath.Join(t.TempDir(), "relay-server.key")`. First, `e2e_noise_test.go` has **no subtest** verifying that Server A's `relay-server.key` is refused when dialing `/v0/server/<B.sid>`. Second, because the Worker's `v0` server auth key (`relay-server.key`) is TOFU-bound rather than verified against the public key hashed into `s.sid`, an attacker who learns `B.sid` before `B`'s first connection to the Worker can connect to `/v0/server/<B.sid>` first and squat on `B`'s Durable Object slot (causing a persistent availability DoS against `B`, though Noise IK prevents impersonating `B` to devices).
+    2. **Per-IP limit (`20/min` real vs. `100000/min` test):** Raising `limit = 20` to `limit = 100000` in `startWorker` disables per-IP rate limiting in E2E (needed because 9 `startServer` readiness loops polling every 200 ms plus ~15 device connections open ~30+ sockets from `127.0.0.1`), leaving **zero E2E test** that `Client` reconnect backoff or device dialing behaves safely on HTTP `429`. In production, `20/min` per IP is shared across all devices and servers behind a shared office/CGNAT IP, so unmuxed T1 reconnects or readiness-style retries can quickly self-throttle.
+    3. **Unauthenticated `"device"` field in `"op":"open"`:** `Client` does not pass the `"device":"<hash>"` from the Worker's `"op":"open"` control message into `Handler.Serve`, so `NoiseHandler` does not verify that the Noise static key inside `M1` matches the `deviceHash` claimed at the relay layer (benign in T1 because `AcceptReconnect` enforces `Server.allow`, but worth binding before adding per-device revocation/logging in `Client`).
+  - **Failing test / command & output (`not run`):**
+    - Command: Inspect `TestE2ENoiseSnapshotThroughRelay` in [internal/relayclient/e2e_noise_test.go:200-395](file:///tmp/t1rev/internal/relayclient/e2e_noise_test.go#L200-L395) (`not run`)
+    - Expected output: No test attempts dialing `/v0/server/<B.sid>` using `A`'s `KeyPath`, and no E2E test runs with `limit = 20`
+  - **File:line:** [internal/relayclient/e2e_noise_test.go:60](file:///tmp/t1rev/internal/relayclient/e2e_noise_test.go#L60), [internal/relayclient/e2e_noise_test.go:147-161](file:///tmp/t1rev/internal/relayclient/e2e_noise_test.go#L147-L161), [internal/relayclient/e2e_noise_test.go:364-394](file:///tmp/t1rev/internal/relayclient/e2e_noise_test.go#L364-L394)
+  - **Suggested fix:** Add an E2E subtest where a second `Client` configured with `ServerID: b.sid` and `KeyPath: aKeyPath` attempts to take over `b`'s active (and disconnected) `serverId` and is rejected; add one focused rate-limit E2E test using the real `limit = 20` config; and in future slices cryptographically bind `serverId` registration at the Worker to `ServerIdentity.SigningPublic()`.
+
+- **Severity:** Info
+  - **Title:** Worker and edge logs learn the device-to-server social graph (`?device=<deviceHash>` + `"op":"allow"`), auth outcome (`70 B` vs. `30 B` unpadded responses), and token length
+  - **Attempt:** Cataloged everything a curious/malicious Worker or standard Cloudflare HTTP access/observability logs learn during T1:
+    1. **URL & control metadata:** `GET /v0/device/<serverId>?device=<deviceHash>` exposes both `serverId` and `deviceHash` in the request URL (routinely persisted by default HTTP edge/access logs), and `{"op":"allow","devices":[...]}` reveals the server's complete list of authorized `deviceHash`es on every connect—allowing long-term tracking of a device across IP networks despite Noise IK encrypting the device's static key inside `M1`.
+    2. **Exact response & token sizes (no AEAD padding):** `tokenEqual` hashes tokens before `ConstantTimeCompare` with the comment `"hashing first hides the length too"`, yet `FrameRequest` and `FrameResponse` are sealed without padding (`len(ciphertext) = len(JSON) + 16`). On the wire, a `200` response (`{"status":200,"body":{"test":true,"relay":"noise-t1"}}`) is **70 bytes** (74 B with `connId`), whereas `400`/`401`/`404`/`405` (`{"status":401}` due to `Body` `omitempty`) are **30 bytes** (34 B with `connId`), and request frame length directly varies with `len(token) + len(path) + len(method)`. Thus the relay trivially distinguishes `200 OK` from `401 Unauthorized`, Noise-rejected allowlisted devices (`96 B` `M1` followed by `"op":"close"` and `0` server binary bytes), request lengths, client/server IP pairs, and interactive timing.
+  - **Failing test / command & output (`not run`):**
+    - Command: Compare ciphertext lengths produced by `NoiseHandler.Serve` for status `200` (`70 B`) vs. `401` (`30 B`) and varying `X-Aiagent-Token` lengths (`not run`)
+    - Expected output: `len(frame200) == 70`, `len(frame401) == 30`; `len(reqFrame)` grows 1:1 with `len(token)`
+  - **File:line:** [internal/relayclient/testdevice_test.go:103](file:///tmp/t1rev/internal/relayclient/testdevice_test.go#L103), [internal/relayclient/noisehandler.go:55-59](file:///tmp/t1rev/internal/relayclient/noisehandler.go#L55-L59), [internal/relayclient/noisehandler.go:129-158](file:///tmp/t1rev/internal/relayclient/noisehandler.go#L129-L158), [docs/V6_RELAY_T1_NOTES.md:67-84](file:///tmp/t1rev/docs/V6_RELAY_T1_NOTES.md#L67-L84)
+  - **Suggested fix:** Pad Noise transport plaintexts to fixed bucket sizes (e.g., multiples of 256 bytes) before `Seal` so token length and `200` vs. `401` status cannot be inferred from frame size; move `?device=<deviceHash>` from the logged URL query string to an HTTP header (or replace static `deviceHash`es at the relay layer with short-lived blinded/rotating tokens in later slices) and ensure Worker logging scrubs query parameters/headers.
+
+---
+
+## Question 2: Adversarial Go Test Relay Outcomes & Source (`not run`)
+
+### Outcome Matrix Across All Manipulations
+
+| Relay Manipulation | Server Session Outcome | Device Session Outcome | Any Response Produced Twice? |
+|---|---|---|---|
+| **Duplicate `M1` on new `connId`** (within 4,096 frames) | New `connId` closed (`seen` hit); original `connId` stays open | Attacker socket closed; original device unaffected | **No** (0 extra `M2` or transport replies) |
+| **Duplicate/Replay `M1` on new `connId` after 4,096 4-byte junk frames** | **Creates 2nd server session & sends 2nd `M2`** (Finding 1); original `connId` stays open | Original device unaffected; replayer cannot seal valid requests without device ephemeral key | **Handshake `M2`: Yes** (with fresh server ephemeral). **Transport `/snapshot` reply: No.** |
+| **Duplicate `M1` on established `connId`** | Treated as transport frame -> `sess.Open` AEAD fails -> **closes established server session** | Connection closed | **No** |
+| **Duplicate transport request `F0` on same `connId`** | 1st `F0` succeeds (nonce 0 -> reply `R0`); 2nd `F0` hits recv nonce 1 -> AEAD fails -> **closes server session** | Receives `R0` once, then connection closes | **No** (`GET /snapshot` reply is never produced twice) |
+| **Duplicate transport reply `R0` toward device** | Server session remains open (sent `R0` once) | 1st `R0` decrypts (nonce 0); 2nd `R0` fails device `sess.Open` at nonce 1 | **No** (server only produced `R0` once) |
+| **Drop `M1` or `M2`** | Drop `M1`: no session. Drop `M2`: server session created until `"closed"` arrives | Device `handshake()` times out / errors and closes | **No** |
+| **Drop request `F0`, forward `F1`** | `F1` (nonce 1) opened at server recv nonce 0 -> AEAD fails -> **closes server session** | Connection closed, 0 replies | **No** |
+| **Reorder requests (`F1` then `F0`)** | `F1` fails AEAD at nonce 0 -> **closes server session**; `F0` arrives on closed `connId` and is dropped | Connection closed, 0 replies | **No** |
+| **Truncate `M1`, `M2`, or transport frame `F0`** | Truncated `M1` fails `AcceptReconnect` & closes `connId`; truncated `F0` fails `sess.Open` & **closes server session** | Truncated `M2` fails `rc.Finish(m2)` & device closes | **No** |
+| **Replay transport request `F0` on another session `conn=2`** | Independent `ee`/`es`/`se` cipher keys -> `sess.Open` fails -> **closes `conn=2`** (`conn=1` unaffected) | `conn=2` closed | **No** |
+| **Swap `connId`s between two devices (post-handshake)** | Dev1's frame fails AEAD under `conn=2` (**closes `conn=2`**); Dev2's frame fails AEAD under `conn=1` (**closes `conn=1`**) | **Both Device 1 and Device 2 connections close** | **No** |
+| **Swap `M2`s between two devices (during handshake)** | Server initially holds both sessions until close/next frame fails AEAD | **Both devices fail `rc.Finish(m2)`** and close | **No** |
+| **Forward `M1` (built for Server A) to Server B (`serverId` B)** | Fails `AcceptReconnect` at B (wrong static key `es` + `aiagent-relay-v1\0<B>` prologue mismatch) -> **closes B's `connId`**; A unaffected | Device receives close / no `M2` from B | **No** |
+
+### Proposed Test File: [internal/relayclient/review_t1_test.go](file:///tmp/t1rev/internal/relayclient/review_t1_test.go) (`not run`)
+
+```go
+package relayclient
+
+import (
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/hotkhwan/aiagent/internal/relaycrypto"
+)
+
+// pipeConn is an in-memory WebSocket Conn pair used by advRelay so every frame
+// between testDevice(s) and Client(s) can be intercepted deterministically.
+type pipeMsg struct {
+	t MsgType
+	b []byte
+}
+
+type pipeEnd struct {
+	in     chan pipeMsg
+	out    chan pipeMsg
+	closed chan struct{}
+	once   sync.Once
+}
+
+func newPipePair() (*pipeEnd, *pipeEnd) {
+	a2b := make(chan pipeMsg, 256)
+	b2a := make(chan pipeMsg, 256)
+	ca, cb := make(chan struct{}), make(chan struct{})
+	return &pipeEnd{in: b2a, out: a2b, closed: ca}, &pipeEnd{in: a2b, out: b2a, closed: cb}
+}
+
+func (p *pipeEnd) Read(ctx context.Context) (MsgType, []byte, error) {
+	select {
+	case m, ok := <-p.in:
+		if !ok {
+			return 0, nil, fmt.Errorf("pipe closed")
+		}
+		return m.t, append([]byte(nil), m.b...), nil
+	case <-p.closed:
+		return 0, nil, fmt.Errorf("pipe closed")
+	case <-ctx.Done():
+		return 0, nil, ctx.Err()
+	}
+}
+
+func (p *pipeEnd) Write(ctx context.Context, t MsgType, b []byte) error {
+	cp := append([]byte(nil), b...)
+	select {
+	case <-p.closed:
+		return fmt.Errorf("pipe closed")
+	case <-ctx.Done():
+		return ctx.Err()
+	case p.out <- pipeMsg{t: t, b: cp}:
+		return nil
+	}
+}
+
+func (p *pipeEnd) Close() error {
+	p.once.Do(func() { close(p.closed) })
+	return nil
+}
+
+func tagConn(connID uint32, payload []byte) []byte {
+	out := make([]byte, 4+len(payload))
+	binary.BigEndian.PutUint32(out[:4], connID)
+	copy(out[4:], payload)
+	return out
+}
+
+func untagConn(b []byte) (uint32, []byte, bool) {
+	if len(b) < 4 {
+		return 0, nil, false
+	}
+	return binary.BigEndian.Uint32(b[:4]), b[4:], true
+}
+
+// advServer wraps one Client + NoiseHandler attached to an in-memory relay pipe.
+type advServer struct {
+	id         *relaycrypto.ServerIdentity
+	srv        *relaycrypto.Server
+	handler    *NoiseHandler
+	relaySide  *pipeEnd
+	repliesMu  sync.Mutex
+	binReplies map[uint32][][]byte
+	closedIDs  map[uint32]bool
+}
+
+func startAdvServer(t *testing.T, token string, allowPubs ...[]byte) *advServer {
+	t.Helper()
+	id, err := relaycrypto.GenerateServerIdentity(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := relaycrypto.NewServer(id, relaycrypto.Options{})
+	var hashes []string
+	for _, pub := range allowPubs {
+		dh, err := srv.AllowDevice(pub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hashes = append(hashes, dh)
+	}
+	clientEnd, relayEnd := newPipePair()
+	as := &advServer{
+		id:         id,
+		srv:        srv,
+		handler:    &NoiseHandler{Server: srv, Token: token},
+		relaySide:  relayEnd,
+		binReplies: map[uint32][][]byte{},
+		closedIDs:  map[uint32]bool{},
+	}
+	c := &Client{
+		URL:      "ws://adv.invalid",
+		ServerID: id.ServerID(),
+		KeyPath:  filepath.Join(t.TempDir(), "relay-server.key"),
+		Handler:  as.handler,
+		Allow:    hashes,
+		Dial: func(ctx context.Context, url string, h http.Header) (Conn, error) {
+			return clientEnd, nil
+		},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = c.Run(ctx); close(done) }()
+	t.Cleanup(func() {
+		cancel()
+		_ = relayEnd.Close()
+		_ = clientEnd.Close()
+		<-done
+	})
+
+	// Drain initial {"op":"allow",...} control frame and pump server outputs.
+	rctx, rcancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer rcancel()
+	mt, _, err := relayEnd.Read(rctx)
+	if err != nil || mt != Text {
+		t.Fatalf("expected initial allow text frame: mt=%v err=%v", mt, err)
+	}
+	go func() {
+		for {
+			mt, b, err := relayEnd.Read(context.Background())
+			if err != nil {
+				return
+			}
+			as.repliesMu.Lock()
+			if mt == Binary {
+				if cid, pay, ok := untagConn(b); ok {
+					as.binReplies[cid] = append(as.binReplies[cid], pay)
+				}
+			} else if mt == Text {
+				var ctl struct {
+					Op   string `json:"op"`
+					Conn uint32 `json:"conn"`
+				}
+				if json.Unmarshal(b, &ctl) == nil && ctl.Op == "close" {
+					as.closedIDs[ctl.Conn] = true
+				}
+			}
+			as.repliesMu.Unlock()
+		}
+	}()
+	return as
+}
+
+func (s *advServer) sendOpen(t *testing.T, connID uint32, devHash string) {
+	t.Helper()
+	msg := fmt.Sprintf(`{"op":"open","conn":%d,"device":%q}`, connID, devHash)
+	if err := s.relaySide.Write(context.Background(), Text, []byte(msg)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (s *advServer) sendBin(t *testing.T, connID uint32, payload []byte) {
+	t.Helper()
+	if err := s.relaySide.Write(context.Background(), Binary, tagConn(connID, payload)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (s *advServer) waitReply(t *testing.T, connID uint32, idx int) []byte {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		s.repliesMu.Lock()
+		reps := s.binReplies[connID]
+		if len(reps) > idx {
+			out := append([]byte(nil), reps[idx]...)
+			s.repliesMu.Unlock()
+			return out
+		}
+		s.repliesMu.Unlock()
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for reply #%d on conn %d", idx, connID)
+	return nil
+}
+
+func (s *advServer) waitClosed(t *testing.T, connID uint32) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		s.repliesMu.Lock()
+		closed := s.closedIDs[connID]
+		s.repliesMu.Unlock()
+		if closed {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("conn %d was not closed by server", connID)
+}
+
+func (s *advServer) replyCount(connID uint32) int {
+	s.repliesMu.Lock()
+	defer s.repliesMu.Unlock()
+	return len(s.binReplies[connID])
+}
+
+func sealReq(t *testing.T, sess *relaycrypto.Session, token string) []byte {
+	t.Helper()
+	b, err := json.Marshal(snapshotReq(token))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := sess.Seal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func TestReviewT1AdversarialRelay(t *testing.T) {
+	const tok = "review-t1-token-99aa"
+
+	t.Run("duplicate_drop_reorder_truncate_replay_swap_crossServer", func(t *testing.T) {
+		k1, _ := relaycrypto.GenerateDeviceKey(nil)
+		k2, _ := relaycrypto.GenerateDeviceKey(nil)
+		srvA := startAdvServer(t, tok, k1.Public, k2.Public)
+		srvB := startAdvServer(t, tok, k1.Public) // different ServerIdentity, even with k1 allowed
+
+		dev1, _ := relaycrypto.NewDevice(k1, srvA.id.ServerID(), srvA.id.StaticPublic(), srvA.id.SigningPublic(), nil)
+		dev2, _ := relaycrypto.NewDevice(k2, srvA.id.ServerID(), srvA.id.StaticPublic(), srvA.id.SigningPublic(), nil)
+
+		// 1. Duplicate transport frame: 1st produces 1 reply, 2nd closes session, never 2 replies.
+		rc1, m1a, _ := dev1.StartReconnect()
+		srvA.sendOpen(t, 1, dev1.Hash())
+		srvA.sendBin(t, 1, m1a)
+		m2a := srvA.waitReply(t, 1, 0)
+		sess1, err := rc1.Finish(m2a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f0 := sealReq(t, sess1, tok)
+		srvA.sendBin(t, 1, f0)
+		_ = srvA.waitReply(t, 1, 1) // single valid transport reply
+		srvA.sendBin(t, 1, f0)     // duplicated frame
+		srvA.waitClosed(t, 1)
+		if got := srvA.replyCount(1); got != 2 { // 1 M2 + 1 transport reply
+			t.Fatalf("duplicate frame produced %d total frames, want 2", got)
+		}
+
+		// 2. Drop F0 and deliver F1 (等同 reorder F1 before F0): closes session with 0 transport replies.
+		rc2, m1b, _ := dev1.StartReconnect()
+		srvA.sendOpen(t, 2, dev1.Hash())
+		srvA.sendBin(t, 2, m1b)
+		sess2, _ := rc2.Finish(srvA.waitReply(t, 2, 0))
+		_ = sealReq(t, sess2, tok)  // F0 dropped by relay
+		f1 := sealReq(t, sess2, tok) // F1 forwarded first (or reordered ahead of F0)
+		srvA.sendBin(t, 2, f1)
+		srvA.waitClosed(t, 2)
+		if got := srvA.replyCount(2); got != 1 { // only M2, 0 transport replies
+			t.Fatalf("dropped/reordered frame produced %d frames, want 1", got)
+		}
+
+		// 3. Truncate M1 and truncate transport frame: closes each session, 0 extra replies.
+		_, m1c, _ := dev1.StartReconnect()
+		srvA.sendOpen(t, 3, dev1.Hash())
+		srvA.sendBin(t, 3, m1c[:len(m1c)-1])
+		srvA.waitClosed(t, 3)
+		if srvA.replyCount(3) != 0 {
+			t.Fatal("truncated M1 produced a reply")
+		}
+
+		rc4, m1d, _ := dev1.StartReconnect()
+		srvA.sendOpen(t, 4, dev1.Hash())
+		srvA.sendBin(t, 4, m1d)
+		sess4, _ := rc4.Finish(srvA.waitReply(t, 4, 0))
+		fTrunc := sealReq(t, sess4, tok)
+		srvA.sendBin(t, 4, fTrunc[:len(fTrunc)-1])
+		srvA.waitClosed(t, 4)
+		if srvA.replyCount(4) != 1 {
+			t.Fatal("truncated transport frame produced a reply")
+		}
+
+		// 4. Swap connIds between two live devices: closes BOTH sessions, 0 transport replies.
+		rc5, m1e, _ := dev1.StartReconnect()
+		rc6, m1f, _ := dev2.StartReconnect()
+		srvA.sendOpen(t, 5, dev1.Hash())
+		srvA.sendOpen(t, 6, dev2.Hash())
+		srvA.sendBin(t, 5, m1e)
+		srvA.sendBin(t, 6, m1f)
+		sess5, _ := rc5.Finish(srvA.waitReply(t, 5, 0))
+		sess6, _ := rc6.Finish(srvA.waitReply(t, 6, 0))
+		srvA.sendBin(t, 6, sealReq(t, sess5, tok)) // dev1 -> conn 6
+		srvA.sendBin(t, 5, sealReq(t, sess6, tok)) // dev2 -> conn 5
+		srvA.waitClosed(t, 5)
+		srvA.waitClosed(t, 6)
+		if srvA.replyCount(5) != 1 || srvA.replyCount(6) != 1 {
+			t.Fatal("swapped connIds produced a transport response")
+		}
+
+		// 5. Forward M1 addressed to Server A onto Server B: B closes conn, 0 replies.
+		_, m1Cross, _ := dev1.StartReconnect()
+		srvB.sendOpen(t, 1, dev1.Hash())
+		srvB.sendBin(t, 1, m1Cross)
+		srvB.waitClosed(t, 1)
+		if srvB.replyCount(1) != 0 {
+			t.Fatal("M1 forwarded to different serverId produced a reply")
+		}
+	})
+
+	// Demonstrates Finding 1: 4,096 unauthenticated 4-byte junk frames flush h.seen
+	// so a replayed M1 creates a second session and emits a second M2.
+	t.Run("replay_m1_after_4096_junk_evicts_seen", func(t *testing.T) {
+		r := newHandlerRig(t)
+		_, m1 := r.open(t, 1)
+		for i := uint32(0); i < maxSeenM1; i++ {
+			var junk [4]byte
+			binary.BigEndian.PutUint32(junk[:], i)
+			_, _ = r.h.Serve(1000+i, junk[:])
+		}
+		if out, err := r.h.Serve(99999, m1); err == nil || out != nil {
+			t.Fatalf("replayed M1 after %d junk frames produced M2 (%d bytes) and a second session, want error", maxSeenM1, len(out))
+		}
+	})
+}
+```
+
+---
+
+## Question 3: Mutation Matrix (`not run`)
+
+| Guarded Test | Exact Mutation (edit -> run -> restore) | Expected Result (`not run`) |
+|---|---|---|
+| **`wrong server key`** ([e2e_noise_test.go:268-285](file:///tmp/t1rev/internal/relayclient/e2e_noise_test.go#L268-L285)) | **3a.** Edit test/device constructor so `NewDevice` uses `s`'s pinned key instead of `other`'s -> **FAILS** at line 279 (`handshake must fail`).<br>**3b.** Edit `relaycrypto` `ReconnectState.Finish(m2)` to ignore `M2` AEAD verification -> **SURVIVES (PASSES)** because server `s` rejects `M1` first and sends 0 bytes; no forged `M2` is tested on the wire. | Caught for server-side `M1` mismatch; **not caught** for device-side `M2` verification removal (`not run`). |
+| **`not allowlisted`** ([e2e_noise_test.go:239-266](file:///tmp/t1rev/internal/relayclient/e2e_noise_test.go#L239-L266)) | **3c.** In `internal/relaycrypto/handshake.go` (`AcceptReconnect`), remove `s.allow[dh]` check -> **FAILS** at `e2e_noise_test.go:250` (`handshake must not complete`) and `noisehandler_test.go:174`.<br>**3d.** In `relay/src/*.ts`, bypass relay allowlist check on `/v0/device/` upgrade -> **FAILS** at `e2e_noise_test.go:264` (`relay admitted a device`). | **Caught** (`not run`). |
+| **`tampered`** ([e2e_noise_test.go:287-309](file:///tmp/t1rev/internal/relayclient/e2e_noise_test.go#L287-L309)) | **3e.** In `noisehandler.go:69-73`, swallow `sess.Open` error (`return nil, nil` without closing) -> **FAILS** at `e2e_noise_test.go:301` (`connection still open after the wait`).<br>**3f.** Return `err` (closing WebSocket) but omit `h.Closed(connID)` cleanup -> lines 305-309 in `e2e_noise_test.go` **SURVIVE** (vacuous read/write on locally closed socket), though unit test `TestNoiseHandlerTamperedFrameClosesSession` ([noisehandler_test.go:140](file:///tmp/t1rev/internal/relayclient/noisehandler_test.go#L140)) catches it. | WebSocket close caught; post-close `expectNoReply` check at lines 305-309 is **vacuous** (`not run`). |
+| **`oversize`** ([e2e_noise_test.go:344-362](file:///tmp/t1rev/internal/relayclient/e2e_noise_test.go#L344-L362)) | **3g.** Remove Worker 64 KiB cap in `relay/src/*.ts` -> **SURVIVES (PASSES)** because server closes on unauthenticated zero bytes.<br>**3h.** Remove Noise 65,535-byte max frame check in `relaycrypto` `Session.Open` -> **SURVIVES (PASSES)** in both E2E and `noisehandler_test.go:156` because `make([]byte, MaxFrame)` fails Poly1305 tag check anyway.<br>**3i.** Remove `len(pt) > maxRequestJSON` in `noisehandler.go:132` -> **SURVIVES (PASSES)** (untested). | **Fails to catch removal** of Worker limit, Noise frame limit, or `maxRequestJSON` (`not run`). |
+| **`two serverIds`** ([e2e_noise_test.go:364-394](file:///tmp/t1rev/internal/relayclient/e2e_noise_test.go#L364-L394)) | **3j.** Share relay allowlist globally across `serverId`s in `relay/src/*.ts` -> **FAILS** at `e2e_noise_test.go:379` (`device allowlisted at A was admitted at B`).<br>**3k.** Remove `<serverId>` from Noise prologue `aiagent-relay-v1\0<serverId>` in `relaycrypto` -> **SURVIVES (PASSES)** in `e2e_noise_test.go:382-393` because `a` and `b2` already have distinct static X25519 keys. | Relay tenant routing caught; prologue `serverId` binding **not isolated** from key difference (`not run`). |
+
+---
+
+## Attacks and Checks Tried That Did NOT Produce a Finding
+
+1. **Duplicate, dropped, reordered, and truncated transport frames producing duplicate or forged responses:** Because `relaycrypto.Session` uses ChaCha20-Poly1305 with strictly monotonic implicit per-direction counters, every duplicated, dropped-then-continued, reordered, or truncated transport frame fails AEAD tag verification on the first out-of-sequence/corrupted frame and causes `NoiseHandler.Serve` to return an error (`Client` drops the connection and sends `{"op":"close"}`). No `GET /snapshot` response is ever produced twice.
+2. **Swapping `connId`s between two authenticated devices:** Each connection runs an independent Noise IK handshake mixing fresh ephemeral keys (`ee`, `es`, `se`). Swapping encrypted request frames between `conn=1` and `conn=2` fails AEAD open on both sessions and immediately closes both connections with zero responses.
+3. **Cross-tenant `M1` forwarding (`M1` for Server A forwarded to Server B):** Even if the device's public key is allowlisted on both Server A and Server B, `M1` encrypts the device static key under `es = DH(e_device, s_serverA)` with `aiagent-relay-v1\0<serverId_A>` mixed into the handshake hash `h`. Server B fails AEAD decryption during `AcceptReconnect`, writes zero binary frames, and closes only that `connId`.
+4. **Token comparison timing & empty-token bypass (`NoiseHandler.respond` / `tokenEqual`):** Hashing both `got` and `want` with `sha256.Sum256` prior to `subtle.ConstantTimeCompare` prevents CPU timing side-channels on token prefix or length inside Go, header lookup `strings.EqualFold(k, "X-Aiagent-Token")` handles case variations, and `|| h.Token == ""` fails closed (`401`) when no token is configured.
+5. **`Server.AllowDevice` key mutation / short-key / post-`Revoke` persistence:** `AllowDevice` strictly enforces `len(devicePub) == 32`, `clone(devicePub)` prevents caller slice-aliasing mutations after provisioning, and `Revoke(dh)` cleanly removes the provisioned entry under `s.mu`.
+6. **Handler isolation (Gate G1):** `NoiseHandler` imports no `internal/world`, filesystem, session store, or shell packages, and logs no keys, tokens, or decrypted payloads on any error branch.
+
+AI-assisted review, not an independent cryptographic audit
