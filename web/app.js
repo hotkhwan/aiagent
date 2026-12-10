@@ -5633,8 +5633,8 @@ const menuRow = (ic, label, onclick, extra) => h('button', { type: 'button', cla
 function helpMenu () {
   const row = (label, href, extra) => h('button', { type: 'button', class: 'ghost', onclick: () => { closeMenu(); window.open(href, '_blank', 'noopener') } }, icon('docs', 'sm'), h('span', null, label), extra || null)
   openMenu($('helpBtn'), 'helpPop',
-    row(tr('วิธีใช้งาน'), '/guide'),
-    ...(isUser() ? [] : [h('b', null, tr('สำหรับผู้ดูแล')), row(tr('วิธีใช้งาน'), '/guide#guideDownload', h('span', { class: 'roleBadge role-admin' }, 'admin'))]))
+    row(tr('วิธีใช้งาน'), '/guide?lang=' + currentLang()),
+    ...(isUser() ? [] : [h('b', null, tr('สำหรับผู้ดูแล')), row(tr('วิธีใช้งาน'), '/guide?lang=' + currentLang() + '#admin', h('span', { class: 'roleBadge role-admin' }, 'admin'))]))
 }
 $('helpBtn').addEventListener('click', e => { e.stopPropagation(); helpMenu() })
 
