@@ -242,6 +242,12 @@ func NewService(store *Store, col *Collector, auditor *audit.Logger) *Service {
 	if col != nil && col.OnTrust == nil {
 		col.OnTrust = s.auditTrust
 	}
+	if col != nil && col.ModelTier == nil && store != nil {
+		col.ModelTier = func(m string) string {
+			p := s.LoadPolicy()
+			return modelTierOf(m, p.Tiers, p.Defaults)
+		}
+	}
 	if col != nil && col.DefaultModel == nil && store != nil {
 		col.DefaultModel = func() string { return s.LoadPolicy().Defaults.ClaudeAdmin }
 	}

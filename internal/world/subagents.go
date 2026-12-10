@@ -41,6 +41,10 @@ type SubAgent struct {
 	// assistant line (what it really ran on, "" before its first reply).
 	Cache int64  `json:"cache"`
 	Model string `json:"model,omitempty"`
+	// ModelTier is small | mid | top by the admin's tiers, "" for a model no
+	// tier names or none yet. Always sent, so a client can tell it from an
+	// older server that sends no tier.
+	ModelTier string `json:"modelTier"`
 	// Task is the brief the parent gave it; Latest its most recent reply.
 	Task   string `json:"task,omitempty"`
 	Latest string `json:"latest,omitempty"`
@@ -51,6 +55,8 @@ type SubAgent struct {
 type SubAgentTally struct {
 	Running int `json:"running"`
 	Done    int `json:"done"`
+	// Tiers counts the sub-agents listed (at most subMax) by model tier.
+	Tiers *SubAgentTiers `json:"tiers,omitempty"`
 }
 
 const (
@@ -159,7 +165,23 @@ func (c *Collector) subAgents(transcript, sessionID string) ([]SubAgent, *SubAge
 		default:
 			sa.Status = "stale"
 		}
+		if c.ModelTier != nil {
+			sa.ModelTier = c.ModelTier(sa.Model)
+		}
 		out = append(out, sa)
+	}
+	if c.ModelTier != nil {
+		tally.Tiers = &SubAgentTiers{}
+		for _, sa := range out {
+			switch sa.ModelTier {
+			case "small":
+				tally.Tiers.Small++
+			case "mid":
+				tally.Tiers.Mid++
+			case "top":
+				tally.Tiers.Top++
+			}
+		}
 	}
 	return out, tally
 }
@@ -206,8 +228,8 @@ func (c *Collector) subAgentDetail(jp string, fi os.FileInfo) SubAgent {
 		f.in += u.InputTokens + u.CacheCreation
 		f.out += u.OutputTokens
 		f.cache += u.CacheRead
-		if ln.Message.Model != "" {
-			f.model = ln.Message.Model
+		if m := cleanSubModel(ln.Message.Model); m != "" {
+			f.model = m
 		}
 	})
 	sa.In, sa.Out, sa.Cache, sa.Model = f.in, f.out, f.cache, f.model

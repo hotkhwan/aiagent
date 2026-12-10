@@ -20,6 +20,9 @@ type Collector struct {
 	// AgentMCP gives the sessions this service starts the aiagent tools
 	// (delegations.go); nil starts them without.
 	AgentMCP *AgentMCPLaunch
+	// ModelTier is the tier (small | mid | top | "") of a model id by the
+	// admin's tiers; nil leaves sub-agents without one (subagent_tier.go).
+	ModelTier func(model string) string
 	// tmuxParents caches each tmux session's AIAGENT_PARENT_SESSION
 	// (childsessions.go); collectLocked holds the lock.
 	tmuxParents map[string]string
