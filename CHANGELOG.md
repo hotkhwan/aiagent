@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.32.10 (2026-12-10)
+
+- feat(web): in the review window, pressing an item in the right-hand list scrolls the framed page to that item's section (centered, heading in view, smooth unless `prefers-reduced-motion`) and marks it for 1.2 s with an outline and a "here" note. The cards are real buttons (Enter and Space work, visible focus). The other way, a pass / needs-changes pressed in the page marks its card as the current item and scrolls it into view. Where the layout stacks (narrow screens) the frame is brought into view first. The frame understands one new message, `aiagentReviewJump` (a whole number, from its parent only), and its reports carry an optional `focus`; the frame stays sandboxed and the CSP is unchanged.
+
 ## v1.32.9 (2026-12-10)
 
 - feat(sessions): a CLI that fails on its terminal only (Antigravity's "Individual quota reached ... Resets in 64h30m50s", Codex's "You've hit your usage limit", a login or network error) is no longer silent. After a message started and the session went idle with no answer, the service reads the pane tail once or a few times (on the existing sent tick, never while the agent works, at most four captures per message), names the failure (`quota`, `login`, `rate`, `network`, `model`, `error`; `internal/world/clierror.go`) and shows it: the message becomes `failed` with `cliError`, the conversation gets an entry `type: "cli_error"` (role `assistant`, so an older client shows it as an agent line), and the session carries `lastError {kind,cli,message,resetsAt,errorId}` until the agent answers again or the reset passes. The web shows a red chip on the list row and header and a banner in the conversation, composed from kind and reset time in all five languages. Only the CLI's own sentence is kept, with secrets and link queries cut. All fields are additive; see `docs/CLI_ERRORS.md`.
