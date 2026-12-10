@@ -3,6 +3,12 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.32.1 (2026-12-10)
+
+- feat(token-budget): the world service writes `/run/aiagent-room/quota.json` (0644, atomic, every minute): per CLI (`claude`, `codex`, `agy`) the 5-hour and 7-day `usedPercent` and `resetsAt`, `observedAt`, and a `budget` block (`paceSevenDay`, `ahead`, `mode` = normal | careful | tight | stop; `unknown` when the reading is older than 30 minutes). Numbers only. One rule in `budgetMode` (`internal/world/quotafeed.go`).
+- feat(skills): new shipped default skill `token-budget` (17 default skills): what to do in each mode so the tokens last through both windows. `docs/CONTEXT_STANDARD.md` section 5b.
+- packaging (hand-install on existing hosts): the binary; `install-skills.sh`, then run `aiagent-room-share.service` once.
+
 ## v1.32.0 (2026-12-10)
 
 - feat(web): header redesign (owner-approved, review r20261210-005154-188d5885). The header is icons (game icon set, line and soft, one inline SVG sprite in `index.html`, `currentColor`, no request): Help, New session, Release bell, Connect the phone app (QR) and Account. A room chip `room > workspace` sits beside the machine name (amber with "กำลังดูห้องของ" while an admin looks at another room; click to switch room or workspace). The account button shows the role and opens an account menu: who this token is, AI accounts, paired devices, rule change requests, connect the phone app, and a Language section. Badges (`.navBadge`) sit on the top-right corner of their button and show 1-9 or 9+. The two red dots keep their meaning (rule change requests on Account, new release on the bell) with a tooltip. Nothing else on the page changed.
