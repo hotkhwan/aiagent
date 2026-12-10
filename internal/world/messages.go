@@ -21,6 +21,14 @@ type Message struct {
 	Role string    `json:"role"` // user | assistant
 	At   time.Time `json:"at"`
 	Text string    `json:"text"`
+	// Type "cli_error" marks a failure the CLI showed on its terminal only
+	// (clierror.go). Role is assistant, so a client that does not know the
+	// type shows it as an agent message; the fields below are its parts.
+	Type     string     `json:"type,omitempty"`
+	Kind     string     `json:"kind,omitempty"`
+	CLI      string     `json:"cli,omitempty"`
+	ResetsAt *time.Time `json:"resetsAt,omitempty"`
+	ErrorID  string     `json:"errorId,omitempty"`
 }
 
 const (

@@ -114,6 +114,11 @@ type sentRecord struct {
 	Source string `json:"source,omitempty"`
 	// ReviewID: a review answer; cancelled while queued, the review opens again.
 	ReviewID string `json:"reviewId,omitempty"`
+	// ErrChecks and ErrDone bound how often the pane is read for a CLI error
+	// after the message started (clierror_track.go); CLIError is what it showed.
+	ErrChecks int       `json:"errChecks,omitempty"`
+	ErrDone   bool      `json:"errDone,omitempty"`
+	CLIError  *CLIError `json:"cliError,omitempty"`
 }
 
 // The routes a message reaches a session by (owner, 2026-12-09: each one
@@ -135,6 +140,13 @@ func (r sentRecord) source() string {
 		return SourceMessage
 	}
 	return r.Source
+}
+
+func (r sentRecord) errorKind() string {
+	if r.CLIError == nil {
+		return ""
+	}
+	return r.CLIError.Kind
 }
 
 func (r sentRecord) final() bool {
@@ -164,6 +176,9 @@ type SentMessage struct {
 	CanEdit   bool   `json:"canEdit"`
 	CanCancel bool   `json:"canCancel"`
 	Source    string `json:"source"`
+	// CLIError: the CLI took the message and answered with an error on its
+	// terminal (status failed); the app composes its text from kind and resetsAt.
+	CLIError *CLIError `json:"cliError,omitempty"`
 }
 
 // SentStatus is the short form /snapshot carries, without the text.
@@ -176,6 +191,8 @@ type SentStatus struct {
 	Mine      bool      `json:"mine"`
 	Away      bool      `json:"away,omitempty"`
 	Source    string    `json:"source"`
+	// ErrorKind is CLIError.Kind of a message the CLI refused.
+	ErrorKind string `json:"errorKind,omitempty"`
 }
 
 func (s *Service) sentPath() string { return filepath.Join(s.Store.dir, sentFile) }
@@ -568,7 +585,7 @@ func (s *Service) SentFor(sessionID string, who Identity) []SentMessage {
 			ID: r.ID, SessionID: r.SessionID, Text: r.Text, Status: r.Status, Position: pos[r.ID],
 			SentAt: r.SentAt, StatusAt: r.StatusAt, Error: r.Error, Mine: sentMine(who, r),
 			CanEdit: may && r.Status == SentQueued, CanCancel: may && (r.Status == SentQueued || r.Status == SentFailed || r.Status == SentUnknown),
-			Source: r.source(),
+			Source: r.source(), CLIError: r.CLIError,
 		})
 	}
 	return out
@@ -586,7 +603,7 @@ func (s *Service) sentStatuses(who Identity, now time.Time) []SentStatus {
 		if r.settled() && now.Sub(r.StatusAt) > sentShownFinal {
 			continue
 		}
-		out = append(out, SentStatus{ID: r.ID, SessionID: r.SessionID, Status: r.Status, Position: pos[r.ID], StatusAt: r.StatusAt, Mine: sentMine(who, r), Away: r.Away, Source: r.source()})
+		out = append(out, SentStatus{ID: r.ID, SessionID: r.SessionID, Status: r.Status, Position: pos[r.ID], StatusAt: r.StatusAt, Mine: sentMine(who, r), Away: r.Away, Source: r.source(), ErrorKind: r.errorKind()})
 	}
 	return out
 }
@@ -682,7 +699,9 @@ func (s *Service) startSent(ctx context.Context) {
 				return
 			case <-t.C:
 				if s.Store.Enabled() {
-					s.RefreshSent(ctx, time.Now())
+					now := time.Now()
+					s.RefreshSent(ctx, now)
+					s.checkCLIErrors(ctx, now)
 				}
 			}
 		}

@@ -113,6 +113,9 @@ type Service struct {
 	// sentUnknownAt is when unknown sent messages were last read (sent.go),
 	// under sentMu.
 	sentUnknownAt time.Time
+	// cliPane reads the screen of a session's pane (clierror_track.go); nil is
+	// tmux. Tests set it.
+	cliPane func(ctx context.Context, sid string) (string, bool)
 	// Tasks is the PM's task log; nil means the task routes are absent.
 	Tasks *taskstore.Store
 	// Orch dispatches and follows tasks; nil means dispatch is off.
@@ -737,6 +740,7 @@ func (s *Service) snapshotFor(ctx context.Context, who Identity) Snapshot {
 	snap := s.Collector.Snapshot(ctx)
 	snap.Sessions = s.applyNames(snap.Sessions)
 	snap.nonNil() // applyNames can hand back nil for an empty list
+	snap.Sessions = s.applyLastErrors(snap.Sessions, s.Collector.now())
 	snap.Pending = s.PendingFor("")
 	snap.Sent = s.sentStatuses(who, time.Now())
 	snap = s.forRole(who, snap)
@@ -1130,6 +1134,7 @@ func (s *Service) handleMessages(c fiber.Ctx) error {
 	if err != nil {
 		return s.fail(c, err)
 	}
+	msgs = s.withCLIErrors(c.Params("id"), msgs, limit)
 	return c.JSON(okEnv(fiber.Map{"messages": msgs}))
 }
 
