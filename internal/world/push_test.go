@@ -3,6 +3,7 @@ package world
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -66,7 +67,7 @@ func TestPushItemsAreWhatWaitsForAPerson(t *testing.T) {
 		{SessionID: "dddd4444", DisplayName: "admin", AgentState: "blocked", Protected: true, MessageBlocked: "admin only"},
 	}}
 	reviews := []Review{
-		{ID: "r1-open", Title: "Title screen", Status: "open"},
+		{ID: "r1-open", Title: "Title screen", SessionID: "aaaa1111", Status: "open"},
 		{ID: "r2-done", Title: "Old", Status: "approved"},
 	}
 	got := pushItems(snap, reviews)
@@ -74,7 +75,7 @@ func TestPushItemsAreWhatWaitsForAPerson(t *testing.T) {
 	for _, it := range got {
 		kinds = append(kinds, it.Kind+":"+it.Ref+":"+it.Name)
 	}
-	want := "answer:aaaa1111:exampleapp|waiting:bbbb2222:pm|review:r1-open:Title screen"
+	want := "answer:aaaa1111:exampleapp|waiting:bbbb2222:pm|review:r1-open:exampleapp"
 	if strings.Join(kinds, "|") != want {
 		t.Fatalf("items = %v", kinds)
 	}
@@ -333,7 +334,7 @@ func TestPushItemsCarryAShortText(t *testing.T) {
 		{SessionID: "bbbb2222", DisplayName: "pm", Title: "Billing review", AgentState: "blocked"},
 		{SessionID: "cccc3333", DisplayName: "same", Title: "same", AgentState: "blocked"},
 	}}
-	reviews := []Review{{ID: "r1", Title: "Title screen", Status: "open"}}
+	reviews := []Review{{ID: "r1", Title: "Title screen", SessionID: "bbbb2222", Status: "open"}}
 	got := map[string]PushItem{}
 	for _, it := range pushItems(snap, reviews) {
 		got[it.Ref] = it
@@ -347,8 +348,8 @@ func TestPushItemsCarryAShortText(t *testing.T) {
 	if it := got["cccc3333"]; it.Text != "" {
 		t.Errorf("a title equal to the name must be dropped, got %q", it.Text)
 	}
-	if it := got["r1"]; it.Text != "" {
-		t.Errorf("review text = %q, want empty", it.Text)
+	if it := got["r1"]; it.Text != "Title screen" || it.Name != "pm" {
+		t.Errorf("review = name %q text %q, want the agent's name and the page title as text", it.Name, it.Text)
 	}
 }
 
@@ -377,9 +378,46 @@ func TestPushSendsTheTextAndQuietSendsNone(t *testing.T) {
 				t.Fatalf("an open phone gets the text: %v", m)
 			}
 		case handleB:
-			if text, ok := m["text"]; !ok || text != "" || m["name"] != "" {
-				t.Fatalf("a quiet phone gets an empty text and no name: %v", m)
+			if text, ok := m["text"]; !ok || text != "" || m["name"] != "job" {
+				t.Fatalf("a quiet phone gets an empty text and still the agent's name: %v", m)
 			}
+		}
+	}
+}
+
+// A review's title is content: the notification names the agent that filed
+// the page, and a quiet phone gets the name but not the title anywhere.
+func TestReviewPushNamesTheAgentAndQuietHidesTheTitle(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.store.Enable("test")
+	relay := newFakeRelay(t)
+	e.svc.PushRelay = relay.srv.URL
+	cur := []PushItem{}
+	e.svc.pushSource = func(context.Context, Identity) ([]PushItem, error) { return cur, nil }
+	e.svc.addPushDevice(handleA, admin)
+	e.svc.addPushDeviceQuiet(handleB, admin, true)
+	ctx := context.Background()
+	e.svc.PushTick(ctx)
+	cur = pushItems(Snapshot{Sessions: []Session{{SessionID: "aaaa1111", DisplayName: "Global PM"}}},
+		[]Review{{ID: "r1", Title: "Secret plan", SessionID: "aaaa1111", Status: "open"}})
+	e.svc.PushTick(ctx)
+	got := relay.take()
+	if len(got) != 2 {
+		t.Fatalf("sent %v", got)
+	}
+	for _, m := range got {
+		if m["name"] != "Global PM" {
+			t.Errorf("name = %v, want the agent's name: %v", m["name"], m)
+		}
+		wantText := "Secret plan"
+		if m["handle"] == handleB {
+			wantText = ""
+			if strings.Contains(fmt.Sprint(m), "Secret plan") {
+				t.Errorf("a quiet phone must not get the title anywhere: %v", m)
+			}
+		}
+		if m["text"] != wantText {
+			t.Errorf("%v: text = %q, want %q", m["handle"], m["text"], wantText)
 		}
 	}
 }

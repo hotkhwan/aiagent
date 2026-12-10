@@ -338,7 +338,7 @@ func TestUsersDoNotSeeRunsInProtectedWorkspaces(t *testing.T) {
 
 // ---------- F7: a quiet phone gets no names ----------
 
-func TestAQuietPhoneIsSentNoNames(t *testing.T) {
+func TestAQuietPhoneIsSentNoContent(t *testing.T) {
 	e := newEnv(t)
 	admin, _ := e.store.Enable("test")
 	relay := newFakeRelay(t)
@@ -355,7 +355,7 @@ func TestAQuietPhoneIsSentNoNames(t *testing.T) {
 	}
 	ctx := context.Background()
 	e.svc.PushTick(ctx)
-	items = []PushItem{{Kind: "review", Key: "r|1", Name: "SECRET title", Ref: "r1"}}
+	items = []PushItem{{Kind: "review", Key: "r|1", Name: "Global PM", Text: "SECRET title", Ref: "r1"}}
 	e.svc.PushTick(ctx)
 	got := relay.take()
 	if len(got) != 2 {
@@ -365,11 +365,11 @@ func TestAQuietPhoneIsSentNoNames(t *testing.T) {
 		_, has := m["name"]
 		switch m["handle"] {
 		case handleA:
-			if m["name"] != "" || !has || m["kind"] != "review" || m["ref"] != "r1" {
+			if m["name"] != "Global PM" || m["text"] != "" || !has || m["kind"] != "review" || m["ref"] != "r1" || strings.Contains(m["text"]+m["name"], "SECRET") {
 				t.Errorf("quiet phone got %v", m)
 			}
 		case handleB:
-			if m["name"] != "SECRET title" {
+			if m["name"] != "Global PM" || m["text"] != "SECRET title" {
 				t.Errorf("a phone that did not ask got %v", m)
 			}
 		}
