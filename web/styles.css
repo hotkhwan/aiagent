@@ -2099,6 +2099,20 @@ dialog.screenPop.devicesDlg { width: min(460px, calc(100vw - 32px)); max-width: 
 .sRemote .remoteChip { margin-left: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; vertical-align: top }
 .remoteWsRow { display: flex; gap: 6px; align-items: center; flex-wrap: wrap }
 .remoteWsRow input { flex: 1 1 140px; min-width: 0 }
+.remoteRows { display: flex; flex-direction: column; gap: 6px }
+.remoteRow { display: flex; flex-direction: column; gap: 2px }
+.remoteRowIn { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 2fr) minmax(0, 1fr) auto; gap: 6px; align-items: center }
+.remoteRowIn input { min-width: 0; width: 100% }
+.remoteRowErr { min-height: 0; margin: 0; font-size: 12px }
+.remoteRowErr:empty { display: none }
+.remoteRm { min-width: 36px; min-height: 36px; padding: 0 8px }
+.remoteCount { margin-left: auto }
+@media (max-width: 640px) {
+  .remoteRowIn { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; padding: 8px; border: 1px solid var(--line, rgba(128,128,128,.3)); border-radius: 8px }
+  .remoteRowIn .remoteDot { display: none }
+  .remoteRowIn .remoteHost, .remoteRowIn .remotePath, .remoteRowIn .remoteLabel { grid-column: 1 / 2 }
+  .remoteRowIn .remoteRm { grid-column: 2; grid-row: 1 / 4; align-self: stretch }
+}
 .creatorChip.role-admin, .creatorChip.role-duty { border-color: var(--brand) }
 .creatorFilter { display: flex; gap: 8px; align-items: center; margin: 4px 0 8px }
 .rulesText { white-space: pre-wrap; max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 8px }

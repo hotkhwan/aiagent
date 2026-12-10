@@ -2299,12 +2299,23 @@ function creatorChip (x) {
   }, '👤 ' + label)
 }
 
-// The machine and folder a session works on over ssh (remoteWorkspace, v1.32.8).
+// The machine and folder a session works on over ssh (remoteWorkspace, v1.32.8):
+// the entry it was opened with, which may carry a label (v1.32.12).
 function remoteText (rw) {
   return (rw && rw.host && rw.path) ? rw.host + ':' + rw.path : ''
 }
+function remoteShown (rw) {
+  const t = remoteText(rw)
+  return t && rw.label ? t + ' (' + rw.label + ')' : t
+}
+// A room's remote entries as a list, whatever shape the server sent: a list
+// (v1.32.12), one object (v1.32.8) or nothing.
+function remoteListOf (v) {
+  if (Array.isArray(v)) return v.filter(x => x && x.host && x.path)
+  return v && v.host && v.path ? [v] : []
+}
 function remoteChip (x) {
-  const t = remoteText(x && x.remoteWorkspace)
+  const t = remoteShown(x && x.remoteWorkspace)
   if (!t) return null
   return h('span', { class: 'remoteChip', title: tr('ทำงานบนเครื่องอื่นผ่าน ssh') + ' · ' + t }, '⇄ ' + t)
 }
@@ -3080,7 +3091,7 @@ function sessionPanel (sess, tab) {
       h('dt', null, tr('เจ้าของ')), h('dd', null, sess.owner, sessPreviewRoom(sess) ? [' ', h('button', { type: 'button', class: 'ghost', title: tr('หน้าที่ agent ของห้องกำลังสร้าง'), onclick: () => openPreview(sessPreviewRoom(sess)) }, tr('🖥 พรีวิว'))] : null),
       h('dt', null, tr('โฟลเดอร์')), h('dd', { class: 'mono' }, sess.cwd || '—'),
       h('dt', null, 'Branch'), h('dd', { class: 'mono' }, sess.gitBranch || '—'),
-      sess.remoteWorkspace ? [h('dt', null, tr('เครื่องที่ทำงาน (ssh)')), h('dd', { class: 'mono' }, remoteText(sess.remoteWorkspace))] : null,
+      sess.remoteWorkspace ? [h('dt', null, tr('เครื่องที่ทำงาน (ssh)')), h('dd', { class: 'mono' }, remoteShown(sess.remoteWorkspace))] : null,
       h('dt', null, tr('เริ่ม')), h('dd', null, sess.startedAt ? fmtTime(sess.startedAt) + ' · ' + ago(sess.startedAt) : '—'),
       h('dt', null, tr('เหตุการณ์ล่าสุด')), h('dd', null, ago(sess.lastEventAt)),
       h('dt', null, tr('หลักฐาน')), h('dd', null, (evidenceLabel[sess.liveEvidence] || sess.liveEvidence) + (sess.pid ? ' · pid ' + sess.pid : '')),
@@ -5338,33 +5349,90 @@ async function drawTokens (fresh) {
 // enforces the scope; the text goes to every CLI of the room, read-only -----
 const listText = xs => (xs || []).join(', ')
 const textList = v => v.split(/[\s,]+/).map(x => x.trim()).filter(Boolean)
-// The room's remote workspace (v1.32.8): the ssh Host alias and the folder on
-// that machine, where the room's agents work. Saved on its own, not with the
-// rules; the server validates, and its reason is shown here.
-function remoteWorkspaceField (room, remote) {
-  const host = h('input', { type: 'text', maxlength: '63', value: (remote && remote.host) || '', placeholder: 'bravo-vms', autocomplete: 'off', spellcheck: 'false', 'aria-label': tr('host (ชื่อ Host ใน ssh config)') })
-  const path = h('input', { type: 'text', maxlength: '200', value: (remote && remote.path) || '', placeholder: '/home/bravo_vms', autocomplete: 'off', spellcheck: 'false', 'aria-label': tr('path บนเครื่องนั้น') })
-  const err = h('p', { class: 'err', role: 'alert' })
-  const url = '/rooms/' + room + '/remote-workspace'
+// What is wrong with one row of the remote list ('' = nothing; a row with
+// nothing in it is skipped). The same rules as the server's, so a mistake shows
+// at the row; the server still checks everything again.
+function remoteRowProblem (r) {
+  const host = (r.host || '').trim()
+  const path = (r.path || '').trim()
+  const label = (r.label || '').trim()
+  if (!host && !path && !label) return ''
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/.test(host)) return tr('host ไม่ถูกต้อง: ใช้ A-Z a-z 0-9 . _ - ไม่เกิน 63 ตัว ขึ้นต้นด้วยตัวอักษรหรือตัวเลข')
+  const p = path.length > 1 ? path.replace(/\/$/, '') : path
+  if (!/^\/[A-Za-z0-9._/@+-]{1,200}$/.test(p)) return tr('path ไม่ถูกต้อง: ต้องขึ้นต้นด้วย / ใช้ A-Z a-z 0-9 . _ / @ + - ไม่เกิน 200 ตัว')
+  if (p.slice(1).split('/').some(x => x === '' || x === '.' || x === '..')) return tr('path ห้ามมี .. หรือ . หรือ //')
+  if (label && !/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/.test(label)) return tr('label ใช้ได้เฉพาะ A-Z a-z 0-9 เว้นวรรค . _ - ไม่เกิน 40 ตัว')
+  return ''
+}
+// The room's remote workspaces (v1.32.8 one, v1.32.12 up to 10): rows of ssh
+// Host alias, folder on that machine and a short label. One host may have
+// several folders. Saved on their own, not with the rules, as a whole list;
+// the server validates, and its reason is shown here.
+function remoteWorkspacesField (room, remotes) {
+  const MAX = 10
+  const rows = []
+  const list = h('div', { class: 'remoteRows' })
+  const count = h('small', { class: 'note remoteCount' })
+  const err = h('p', { class: 'err remoteErr', role: 'alert' })
+  const url = '/rooms/' + room + '/remote-workspaces'
+  const values = () => rows.map(r => ({ host: r.host.value, path: r.path.value, label: r.label.value }))
+  const refresh = () => {
+    const seen = new Set()
+    rows.forEach(r => {
+      const v = { host: r.host.value, path: r.path.value, label: r.label.value }
+      let msg = remoteRowProblem(v)
+      const key = v.host.trim() + ':' + v.path.trim().replace(/(.)\/$/, '$1')
+      if (!msg && (v.host.trim() || v.path.trim())) {
+        if (seen.has(key)) msg = tr('ซ้ำกับแถวก่อนหน้า (host และ path เดียวกัน)')
+        seen.add(key)
+      }
+      r.err.textContent = msg
+    })
+    count.textContent = tr('remote ที่ตั้งไว้: ') + rows.length + ' / ' + MAX
+    addBtn.disabled = rows.length >= MAX
+    addBtn.title = rows.length >= MAX ? tr('ครบ 10 รายการแล้ว') : ''
+  }
+  const addRow = e => {
+    const input = (cls, val, max, ph, label) => h('input', { type: 'text', class: cls, maxlength: max, value: val || '', placeholder: ph, autocomplete: 'off', spellcheck: 'false', 'aria-label': label, oninput: refresh })
+    const row = {
+      host: input('remoteHost', e.host, '63', 'bravo-vms', tr('host (ชื่อ Host ใน ssh config)')),
+      path: input('remotePath', e.path, '200', '/home/bravo_vms', tr('path บนเครื่องนั้น')),
+      label: input('remoteLabel', e.label, '40', tr('label (ไม่บังคับ)'), tr('label (ไม่บังคับ)')),
+      err: h('p', { class: 'err remoteRowErr', role: 'alert' }),
+      el: null
+    }
+    row.el = h('div', { class: 'remoteRow' },
+      h('div', { class: 'remoteRowIn' }, row.host, h('b', { class: 'remoteDot' }, '·'), row.path, row.label,
+        h('button', { type: 'button', class: 'ghost remoteRm', 'aria-label': tr('ลบ remote นี้'), title: tr('ลบ remote นี้'), onclick: () => { rows.splice(rows.indexOf(row), 1); row.el.remove(); refresh() } }, '✕')),
+      row.err)
+    rows.push(row)
+    list.append(row.el)
+    refresh()
+  }
+  const addBtn = h('button', { type: 'button', class: 'ghost remoteAdd', onclick: () => { err.textContent = ''; if (rows.length < MAX) addRow({}) } }, tr('+ เพิ่ม remote'))
+  const draw = l => {
+    rows.splice(0).forEach(r => r.el.remove())
+    remoteListOf(l).forEach(addRow)
+    refresh()
+  }
   const save = async () => {
     err.textContent = ''
+    refresh()
+    if (rows.some(r => r.err.textContent)) { err.textContent = tr('แก้แถวที่มีข้อความสีแดงก่อนบันทึก'); return }
+    const entries = values().map(v => ({ host: v.host.trim(), path: v.path.trim(), label: v.label.trim() })).filter(v => v.host || v.path || v.label)
+      .map(v => v.label ? v : { host: v.host, path: v.path })
     try {
-      if (!host.value.trim() && !path.value.trim()) {
-        await api(url, { method: 'DELETE' })
-        toast(tr('ลบ remote workspace ของ ') + room + tr(' แล้ว'))
-        return
-      }
-      const d = await api(url, { method: 'PUT', body: { host: host.value, path: path.value } })
-      host.value = d.remoteWorkspace.host
-      path.value = d.remoteWorkspace.path
-      toast(tr('บันทึก remote workspace ของ ') + room + tr(' แล้ว'))
+      const d = await api(url, { method: 'PUT', body: { entries } })
+      draw(d.remoteWorkspaces)
+      toast(tr(entries.length ? 'บันทึก remote workspace ของ ' : 'ลบ remote workspace ของ ') + room + tr(' แล้ว'))
     } catch (e) { err.textContent = e.message }
   }
+  draw(remotes)
   return h('div', { class: 'dlgField remoteWs' },
-    h('span', null, tr('Remote workspace (host · path)')),
-    h('div', { class: 'remoteWsRow' }, host, h('b', null, '·'), path,
-      h('button', { type: 'button', class: 'ghost', onclick: save }, tr('บันทึก remote'))),
-    h('small', { class: 'note' }, tr('ว่างทั้งคู่ = ไม่มี · agent ของห้องต่อ ssh ไปทำงานเอง ด้วย key ของผู้ใช้ เซิร์ฟเวอร์ไม่ได้ต่อ ssh เอง')),
+    h('span', null, tr('Remote workspaces (host · path · label)')),
+    list,
+    h('div', { class: 'remoteWsRow' }, addBtn, h('button', { type: 'button', class: 'ghost remoteSave', onclick: save }, tr('บันทึก remotes')), count),
+    h('small', { class: 'note' }, tr('รายการว่าง = ไม่มี · agent ของห้องต่อ ssh ไปทำงานเอง ด้วย key ของผู้ใช้ เซิร์ฟเวอร์ไม่ได้ต่อ ssh เอง')),
     err)
 }
 async function openRulesEditor (t, request) {
@@ -5375,7 +5443,7 @@ async function openRulesEditor (t, request) {
     const d = await api('/tokens/' + t.id + '/rules')
     r = d.rules
     room = d.room
-    if (room) remote = (await api('/rooms/' + room + '/remote-workspace')).remoteWorkspace
+    if (room) { const rd = await api('/rooms/' + room + '/remote-workspaces'); remote = remoteListOf(rd.remoteWorkspaces || rd.remoteWorkspace) }
   } catch (e) { toast(tr('อ่านกฎไม่ได้: ') + e.message, true); return }
   box.replaceChildren(rulesEditor(t, r, request, room, remote))
   box.scrollIntoView({ block: 'nearest' })
@@ -5430,7 +5498,7 @@ function rulesEditor (t, r, request, room, remote) {
   }
   const note = h('input', { type: 'text', maxlength: '2000', placeholder: tr('หมายเหตุถึงผู้ใช้ (ไม่บังคับ)') })
   const field = (label, ...el) => h('label', { class: 'dlgField' }, h('span', null, label), ...el)
-  const rwBox = room ? remoteWorkspaceField(room, remote) : null
+  const rwBox = room ? remoteWorkspacesField(room, remote) : null
   return h('div', { class: 'accCard rulesCard' },
     h('div', { class: 'accTop' }, h('b', null, tr('กฎของ ') + t.name), r.updatedBy ? h('span', { class: 'note' }, tr('แก้ล่าสุดโดย ') + r.updatedBy) : null),
     request ? h('p', { class: 'note' }, tr('คำขอ: ') + request.message) : null,
@@ -6003,20 +6071,23 @@ function openNewSession () {
     }
     for (const [room, list] of rooms) opts.push(h('optgroup', { label: tr('ห้อง ') + room }, ...list))
   }
-  // a room with a remote workspace (v1.32.8) offers it first, selected: the
-  // agent works there over ssh, so there is no worktree and no local folder
-  const rwOpt = (rw, room) => h('option', Object.assign({ value: 'remote', 'data-remote': '1', 'data-host': rw.host, 'data-path': rw.path }, room ? { 'data-room': room } : {}), remoteText(rw) + ' (' + tr('remote, over ssh') + ')')
-  if ((isUser() || st.as) && st.snap && st.snap.remoteWorkspace) opts.unshift(rwOpt(st.snap.remoteWorkspace))
+  // a room with remote workspaces (v1.32.8; many since v1.32.12) offers all of
+  // them first, in the admin's order, the first selected: the agent works
+  // there over ssh, so there is no worktree and no local folder
+  const rwOpt = (rw, i, room) => h('option', Object.assign({ value: 'remote:' + i, 'data-remote': '1', 'data-host': rw.host, 'data-path': rw.path, 'data-index': String(i) }, room ? { 'data-room': room } : {}), (rw.label ? rw.label + ' · ' : '') + remoteText(rw) + ' (' + tr('remote, over ssh') + ')')
+  const rwOpts = (l, room) => remoteListOf(l).map((rw, i) => rwOpt(rw, i, room))
+  if ((isUser() || st.as) && st.snap) opts.unshift(...rwOpts(st.snap.remoteWorkspaces || st.snap.remoteWorkspace))
   if (!isUser() && !st.as && st.snap && st.snap.roomRemotes) {
     for (const o of opts) {
       if (o.tagName !== 'OPTGROUP') continue
       const room = o.label.replace(tr('ห้อง '), '')
-      if (st.snap.roomRemotes[room]) o.prepend(rwOpt(st.snap.roomRemotes[room], room))
+      if (st.snap.roomRemotes[room]) o.prepend(...rwOpts(st.snap.roomRemotes[room], room))
     }
-    // a room that has a remote workspace and no local one
+    // a room that has remote workspaces and no local one
     const have = new Set(opts.filter(o => o.tagName === 'OPTGROUP').map(o => o.label.replace(tr('ห้อง '), '')))
     for (const room of Object.keys(st.snap.roomRemotes).sort()) {
-      if (!have.has(room)) opts.push(h('optgroup', { label: tr('ห้อง ') + room }, rwOpt(st.snap.roomRemotes[room], room)))
+      const os = rwOpts(st.snap.roomRemotes[room], room)
+      if (!have.has(room) && os.length) opts.push(h('optgroup', { label: tr('ห้อง ') + room }, ...os))
     }
   }
   wsSel.replaceChildren(...(opts.length ? opts : [h('option', { value: '' }, tr('ยังไม่มี workspace'))]))
@@ -6086,7 +6157,7 @@ async function submitNewSession (e) {
         prompt: $('nsPrompt').value.trim()
       }, remote
         // the server holds this to the room's own setting; no local path goes
-        ? { workspaceType: 'remote', remote: { host: pick.dataset.host, path: pick.dataset.path }, worktree: false }
+        ? { workspaceType: 'remote', remote: { host: pick.dataset.host, path: pick.dataset.path, index: Number(pick.dataset.index) }, worktree: false }
         : { workspace: $('nsWs').value, worktree: $('nsWt').checked })
     })
     $('newSessDlg').close()

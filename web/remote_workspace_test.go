@@ -13,7 +13,7 @@ function h (tag, attrs, ...kids) {
   const el = { tag, attrs: a, dataset: {}, kids: kids.flat(Infinity).filter(k => k != null && k !== false), hidden: false, value: a.value || '', label: a.label }
   for (const k of Object.keys(a)) if (k.startsWith('data-')) el.dataset[k.slice(5)] = a[k]
   if (tag === 'option' || tag === 'optgroup') el.tagName = tag.toUpperCase()
-  el.prepend = c => { el.kids.unshift(c) }
+  el.prepend = (...c) => { el.kids.unshift(...c) }
   return el
 }
 function makeSelect () {
@@ -51,7 +51,7 @@ func TestNewSessionDialogOffersRemoteFirstAndSelected(t *testing.T) {
 		WtDisable bool     `json:"wtDisable"`
 		Note      bool     `json:"noteHidden"`
 	}
-	runChipJSWith(t, remoteJSStub, []string{"remoteText", "syncNewSessionRemote", "openNewSession"}, `
+	runChipJSWith(t, remoteJSStub, []string{"remoteText", "remoteListOf", "syncNewSessionRemote", "openNewSession"}, `
 st.snap = { workspaces: [{ name: 'work', dir: '/home/thuminter/work', dirExists: true }], remoteWorkspace: { host: 'bravo-vms', path: '/home/bravo_vms' } }
 openNewSession()
 const s = els.nsWs
@@ -63,14 +63,14 @@ console.log(JSON.stringify({
 	if len(got.Opts) != 2 {
 		t.Fatalf("options = %+v, want the remote one and the local folder", got.Opts)
 	}
-	if o := got.Opts[0]; o.Value != "remote" || o.Label != "bravo-vms:/home/bravo_vms (remote, over ssh)" || o.Host != "bravo-vms" || o.Path != "/home/bravo_vms" {
+	if o := got.Opts[0]; o.Value != "remote:0" || o.Label != "bravo-vms:/home/bravo_vms (remote, over ssh)" || o.Host != "bravo-vms" || o.Path != "/home/bravo_vms" {
 		t.Errorf("first option = %+v", o)
 	}
 	if got.Opts[1].Value != "work" {
 		t.Errorf("second option = %+v", got.Opts[1])
 	}
-	if got.Selected != "remote" {
-		t.Errorf("selected %q, want remote", got.Selected)
+	if got.Selected != "remote:0" {
+		t.Errorf("selected %q, want remote:0", got.Selected)
 	}
 	if !got.WtHidden || !got.WtOff || !got.WtDisable || got.Note {
 		t.Errorf("worktree must be hidden, off and disabled for it: %+v", got)
@@ -84,7 +84,7 @@ func TestNewSessionDialogWithoutRemoteIsAsBefore(t *testing.T) {
 		WtHidden bool   `json:"wtHidden"`
 		WtOn     bool   `json:"wtOn"`
 	}
-	runChipJSWith(t, remoteJSStub, []string{"remoteText", "syncNewSessionRemote", "openNewSession"}, `
+	runChipJSWith(t, remoteJSStub, []string{"remoteText", "remoteListOf", "syncNewSessionRemote", "openNewSession"}, `
 st.snap = { workspaces: [{ name: 'work', dir: '/home/x/work', dirExists: true }] }
 openNewSession()
 console.log(JSON.stringify({ n: els.nsWs.options.length, selected: els.nsWs.selectedOptions[0].value, wtHidden: els.nsWtRow.hidden, wtOn: els.nsWt.checked }))`, &got)
@@ -97,13 +97,13 @@ console.log(JSON.stringify({ n: els.nsWs.options.length, selected: els.nsWs.sele
 // room's group, with the room to send it to.
 func TestNewSessionDialogAdminRoomGroupsCarryRemote(t *testing.T) {
 	var got []optOut
-	runChipJSWith(t, remoteJSStub, []string{"remoteText", "syncNewSessionRemote", "openNewSession"}, `
+	runChipJSWith(t, remoteJSStub, []string{"remoteText", "remoteListOf", "syncNewSessionRemote", "openNewSession"}, `
 __user = false
 st.snap = { workspaces: [], roomWorkspaces: [{ room: 'thuminter', name: 'work', dir: '/home/thuminter/work', dirExists: true }],
-  roomRemotes: { thuminter: { host: 'bravo-vms', path: '/home/bravo_vms' }, other: { host: 'h2', path: '/srv/x' } } }
+  roomRemotes: { thuminter: { host: 'bravo-vms', path: '/home/bravo_vms' }, other: [{ host: 'h2', path: '/srv/x' }] } }
 openNewSession()
 console.log(JSON.stringify(els.nsWs.options.map(o => ({ value: o.value, label: o.kids.join(''), host: o.dataset.host || '', path: o.dataset.path || '', room: o.dataset.room || '' }))))`, &got)
-	if len(got) != 3 || got[0].Value != "remote" || got[0].Room != "thuminter" || got[1].Value != "work" || got[2].Value != "remote" || got[2].Room != "other" {
+	if len(got) != 3 || got[0].Value != "remote:0" || got[0].Room != "thuminter" || got[1].Value != "work" || got[2].Value != "remote:0" || got[2].Room != "other" {
 		t.Fatalf("options = %+v", got)
 	}
 }
@@ -127,7 +127,7 @@ function select () {}
 (async () => {
   const mk = (value, ds) => ({ value, dataset: ds })
   els.nsWs.value = 'remote'
-  Object.defineProperty(els.nsWs, 'selectedOptions', { value: [mk('remote', { remote: '1', host: 'bravo-vms', path: '/home/bravo_vms', room: 'thuminter' })], configurable: true })
+  Object.defineProperty(els.nsWs, 'selectedOptions', { value: [mk('remote:1', { remote: '1', host: 'bravo-vms', path: '/home/bravo_vms_api', index: '1', room: 'thuminter' })], configurable: true })
   els.nsWt.checked = true
   await submitNewSession({ preventDefault () {} })
   Object.defineProperty(els.nsWs, 'selectedOptions', { value: [mk('work', {})], configurable: true })
@@ -140,7 +140,7 @@ function select () {}
 	}
 	r := got.Calls[0]
 	rem, _ := r.Body["remote"].(map[string]interface{})
-	if r.Body["workspaceType"] != "remote" || rem["host"] != "bravo-vms" || rem["path"] != "/home/bravo_vms" || r.Body["worktree"] != false || r.As != "thuminter" {
+	if r.Body["workspaceType"] != "remote" || rem["host"] != "bravo-vms" || rem["path"] != "/home/bravo_vms_api" || rem["index"] != float64(1) || r.Body["worktree"] != false || r.As != "thuminter" {
 		t.Errorf("remote request = %+v", r)
 	}
 	if _, has := r.Body["workspace"]; has {
@@ -163,7 +163,7 @@ func TestRemoteChipAndText(t *testing.T) {
 	stub := `function tr (s) { return s }
 function h (tag, attrs, ...kids) { return { tag, attrs: attrs || {}, kids } }
 `
-	runChipJSWith(t, stub, []string{"remoteText", "remoteChip"}, `
+	runChipJSWith(t, stub, []string{"remoteText", "remoteShown", "remoteChip"}, `
 const c = remoteChip({ remoteWorkspace: { host: 'bravo-vms', path: '/home/bravo_vms' } })
 console.log(JSON.stringify([remoteText({ host: 'a', path: '/b' }), remoteText(null), remoteText({ host: 'a' }), remoteChip({}) === null ? 'null' : 'chip', c.kids.join(''), c.attrs.class]))`, &got)
 	want := []string{"a:/b", "", "", "null", "⇄ bravo-vms:/home/bravo_vms", "remoteChip"}
@@ -175,10 +175,10 @@ console.log(JSON.stringify([remoteText({ host: 'a', path: '/b' }), remoteText(nu
 func TestRemoteWorkspaceIsWiredIntoTheSettingsAndLists(t *testing.T) {
 	app := readWebFile(t, "app.js")
 	for fn, want := range map[string][]string{
-		"remoteWorkspaceField": {"'/rooms/' + room + '/remote-workspace'", "method: 'PUT'", "method: 'DELETE'", "err.textContent = e.message", "Remote workspace (host · path)"},
-		"openRulesEditor":      {"remote-workspace", "d.room"},
-		"rulesEditor":          {"remoteWorkspaceField(room, remote)"},
-		"sessionCard":          {"remoteChip(sess)"},
+		"remoteWorkspacesField": {"'/rooms/' + room + '/remote-workspaces'", "method: 'PUT'", "{ entries }", "err.textContent = e.message", "Remote workspaces (host · path · label)", "MAX = 10", "addBtn.disabled = rows.length >= MAX"},
+		"openRulesEditor":       {"remote-workspaces", "d.room"},
+		"rulesEditor":           {"remoteWorkspacesField(room, remote)"},
+		"sessionCard":           {"remoteChip(sess)"},
 	} {
 		body := jsFunc(t, app, fn)
 		for _, w := range want {
@@ -194,7 +194,7 @@ func TestRemoteWorkspaceIsWiredIntoTheSettingsAndLists(t *testing.T) {
 	// the five languages know every new text
 	for _, f := range []string{"i18n.js", "i18n_ja.js", "i18n_ru.js", "i18n_zh.js"} {
 		src := readWebFile(t, f)
-		for _, k := range []string{"'Remote workspace (host · path)'", "'remote, over ssh'", "'บันทึก remote'", "'ชื่อห้องไม่ถูกต้อง'"} {
+		for _, k := range []string{"'Remote workspaces (host · path · label)'", "'remote, over ssh'", "'บันทึก remotes'", "'+ เพิ่ม remote'", "'ชื่อห้องไม่ถูกต้อง'", "'remote workspace ได้ไม่เกิน 10 รายการต่อห้อง'", "'รายการที่ '"} {
 			if !strings.Contains(src, k) {
 				t.Errorf("%s lacks %s", f, k)
 			}

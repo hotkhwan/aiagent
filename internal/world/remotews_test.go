@@ -16,10 +16,10 @@ func TestCleanRemoteWorkspace(t *testing.T) {
 		want             RemoteWorkspace
 		bad              bool
 	}{
-		{"plain", "bravo-vms", "/home/bravo_vms", RemoteWorkspace{"bravo-vms", "/home/bravo_vms"}, false},
-		{"trailing slash is dropped", "bravo-vms", "/home/bravo_vms/", RemoteWorkspace{"bravo-vms", "/home/bravo_vms"}, false},
-		{"spaces around are trimmed", " h1.example ", " /srv/app ", RemoteWorkspace{"h1.example", "/srv/app"}, false},
-		{"at and plus", "a", "/home/u@x/c++-1", RemoteWorkspace{"a", "/home/u@x/c++-1"}, false},
+		{"plain", "bravo-vms", "/home/bravo_vms", RemoteWorkspace{Host: "bravo-vms", Path: "/home/bravo_vms"}, false},
+		{"trailing slash is dropped", "bravo-vms", "/home/bravo_vms/", RemoteWorkspace{Host: "bravo-vms", Path: "/home/bravo_vms"}, false},
+		{"spaces around are trimmed", " h1.example ", " /srv/app ", RemoteWorkspace{Host: "h1.example", Path: "/srv/app"}, false},
+		{"at and plus", "a", "/home/u@x/c++-1", RemoteWorkspace{Host: "a", Path: "/home/u@x/c++-1"}, false},
 		{"option as host", "-oProxyCommand=nc", "/srv", RemoteWorkspace{}, true},
 		{"dash host", "-v", "/srv", RemoteWorkspace{}, true},
 		{"semicolon host", "host;rm", "/srv", RemoteWorkspace{}, true},
@@ -30,7 +30,7 @@ func TestCleanRemoteWorkspace(t *testing.T) {
 		{"unicode host", "bravo-vms\u202e", "/srv", RemoteWorkspace{}, true},
 		{"thai host", "เครื่อง", "/srv", RemoteWorkspace{}, true},
 		{"long host", strings.Repeat("a", 64), "/srv", RemoteWorkspace{}, true},
-		{"max host", strings.Repeat("a", 63), "/srv", RemoteWorkspace{strings.Repeat("a", 63), "/srv"}, false},
+		{"max host", strings.Repeat("a", 63), "/srv", RemoteWorkspace{Host: strings.Repeat("a", 63), Path: "/srv"}, false},
 		{"relative path", "h", "home/x", RemoteWorkspace{}, true},
 		{"dotdot", "h", "/home/../etc", RemoteWorkspace{}, true},
 		{"dotdot only", "h", "/../..", RemoteWorkspace{}, true},
@@ -67,7 +67,7 @@ func TestCleanRemoteWorkspace(t *testing.T) {
 }
 
 func TestRemoteInstructionBlock(t *testing.T) {
-	got := remoteInstructionBlock(RemoteWorkspace{"bravo-vms", "/home/bravo_vms"})
+	got := remoteInstructionBlock(RemoteWorkspace{Host: "bravo-vms", Path: "/home/bravo_vms"}, nil)
 	for _, want := range []string{
 		"Work on bravo-vms over ssh: use `ssh bravo-vms` and stay inside /home/bravo_vms.",
 		"This folder on this machine is only your launch folder.",
@@ -85,17 +85,17 @@ func TestRemoteInstructionBlock(t *testing.T) {
 
 func TestRemoteStoreRoundTripAndPermissions(t *testing.T) {
 	e := newEnv(t)
-	if _, ok := e.svc.remoteFor("vibe"); ok {
+	if len(e.svc.remotesFor("vibe")) != 0 {
 		t.Fatal("a room starts with none")
 	}
-	rw := RemoteWorkspace{"bravo-vms", "/home/bravo_vms"}
-	if err := e.svc.setRemote("vibe", rw); err != nil {
+	rw := RemoteWorkspace{Host: "bravo-vms", Path: "/home/bravo_vms"}
+	if err := e.svc.setRemotes("vibe", []RemoteWorkspace{rw}); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := e.svc.remoteFor("vibe"); !ok || got != rw {
-		t.Fatalf("round trip: %+v %v", got, ok)
+	if got := e.svc.remotesFor("vibe"); len(got) != 1 || got[0] != rw {
+		t.Fatalf("round trip: %+v", got)
 	}
-	if _, ok := e.svc.remoteFor("boss"); ok {
+	if len(e.svc.remotesFor("boss")) != 0 {
 		t.Fatal("another room has it")
 	}
 	fi, err := os.Stat(filepath.Join(e.store.dir, userRulesFile))
@@ -107,20 +107,20 @@ func TestRemoteStoreRoundTripAndPermissions(t *testing.T) {
 	if _, _, err := e.svc.setRules(u, defaultRules(), "admin"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := e.svc.remoteFor("vibe"); !ok {
+	if len(e.svc.remotesFor("vibe")) != 1 {
 		t.Fatal("saving rules dropped the remote workspace")
 	}
-	if err := e.svc.deleteRemote("vibe"); err != nil {
+	if err := e.svc.setRemotes("vibe", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := e.svc.remoteFor("vibe"); ok {
+	if len(e.svc.remotesFor("vibe")) != 0 {
 		t.Fatal("still there after delete")
 	}
 	// an unreadable file means none: fail closed
 	if err := os.WriteFile(filepath.Join(e.store.dir, userRulesFile), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := e.svc.remoteFor("vibe"); ok {
+	if len(e.svc.remotesFor("vibe")) != 0 {
 		t.Fatal("a broken file gave a remote workspace")
 	}
 }
@@ -166,7 +166,7 @@ func TestRemoteWorkspaceAPIRoles(t *testing.T) {
 			t.Errorf("PUT %s = %d, want 400", bad, code)
 		}
 	}
-	if got, _ := e.svc.remoteFor("vibe"); got.Host != "h2" {
+	if got := e.svc.remotesFor("vibe"); len(got) != 1 || got[0].Host != "h2" {
 		t.Fatalf("a refused value changed it: %+v", got)
 	}
 	// a room that does not exist
@@ -183,7 +183,7 @@ func TestRemoteWorkspaceAPIRoles(t *testing.T) {
 	if code, _, raw := e.do(t, "DELETE", remoteURL("vibe"), root, ""); code != 200 {
 		t.Fatalf("DELETE = %d %s", code, raw)
 	}
-	if _, ok := e.svc.remoteFor("vibe"); ok {
+	if len(e.svc.remotesFor("vibe")) != 0 {
 		t.Fatal("DELETE kept it")
 	}
 	// the change is in the audit log
@@ -208,7 +208,8 @@ func remoteRooms(t *testing.T, e *env) map[string][]recordedCreate {
 			w.Header().Set("Content-Type", "application/json")
 			if r.Method == "POST" && r.URL.Path == apiPrefix+"/sessions" {
 				rc := recordedCreate{header: map[string]string{
-					remoteHostHeader: r.Header.Get(remoteHostHeader), remotePathHeader: r.Header.Get(remotePathHeader)}}
+					remoteHostHeader: r.Header.Get(remoteHostHeader), remotePathHeader: r.Header.Get(remotePathHeader),
+					remoteLabelHeader: r.Header.Get(remoteLabelHeader), remoteAlsoHeader: r.Header.Get(remoteAlsoHeader)}}
 				_ = json.NewDecoder(r.Body).Decode(&rc.body)
 				got[room] = append(got[room], rc)
 				_, _ = w.Write([]byte(`{"code":"SUCCESS","details":{"sessionId":"ws-x","provider":"claude"}}`))
@@ -242,7 +243,7 @@ func TestOpenSessionRemote(t *testing.T) {
 		t.Fatalf("remote accepted = %d", code)
 	}
 	rc := got["vibe"][0]
-	if rc.header[remoteHostHeader] != "bravo-vms" || rc.header[remotePathHeader] != "/home/bravo_vms" {
+	if rc.header[remoteHostHeader] != "bravo-vms" || rc.header[remotePathHeader] != "/home/bravo_vms" || rc.header[remoteAlsoHeader] != "" {
 		t.Fatalf("headers %v", rc.header)
 	}
 	if rc.body["workspace"] != "" && rc.body["workspace"] != nil {
@@ -353,7 +354,7 @@ func TestSnapshotShowsRemoteWorkspace(t *testing.T) {
 }
 
 func TestRoomSpawnRemote(t *testing.T) {
-	rw := RemoteWorkspace{"bravo-vms", "/home/bravo_vms"}
+	rw := RemoteWorkspace{Host: "bravo-vms", Path: "/home/bravo_vms"}
 	for _, prov := range []string{"claude", "codex", "agy"} {
 		e, tok := roomSpawnEnv(t)
 		e.svc.lastWrite = e.svc.lastWrite.Add(-writeSpacing)
@@ -399,6 +400,12 @@ func TestRoomSpawnRemoteRefusals(t *testing.T) {
 		{remoteHostHeader: "-oProxyCommand=x", remotePathHeader: "/srv"},
 		{remoteHostHeader: "h", remotePathHeader: "/a/../b"},
 		{remoteHostHeader: "h"},
+		{remoteHostHeader: "h", remotePathHeader: "/srv", remoteLabelHeader: "bad;label"},
+		{remoteHostHeader: "h", remotePathHeader: "/srv", remoteAlsoHeader: "x"},
+		{remoteHostHeader: "h", remotePathHeader: "/srv", remoteAlsoHeader: "-oProxyCommand=x:/etc"},
+		{remoteHostHeader: "h", remotePathHeader: "/srv", remoteAlsoHeader: "h:/srv"},
+		{remoteHostHeader: "h", remotePathHeader: "/srv", remoteAlsoHeader: "a:/x,a:/x"},
+		{remoteHostHeader: "h", remotePathHeader: "/srv", remoteAlsoHeader: "a:/../x"},
 	} {
 		if code := post(remote, h); code != 400 {
 			t.Errorf("%v = %d", h, code)
