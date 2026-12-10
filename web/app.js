@@ -186,6 +186,8 @@ function showMenu (role) {
   // Users need the account button too so they can sign out (and sign into their
   // own AI accounts when Business Mode is enabled).
   $('accountsBtn').hidden = !role
+  $('roleChip').textContent = role === 'admin' ? 'admin' : role ? tr('ผู้ใช้') : ''
+  $('roleChip').classList.toggle('role-admin', role === 'admin')
   if (role !== 'admin') { st.relChecked = false; clearTimeout(st.relTimer); return }
   if (!st.relChecked) { st.relChecked = true; checkRelease(true) }
 }
@@ -199,8 +201,7 @@ function viewAs (name) {
   st.as = name
   st.snap = null; quotaBaseline = null; st.accSig = ''; st.models = null; st.sel = null
   st.tasks = undefined; st.pm = undefined; st.policy = undefined; st.revAt = 0; st.taskDetailFor = ''
-  $('asBar').hidden = !name
-  $('asName').textContent = name
+  renderRoomChip()
   showPreview()
   $('accountsDlg').close()
   poll()
@@ -298,7 +299,7 @@ async function poll () {
   if (!st.token) { showLogin(); return }
   try {
     if (st.meFor !== st.token) {
-      st.as = ''; $('asBar').hidden = true
+      st.as = ''
       st.me = await api('/me')
       if (reloadIfOld(st.me.version)) return
       st.meFor = st.token
@@ -572,6 +573,7 @@ function render () {
   const snap = st.snap
   // rule change requests waiting for an admin (userrules.go)
   $('rulesDot').hidden = !(snap.ruleRequests > 0)
+  renderRoomChip()
   // The machine name may shrink to "S…" (its tooltip has it whole); the
   // version is a chip of its own that never does (owner, 2026-12-09).
   const hostKey = (snap.host || '') + '|' + (snap.version || '')
@@ -5595,32 +5597,145 @@ function codexKeyBox (set) {
       h('button', { type: 'button', class: 'pri', onclick: save }, set ? tr('เปลี่ยน key') : tr('บันทึก key')),
       set ? h('button', { type: 'button', class: 'warn', onclick: remove }, tr('ลบ key')) : null))
 }
-// ----- manuals and slides -----
-async function downloadGuide (name) {
-  try {
-    const res = await fetch('/aiagent/api/guides/' + name, { headers: authHeaders(), cache: 'no-store' })
-    if (!res.ok) throw new Error(String(res.status))
-    const url = URL.createObjectURL(await res.blob())
-    const a = h('a', { href: url, download: 'aiagent-' + name + '.pdf' })
-    document.body.append(a); a.click(); a.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 10000)
-  } catch (e) { toast(tr('ดาวน์โหลดไม่สำเร็จ: ') + e.message, true) }
+// ----- header menus -----
+// One menu at a time, opened under the button that asked for it; a click
+// anywhere else or Esc closes it. The Help, room and account buttons use it.
+const SVGNS = 'http://www.w3.org/2000/svg'
+function icon (name, cls) {
+  const svg = document.createElementNS(SVGNS, 'svg')
+  svg.setAttribute('class', 'ic' + (cls ? ' ' + cls : ''))
+  svg.setAttribute('aria-hidden', 'true')
+  const use = document.createElementNS(SVGNS, 'use')
+  use.setAttribute('href', '#ic-' + name)
+  svg.append(use)
+  return svg
 }
-function helpMenu () {
-  const old = document.querySelector('.helpPop')
-  if (old) { old.remove(); return }
-  const row = (name, label) => h('button', { type: 'button', class: 'ghost', onclick: () => { downloadGuide(name); pop.remove() } }, '⬇ ' + label)
-  const pop = h('div', { class: 'qPop helpPop' },
-    h('b', null, tr('สำหรับผู้ใช้')), row('user-manual', tr('คู่มือ (PDF)')), row('user-slides', tr('สไลด์ (PDF)')),
-    ...(isUser() ? [] : [h('b', null, tr('สำหรับผู้ดูแล')), row('admin-manual', tr('คู่มือ (PDF)')), row('admin-slides', tr('สไลด์ (PDF)'))]))
-  const at = $('helpBtn').getBoundingClientRect()
+function closeMenu () { for (const p of document.querySelectorAll('.menuPop')) p.remove() }
+function openMenu (anchor, cls, ...kids) {
+  const old = document.querySelector('.menuPop')
+  const same = !!old && old.dataset.menu === cls
+  closeMenu()
+  if (same) return null
+  const pop = h('div', { class: 'qPop menuPop ' + cls, 'data-menu': cls }, ...kids)
+  const at = anchor.getBoundingClientRect()
   pop.style.top = Math.round(at.bottom + 8) + 'px'
-  pop.style.right = Math.max(8, Math.round(window.innerWidth - at.right)) + 'px'
+  if (window.innerWidth <= 700) { pop.style.left = '8px'; pop.style.right = '8px' } // a phone: the menu takes the row
+  else if (cls === 'roomPop') pop.style.left = Math.max(8, Math.round(at.left)) + 'px'
+  else pop.style.right = Math.max(8, Math.round(window.innerWidth - at.right)) + 'px'
   document.body.append(pop)
+  return pop
+}
+document.addEventListener('click', e => { const p = document.querySelector('.menuPop'); if (p && !p.contains(e.target)) p.remove() })
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu() })
+const menuRow = (ic, label, onclick, extra) => h('button', { type: 'button', class: 'mi', onclick: () => { closeMenu(); onclick() } }, ic, h('span', null, label), extra || null)
+
+// Help: the usage page in the service (/guide); its foot has the manuals to download.
+function helpMenu () {
+  const row = (label, href, extra) => h('button', { type: 'button', class: 'ghost', onclick: () => { closeMenu(); window.open(href, '_blank', 'noopener') } }, icon('docs', 'sm'), h('span', null, label), extra || null)
+  openMenu($('helpBtn'), 'helpPop',
+    row(tr('วิธีใช้งาน'), '/guide?lang=' + currentLang()),
+    ...(isUser() ? [] : [h('b', null, tr('สำหรับผู้ดูแล')), row(tr('วิธีใช้งาน'), '/guide?lang=' + currentLang() + '#admin', h('span', { class: 'roleBadge role-admin' }, 'admin'))]))
 }
 $('helpBtn').addEventListener('click', e => { e.stopPropagation(); helpMenu() })
-document.addEventListener('click', e => { const p = document.querySelector('.helpPop'); if (p && !p.contains(e.target)) p.remove() })
-$('accountsBtn').addEventListener('click', openAccounts)
+
+// The room chip: which room and workspace this page is in. An admin looking at
+// another room sees it in amber, with the way back; a user sees their own room.
+function currentRoom () {
+  if (isUser()) return (st.me && st.me.osUser) || ''
+  return st.as || ''
+}
+function currentWorkspace () {
+  const sel = $('askWs')
+  const ws = (st.snap && st.snap.workspaces) || []
+  const want = st.target !== undefined && st.target !== '' ? st.target : (sel && sel.value) || ''
+  const w = ws.find(x => x.name === want) || ws.find(x => x.dirExists) || ws[0]
+  return w ? w.name : ''
+}
+function renderRoomChip () {
+  const chip = $('roomChip')
+  if (!chip) return
+  const role = st.me && st.me.role
+  if (!role || !st.snap) { chip.hidden = true; return }
+  const room = currentRoom() || tr('ห้อง admin')
+  chip.hidden = false
+  chip.classList.toggle('as', !!st.as)
+  $('roomAs').hidden = !st.as
+  $('roomName').textContent = room
+  $('wsName').textContent = currentWorkspace()
+}
+function roomMenu () {
+  const rooms = []
+  if (!isUser()) {
+    const seen = new Set()
+    for (const w of ((st.snap && st.snap.roomWorkspaces) || [])) if (w.room && !seen.has(w.room)) { seen.add(w.room); rooms.push(w.room) }
+  }
+  const cur = currentRoom()
+  const ws = ((st.snap && st.snap.workspaces) || []).filter(w => w.dirExists)
+  const curWs = currentWorkspace()
+  const kids = []
+  if (rooms.length || st.as) {
+    kids.push(h('b', { class: 'qHead' }, tr('ห้อง')))
+    for (const r of rooms) kids.push(menuRow(icon('village'), r, () => viewAs(r), h('span', { class: 'e on' }, r === cur ? '✓' : '')))
+    if (st.as) kids.push(menuRow(icon('village'), tr('กลับห้อง admin'), () => viewAs(''), h('span', { class: 'roleBadge role-admin' }, 'admin')))
+    kids.push(h('div', { class: 'sep' }))
+  }
+  kids.push(h('b', { class: 'qHead' }, 'workspace'))
+  if (!ws.length) kids.push(h('p', { class: 'note' }, tr('ยังไม่มี workspace')))
+  for (const w of ws) kids.push(menuRow(icon('jobs'), w.name, () => { st.target = w.name; $('askWs').value = w.name; updateComposerHint(); renderRoomChip() }, h('span', { class: 'e on' }, w.name === curWs ? '✓' : '')))
+  openMenu($('roomChip'), 'roomPop', ...kids)
+}
+$('roomChip').addEventListener('click', e => { e.stopPropagation(); roomMenu() })
+
+// The account menu: who this page is signed in as, the account things that
+// were scattered in the header, and the language.
+const LANG_CHOICES = [
+  ['th', 'ไทย'],
+  ['en', 'English'],
+  ['ja', '日本語'],
+  ['ru', 'Русский'],
+  ['zh', '中文']
+]
+function languageSection () {
+  const now = LANG_CHOICES.find(c => c[0] === currentLang()) || LANG_CHOICES[1]
+  const box = h('div', { class: 'ls' })
+  const list = h('ul', { class: 'ls-list' }, ...LANG_CHOICES.map(([code, name]) => h('li', null, h('button', { type: 'button', 'data-l': code, class: code === now[0] ? 'on' : '', onclick: () => { closeMenu(); setLang(code) } }, name))))
+  const cur = h('button', { type: 'button', class: 'ls-cur', 'aria-expanded': 'false', onclick: () => { box.classList.toggle('open'); cur.setAttribute('aria-expanded', String(box.classList.contains('open'))) } },
+    icon('language'), h('span', null, tr('ภาษา')), h('b', { class: 'cur' }, now[1]), h('i', { class: 'chev' }, '▾'))
+  box.append(cur, list)
+  return box
+}
+function openDevicesFromMenu () {
+  openConnect()
+  let tries = 0
+  const t = setInterval(() => {
+    const b = document.querySelector('#connectBody .devicesBtn')
+    if (b) { clearInterval(t); b.click() } else if (++tries > 20) clearInterval(t)
+  }, 150)
+}
+function accountMenu () {
+  const me = st.me || {}
+  const role = me.role === 'admin' ? 'admin' : tr('ผู้ใช้')
+  const name = me.name || (me.role === 'admin' ? 'admin' : tr('บัญชีผู้ใช้'))
+  const reqs = (st.snap && st.snap.ruleRequests) || 0
+  const where = [currentRoom() || tr('ห้อง admin'), currentWorkspace()].filter(Boolean).join(' › ')
+  const kids = [
+    h('div', { class: 'pgp' },
+      h('span', { class: 'av' }, (name[0] || '?').toUpperCase()),
+      h('div', null, h('b', null, name),
+        h('small', null, tr('ลงชื่อเข้าใช้ด้วยโทเคนนี้')),
+        h('small', null, icon('village', 'sm'), ' ' + where),
+        h('span', { class: 'roleBadge' + (me.role === 'admin' ? ' role-admin' : '') }, role))),
+    menuRow(icon('account'), tr('บัญชี AI'), openAccounts, h('span', { class: 'e' }, 'Claude · Codex')),
+    menuRow(icon('device'), tr('อุปกรณ์ที่จับคู่แล้ว'), openDevicesFromMenu)
+  ]
+  if (!isUser()) {
+    kids.push(menuRow(h('span', { class: 'ico' }, icon('bell'), reqs ? h('span', { class: 'navBadge' }, badgeText(reqs)) : null), tr('คำขอเปลี่ยนกฎ'),
+      async () => { await openAccounts(); const r = $('rulesBody'); if (r) r.scrollIntoView({ block: 'start' }) }))
+  }
+  kids.push(menuRow(icon('qr'), tr('เชื่อมต่อแอปมือถือ'), openConnect), h('div', { class: 'sep' }), languageSection())
+  openMenu($('accountsBtn'), 'acctPop', ...kids)
+}
+$('accountsBtn').addEventListener('click', e => { e.stopPropagation(); accountMenu() })
 $('releaseBtn').addEventListener('click', openRelease)
 $('newSessBtn').addEventListener('click', openNewSession)
 $('nsCancel').addEventListener('click', () => $('newSessDlg').close())
@@ -5707,7 +5822,6 @@ async function submitNewSession (e) {
 }
 $('connectBtn').addEventListener('click', openConnect)
 $('previewBtn').addEventListener('click', () => openPreview(previewRoom()))
-$('asBack').addEventListener('click', () => viewAs(''))
 
 // The agent's own face, cropped out of the walking sprite it already uses in
 // the village, so the panel and the room show the same character (owner,
@@ -6802,17 +6916,6 @@ async function renameSession (sess) {
   }
 }
 
-// ---------- language ----------
-// The select shows the current language. Everything else is in i18n.js: the
-// dictionaries, the stored choice, and the reload setLang does — the note
-// there says why switching reloads rather than repaints.
-function initLang () {
-  const b = $('langBtn')
-  if (!b) return
-  b.value = currentLang()
-  b.addEventListener('change', () => setLang(b.value))
-}
-
 // ---------- tasks: the PM's board ----------
 // Everything here reads /api/tasks and acts through the user's own moves.
 // Nothing shows a percentage: a task is in a state, on an attempt, with the
@@ -7410,16 +7513,18 @@ function openTask (t) {
   }
 }
 
+// A badge sits on its button's corner and has room for one digit: 1-9, then 9+.
+function badgeText (n) { return n > 9 ? '9+' : String(n) }
 function renderNavBadges () {
   const wait = countTasks('awaitingReview') + openPages().length
   const rb = $('reviewBadge')
   rb.hidden = !wait
-  rb.textContent = wait ? String(wait) : ''
+  rb.textContent = wait ? badgeText(wait) : ''
   const thinking = !!(st.pm && st.pm.thinking)
   const open = openProposals()
   const pb = $('pmBadge')
   pb.hidden = !thinking && !open
-  pb.textContent = thinking ? '…' : String(open)
+  pb.textContent = thinking ? '…' : badgeText(open)
 }
 
 function taskRow (t) {
@@ -8061,4 +8166,3 @@ function reviewDiff (d) {
 // threw a ReferenceError before the page had drawn anything.
 enhanceDialogs()
 initPanelResize()
-initLang()

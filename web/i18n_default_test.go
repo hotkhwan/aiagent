@@ -26,8 +26,8 @@ func TestPageDefaultsToEnglishUnlessTheBrowserIsThai(t *testing.T) {
 	if saved < 0 || nav > saved {
 		t.Errorf("the browser's language must be read BEFORE the saved choice, so the saved choice overrides it")
 	}
-	if !strings.Contains(js, "var LANGS = ['en', 'th', 'ja', 'ru']") {
-		t.Errorf("i18n.js must list the four languages: var LANGS = ['en', 'th', 'ja', 'ru']")
+	if !strings.Contains(js, "var LANGS = ['en', 'th', 'ja', 'ru', 'zh']") {
+		t.Errorf("i18n.js must list the five languages: var LANGS = ['en', 'th', 'ja', 'ru', 'zh']")
 	}
 }
 
@@ -51,7 +51,7 @@ func TestJapaneseAndRussianBrowsersGetTheirLanguageAndSavedChoiceWins(t *testing
 	if !strings.Contains(js, "if (LANGS.indexOf(saved) >= 0) LANG = saved") {
 		t.Errorf("a saved choice in any of LANGS must win over the browser")
 	}
-	if !strings.Contains(js, `/[?&]lang=(en|th|ja|ru)\b/`) {
-		t.Errorf("?lang= must accept en, th, ja and ru")
+	if !strings.Contains(js, `/[?&]lang=(en|th|ja|ru|zh)\b/`) {
+		t.Errorf("?lang= must accept en, th, ja, ru and zh")
 	}
 }

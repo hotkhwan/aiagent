@@ -3,6 +3,13 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.32.0 (2026-12-10)
+
+- feat(web): header redesign (owner-approved, review r20261210-005154-188d5885). The header is icons (game icon set, line and soft, one inline SVG sprite in `index.html`, `currentColor`, no request): Help, New session, Release bell, Connect the phone app (QR) and Account. A room chip `room > workspace` sits beside the machine name (amber with "กำลังดูห้องของ" while an admin looks at another room; click to switch room or workspace). The account button shows the role and opens an account menu: who this token is, AI accounts, paired devices, rule change requests, connect the phone app, and a Language section. Badges (`.navBadge`) sit on the top-right corner of their button and show 1-9 or 9+. The two red dots keep their meaning (rule change requests on Account, new release on the bell) with a tooltip. Nothing else on the page changed.
+- feat(web): Help now opens a usage page at `/guide` (also `/aiagent/guide`; 404 while the service is off), Thai text, with the manuals and slides to download at its foot (a signed-in token only). It replaces the four Manual/Slides download buttons.
+- feat(i18n): Simplified Chinese (`web/i18n_zh.js`, machine translation, beta) next to Thai, English, Japanese and Russian; the language moved from a header select into the account menu. `Dashboard` stays untranslated. The completeness test covers zh.
+- tests: `/guide` routes, zh completeness, sprite and header, badge CSS.
+
 ## v1.31.0 (2026-12-10)
 
 - packaging: new shipped default skill `ux-ui` (original text): checklists for one product on iOS, Android and web, covering what differs per platform and what stays identical, touch targets, text that grows in translation, states, feedback, accessibility, responsive web, and a 10-line pre-handoff check. Hand-install on existing hosts: run `install-skills.sh`.
