@@ -2,6 +2,7 @@ package relayclient
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"net"
 	"net/http"
@@ -16,17 +17,28 @@ import (
 	"github.com/hotkhwan/aiagent/internal/relaycrypto"
 )
 
+// unavailable ends a test that cannot get a Worker: a skip on developer
+// machines, a FAILURE when AIAGENT_REQUIRE_WRANGLER=1 (CI), so a missing or
+// broken Worker can never turn the suite silently green.
+func unavailable(t *testing.T, format string, args ...any) {
+	t.Helper()
+	if os.Getenv("AIAGENT_REQUIRE_WRANGLER") == "1" {
+		t.Fatalf("AIAGENT_REQUIRE_WRANGLER=1 but the Worker is not available: "+format, args...)
+	}
+	t.Skipf(format+" (set AIAGENT_REQUIRE_WRANGLER=1 to make this a failure)", args...)
+}
+
 // startWorker runs the real relay Worker locally (wrangler dev --local, temp
 // persistence, no account, no network resources) and returns its ws:// base.
 // It skips with a reason when node or the relay's wrangler is not installed
 // (cd relay && npm ci) or the Worker does not come up.
 func startWorker(t *testing.T) string {
 	t.Helper()
-	if testing.Short() {
+	if testing.Short() && os.Getenv("AIAGENT_REQUIRE_WRANGLER") != "1" {
 		t.Skip("skipping the local Worker test in -short mode")
 	}
 	if _, err := exec.LookPath("node"); err != nil {
-		t.Skip("node is not installed: cannot run the relay Worker locally (install Node, then cd relay && npm ci)")
+		unavailable(t, "node is not installed: cannot run the relay Worker locally (install Node, then cd relay && npm ci)")
 	}
 	relayDir, err := filepath.Abs("../../relay")
 	if err != nil {
@@ -34,11 +46,11 @@ func startWorker(t *testing.T) string {
 	}
 	wrangler := filepath.Join(relayDir, "node_modules", ".bin", "wrangler")
 	if _, err := os.Stat(wrangler); err != nil {
-		t.Skip("relay/node_modules/.bin/wrangler is missing: run `cd relay && npm ci` to enable this test")
+		unavailable(t, "relay/node_modules/.bin/wrangler is missing: run `cd relay && npm ci` to enable this test")
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		t.Skipf("no free local port: %v", err)
+		unavailable(t, "no free local port: %v", err)
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
@@ -59,7 +71,7 @@ func startWorker(t *testing.T) string {
 	local := strings.Replace(string(cfg), `main = "src/index.ts"`, fmt.Sprintf("main = %q", filepath.Join(relayDir, "src", "index.ts")), 1)
 	local = strings.Replace(local, "limit = 20,", "limit = 100000,", 1)
 	if local == string(cfg) || !strings.Contains(local, "limit = 100000,") {
-		t.Skip("relay/wrangler.toml changed shape: update startWorker")
+		unavailable(t, "relay/wrangler.toml changed shape: update startWorker")
 	}
 	cfgPath := filepath.Join(tmp, "wrangler.toml")
 	if err := os.WriteFile(cfgPath, []byte(local), 0o600); err != nil {
@@ -73,7 +85,7 @@ func startWorker(t *testing.T) string {
 	cmd.Stdout, cmd.Stderr = logf, logf
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
-		t.Skipf("cannot start wrangler: %v", err)
+		unavailable(t, "cannot start wrangler: %v", err)
 	}
 	exited := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(exited) }()
@@ -94,7 +106,8 @@ func startWorker(t *testing.T) string {
 		select {
 		case <-exited:
 			b, _ := os.ReadFile(logf.Name())
-			t.Skipf("the relay Worker exited at start-up: %s", tail(string(b)))
+			unavailable(t, "the relay Worker exited at start-up: %s", tail(string(b)))
+			return ""
 		default:
 		}
 		if resp, err := http.Get("http://" + base + "/v0/server/aaaaaaaaaaaaaaaaaaaaaaaaaa"); err == nil {
@@ -103,7 +116,7 @@ func startWorker(t *testing.T) string {
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
-	t.Skip("the relay Worker did not become ready within 90 s")
+	unavailable(t, "the relay Worker did not become ready within 90 s")
 	return ""
 }
 
@@ -228,6 +241,9 @@ func TestE2ENoiseSnapshotThroughRelay(t *testing.T) {
 			t.Fatal("capture is empty: the check below would prove nothing")
 		}
 		for name, rec := range map[string]*recorder{"server side": s.rec, "device side": devRec} {
+			if err := rec.onlyKnownControl(); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
 			for _, secret := range []string{token, "noise-t1", `"test":true`, "/snapshot", "X-Aiagent-Token", "GET"} {
 				if rec.contains(secret) {
 					t.Fatalf("%s capture contains plaintext %q", name, secret)
@@ -301,12 +317,6 @@ func TestE2ENoiseSnapshotThroughRelay(t *testing.T) {
 		if err := d.expectClosed(3 * time.Second); err != nil {
 			t.Fatal(err)
 		}
-		// the connection is closed: a well-formed frame afterwards gets nothing
-		good, _ := d.sess.Seal(b)
-		_ = d.writeBinary(good)
-		if err := d.expectNoReply(2 * time.Second); err != nil {
-			t.Fatalf("after tamper: %v", err)
-		}
 	})
 
 	t.Run("replayed handshake message 1 creates no second session and no response", func(t *testing.T) {
@@ -333,7 +343,7 @@ func TestE2ENoiseSnapshotThroughRelay(t *testing.T) {
 		}
 		// ... and on the established connection
 		_ = d.writeBinary(d.m1)
-		if err := d.expectNoReply(2 * time.Second); err != nil {
+		if err := d.expectClosed(3 * time.Second); err != nil {
 			t.Fatalf("replayed M1 on the live connection: %v", err)
 		}
 		if _, outAfter := s.rec.counts(); outAfter != outBefore {
@@ -347,17 +357,34 @@ func TestE2ENoiseSnapshotThroughRelay(t *testing.T) {
 		dev, _ := relaycrypto.NewDevice(devKey, s.id.ServerID(), s.id.StaticPublic(), s.id.SigningPublic(), nil)
 
 		d := connect(t, base, s, dev, nil)
-		_ = d.writeBinary(make([]byte, MaxFrame+1)) // the Worker's limit
+		over := make([]byte, MaxFrame+1) // the Worker's limit
+		_, _ = rand.Read(over)
+		_ = d.writeBinary(over)
 		if err := d.expectClosed(3 * time.Second); err != nil {
 			t.Fatalf("frame of 64 KiB + 1: %v", err)
+		}
+		// The Worker must stop it: if it forwarded the frame, the server's
+		// WebSocket read limit would tear down the whole relay connection
+		// (every device), and the client would have to dial again.
+		if n := s.rec.dialCount(); n != 1 {
+			t.Fatalf("an oversize device frame made the server reconnect to the relay (%d dials)", n)
+		}
+		okDev := connect(t, base, s, dev, nil)
+		if r, err := okDev.send(snapshotReq(token)); err != nil || r.Status != 200 {
+			t.Fatalf("other connections must still be served: %+v %v", r, err)
 		}
 
 		// exactly 64 KiB passes the Worker but is over the Noise frame limit:
 		// the server closes that connection
 		d2 := connect(t, base, s, dev, nil)
-		_ = d2.writeBinary(make([]byte, MaxFrame))
+		exact := make([]byte, MaxFrame)
+		_, _ = rand.Read(exact)
+		_ = d2.writeBinary(exact)
 		if err := d2.expectClosed(3 * time.Second); err != nil {
 			t.Fatalf("frame of exactly 64 KiB: %v", err)
+		}
+		if n := s.rec.dialCount(); n != 1 {
+			t.Fatalf("the server reconnected to the relay (%d dials)", n)
 		}
 	})
 
@@ -377,6 +404,20 @@ func TestE2ENoiseSnapshotThroughRelay(t *testing.T) {
 		if d, err := dialDevice(base, b.sid, devA, nil); err == nil {
 			d.close()
 			t.Fatal("device allowlisted at A was admitted at B")
+		}
+		// B knows the device completely (relay list and Noise allowlist) but the
+		// device is pinned to A's key: M1 is encrypted to A, B cannot open it
+		b3 := startServer(t, base, token, []string{devHash}, devKey.Public)
+		d3, err := dialDevice(base, b3.sid, devA, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d3.close()
+		if err := d3.handshake(); err == nil {
+			t.Fatal("a device pinned to A completed a handshake at B")
+		}
+		if _, out := b3.rec.counts(); out != 0 {
+			t.Fatalf("server B answered a device pinned to A (%d binary frames)", out)
 		}
 		// at B even if B's relay list named the device but B's Noise did not
 		b2 := startServer(t, base, token, []string{devHash})

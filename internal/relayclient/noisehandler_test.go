@@ -1,7 +1,10 @@
 package relayclient
 
 import (
+	"crypto/rand"
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/hotkhwan/aiagent/internal/relaycrypto"
@@ -156,8 +159,23 @@ func TestNoiseHandlerTamperedFrameClosesSession(t *testing.T) {
 func TestNoiseHandlerOversizeFrameCloses(t *testing.T) {
 	r := newHandlerRig(t)
 	r.open(t, 1)
-	if out, err := r.h.Serve(1, make([]byte, MaxFrame)); err == nil || out != nil {
-		t.Fatal("a 64 KiB frame is over the Noise limit and must close the session")
+	over := make([]byte, MaxFrame)
+	_, _ = rand.Read(over) // not zeros: it must be refused for its size, not for failing authentication
+	if out, err := r.h.Serve(1, over); !errors.Is(err, relaycrypto.ErrFrameTooLarge) || out != nil {
+		t.Fatalf("a 64 KiB frame is over the Noise limit: got %v", err)
+	}
+	if r.h.conns[1] != nil {
+		t.Fatal("the session must be gone after an oversize frame")
+	}
+}
+
+func TestNoiseHandlerRequestJSONIsCapped(t *testing.T) {
+	r := newHandlerRig(t)
+	s, _ := r.open(t, 1)
+	big := FrameRequest{"GET", "/snapshot", map[string]string{"X-Aiagent-Token": testToken, "X-Pad": strings.Repeat("a", maxRequestJSON)}}
+	resp, err := r.call(t, 1, s, big)
+	if err != nil || resp.Status != 400 {
+		t.Fatalf("an over-cap request with the right token: %d %v, want 400", resp.Status, err)
 	}
 }
 

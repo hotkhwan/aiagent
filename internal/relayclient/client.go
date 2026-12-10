@@ -390,10 +390,22 @@ func (s *session) open(id uint32) {
 	go s.worker(cctx, id, cs)
 }
 
-// drop forgets a connection; with notify it also tells the relay to close it.
-func (s *session) drop(id uint32, notify bool) {
+// drop forgets whatever connection holds id; with notify it also tells the
+// relay to close it. It is for the relay's own instructions (open, closed).
+func (s *session) drop(id uint32, notify bool) { s.dropConn(id, nil, notify) }
+
+// dropConn is drop for a worker or dispatcher that holds a specific
+// connection: if id has since been reused by a newer connection it does
+// nothing, so an old worker can never close its replacement (nor tell the
+// relay to). own nil means whatever is there.
+func (s *session) dropConn(id uint32, own *connState, notify bool) {
 	s.mu.Lock()
 	cs, ok := s.conns[id]
+	if ok && own != nil && cs != own {
+		s.mu.Unlock()
+		own.cancel()
+		return
+	}
 	delete(s.conns, id)
 	s.mu.Unlock()
 	if ok {
@@ -433,7 +445,7 @@ func (s *session) dispatch(id uint32, payload []byte) {
 	case cs.q <- append([]byte(nil), payload...):
 	default:
 		s.c.Logger.Printf("connection %d is too slow; closing it", id)
-		s.drop(id, true)
+		s.dropConn(id, cs, true)
 	}
 }
 
@@ -447,7 +459,7 @@ func (s *session) worker(ctx context.Context, id uint32, cs *connState) {
 			reply, err := s.c.Handler.Serve(id, p)
 			if err != nil || len(reply) > MaxFrame {
 				s.c.Logger.Printf("connection %d: handler failed or reply too large; closing it", id)
-				s.drop(id, true)
+				s.dropConn(id, cs, true)
 				return
 			}
 			if len(reply) == 0 {

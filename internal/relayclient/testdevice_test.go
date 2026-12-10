@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,9 +20,25 @@ import (
 type recorder struct {
 	mu     sync.Mutex
 	all    bytes.Buffer
-	binIn  int // binary messages read
-	binOut int // binary messages written
-	m1     [][]byte
+	binIn  int      // binary messages read
+	binOut int      // binary messages written
+	texts  [][]byte // every text (control) message, both directions
+	dials  int      // how many connections were opened through recordingDial
+}
+
+// noteMeta records what is not a message body: dial URL, headers, close and
+// read errors (they carry close reasons). Everything the relay could see.
+func (r *recorder) noteMeta(s string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.all.WriteString(s)
+	r.all.WriteByte(0)
+}
+
+func (r *recorder) dialCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.dials
 }
 
 func (r *recorder) note(in bool, t MsgType, b []byte) {
@@ -29,6 +46,9 @@ func (r *recorder) note(in bool, t MsgType, b []byte) {
 	defer r.mu.Unlock()
 	r.all.Write(b)
 	r.all.WriteByte(0)
+	if t == Text {
+		r.texts = append(r.texts, append([]byte(nil), b...))
+	}
 	if t == Binary {
 		if in {
 			r.binIn++
@@ -65,6 +85,8 @@ func (c recConn) Read(ctx context.Context) (MsgType, []byte, error) {
 	t, b, err := c.Conn.Read(ctx)
 	if err == nil {
 		c.rec.note(true, t, b)
+	} else if ctx.Err() == nil {
+		c.rec.noteMeta("read error: " + err.Error()) // carries the close status and reason
 	}
 	return t, b, err
 }
@@ -77,8 +99,16 @@ func (c recConn) Write(ctx context.Context, t MsgType, b []byte) error {
 // recordingDial is a DialFunc for Client that records everything it carries.
 func recordingDial(rec *recorder) DialFunc {
 	return func(ctx context.Context, url string, h http.Header) (Conn, error) {
+		rec.noteMeta("dial " + url)
+		for k, v := range h {
+			rec.noteMeta("header " + k + ": " + strings.Join(v, ","))
+		}
+		rec.mu.Lock()
+		rec.dials++
+		rec.mu.Unlock()
 		c, err := dialWebSocket(ctx, url, h)
 		if err != nil {
+			rec.noteMeta("dial error: " + err.Error())
 			return nil, err
 		}
 		return recConn{c, rec}, nil
@@ -100,8 +130,15 @@ const deviceTimeout = 10 * time.Second
 func dialDevice(base, sid string, dev *relaycrypto.Device, rec *recorder) (*testDevice, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), deviceTimeout)
 	defer cancel()
-	c, err := dialWebSocket(ctx, fmt.Sprintf("%s/v0/device/%s?device=%s", base, sid, dev.Hash()), nil)
+	url := fmt.Sprintf("%s/v0/device/%s?device=%s", base, sid, dev.Hash())
+	if rec != nil {
+		rec.noteMeta("dial " + url)
+	}
+	c, err := dialWebSocket(ctx, url, nil)
 	if err != nil {
+		if rec != nil {
+			rec.noteMeta("dial error: " + err.Error())
+		}
 		return nil, err
 	}
 	if rec != nil {
@@ -186,22 +223,6 @@ func (d *testDevice) sendRaw(frame []byte) (reply, error) {
 
 func (d *testDevice) close() { _ = d.conn.Close() }
 
-// expectNoReply reports an error if a binary message arrives before the
-// connection is closed (or the short wait ends).
-func (d *testDevice) expectNoReply(wait time.Duration) error {
-	ctx, cancel := context.WithTimeout(context.Background(), wait)
-	defer cancel()
-	for {
-		t, _, err := d.conn.Read(ctx)
-		if err != nil {
-			return nil // closed or quiet: no response
-		}
-		if t == Binary {
-			return errors.New("received a binary response, expected none")
-		}
-	}
-}
-
 func jsonMarshal(v any) ([]byte, error) { return json.Marshal(v) }
 
 // expectClosed requires the relay to close this connection within wait, with
@@ -221,4 +242,28 @@ func (d *testDevice) expectClosed(wait time.Duration) error {
 			return errors.New("received a binary response, expected none")
 		}
 	}
+}
+
+// onlyKnownControl fails if the relay carried a text message that is not one
+// of the control messages we know ("ping"/"pong", or JSON with a known op).
+func (r *recorder) onlyKnownControl() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, m := range r.texts {
+		if string(m) == "ping" || string(m) == "pong" {
+			continue
+		}
+		var c struct {
+			Op string `json:"op"`
+		}
+		if json.Unmarshal(m, &c) != nil {
+			return fmt.Errorf("unexpected non-JSON text message (%d bytes)", len(m))
+		}
+		switch c.Op {
+		case "allow", "open", "close", "closed", "noserver":
+		default:
+			return fmt.Errorf("unexpected control op %q", c.Op)
+		}
+	}
+	return nil
 }
