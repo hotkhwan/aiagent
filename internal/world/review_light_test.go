@@ -54,4 +54,24 @@ func TestReviewPagesGetMali(t *testing.T) {
 	if out := string(withReviewFrame([]byte(`<p>x</p>`))); !strings.Contains(out, "@font-face") {
 		t.Error("no head: no Mali")
 	}
+	// everything is Mali, forced, except code; controls inherit; no fake bold
+	for _, want := range []string{
+		"button,input,select,textarea,option{font:inherit}",
+		"font-family:'Mali',",
+		"!important",
+		":not(pre):not(code):not(kbd):not(samp)",
+		"font-synthesis:style",
+		"@font-face{font-family:'Mali';font-style:normal;font-weight:700",
+		"aiagent-verdict",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if !strings.Contains(out, "'aiagent-verdict'") && !strings.Contains(out, "aiagent-verdict") {
+		t.Error("the verdict buttons carry no class")
+	}
+	if strings.Contains(out, "font:700 15px system-ui") {
+		t.Error("the verdict buttons still use the system font inline")
+	}
 }
