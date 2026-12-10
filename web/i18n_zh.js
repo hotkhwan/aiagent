@@ -1541,7 +1541,21 @@ var ZH = {
   'Remote workspace (host · path)': 'Remote workspace (host · path)',
   'บันทึก remote': '保存 remote',
   'ว่างทั้งคู่ = ไม่มี · agent ของห้องต่อ ssh ไปทำงานเอง ด้วย key ของผู้ใช้ เซิร์ฟเวอร์ไม่ได้ต่อ ssh เอง': '两项都留空 = 不设置。房间的 agent 使用用户自己的密钥自行连接 ssh;服务器从不连接。',
-  'agent จะเปิดในโฟลเดอร์ของห้องบนเครื่องนี้ แล้วต่อ ssh ไปทำงานบนเครื่องนั้นเอง (ไม่มี git worktree)': 'agent 在本机的房间文件夹中启动,然后通过 ssh 在那台机器上工作(没有 git worktree)。'
+  'agent จะเปิดในโฟลเดอร์ของห้องบนเครื่องนี้ แล้วต่อ ssh ไปทำงานบนเครื่องนั้นเอง (ไม่มี git worktree)': 'agent 在本机的房间文件夹中启动,然后通过 ssh 在那台机器上工作(没有 git worktree)。',
+  'remote ที่ตั้งไว้: ': '已设置:',
+  'ครบ 10 รายการแล้ว': '已达 10 项上限',
+  'ซ้ำกับแถวก่อนหน้า (host และ path เดียวกัน)': '与上面某行的 host 和 path 相同',
+  'host ไม่ถูกต้อง: ใช้ A-Z a-z 0-9 . _ - ไม่เกิน 63 ตัว ขึ้นต้นด้วยตัวอักษรหรือตัวเลข': 'host 无效:使用 A-Z a-z 0-9 . _ -,最多 63 个字符,以字母或数字开头',
+  'path ไม่ถูกต้อง: ต้องขึ้นต้นด้วย / ใช้ A-Z a-z 0-9 . _ / @ + - ไม่เกิน 200 ตัว': 'path 无效:以 / 开头,使用 A-Z a-z 0-9 . _ / @ + -,最多 200 个字符',
+  'path ห้ามมี .. หรือ . หรือ //': 'path 不能包含 .. 或 . 或 //',
+  'label ใช้ได้เฉพาะ A-Z a-z 0-9 เว้นวรรค . _ - ไม่เกิน 40 ตัว': 'label 只能使用 A-Z a-z 0-9、空格 . _ -,最多 40 个字符',
+  'label (ไม่บังคับ)': 'label(可选)',
+  'ลบ remote นี้': '删除此 remote',
+  '+ เพิ่ม remote': '+ 添加 remote',
+  'บันทึก remotes': '保存 remotes',
+  'แก้แถวที่มีข้อความสีแดงก่อนบันทึก': '请先修正标红的行再保存',
+  'Remote workspaces (host · path · label)': 'Remote workspaces (host · path · label)',
+  'รายการว่าง = ไม่มี · agent ของห้องต่อ ssh ไปทำงานเอง ด้วย key ของผู้ใช้ เซิร์ฟเวอร์ไม่ได้ต่อ ssh เอง': '列表为空 = 不设置。房间的 agent 使用用户自己的密钥自行连接 ssh;服务器从不连接。'
 }
 
 // Fragments of a server message (Thai), replaced one by one; see SERVER_PARTS in i18n.js.
@@ -1620,5 +1634,13 @@ var ZH_PARTS = [
   ['remote workspace ใช้ git worktree ไม่ได้', 'remote workspace 不能使用 git worktree'],
   ['workspaceType ต้องเป็น local หรือ remote', 'workspaceType 必须是 local 或 remote'],
   ['workspaceType ต้องเป็นข้อความ', 'workspaceType 必须是文本'],
+  ['label ใช้ได้เฉพาะ A-Z a-z 0-9 เว้นวรรค . _ - ไม่เกิน 40 ตัว', 'label 只能使用 A-Z a-z 0-9、空格 . _ -,最多 40 个字符'],
+  ['remote workspace ได้ไม่เกิน 10 รายการต่อห้อง', '每个房间最多 10 个 remote workspace'],
+  ['รายการที่ ', '第 '],
+  [' ซ้ำกับรายการก่อนหน้า (host และ path เดียวกัน)', ' 项与前面的重复(host 和 path 相同)'],
+  ['ต้องส่ง {"entries":[{host,path,label?}]}', '请发送 {"entries":[{host,path,label?}]}'],
+  ['ไม่พบ remote workspace นี้ในห้อง', '房间中没有这个 remote workspace'],
+  ['index ต้องเป็นเลขลำดับตั้งแต่ 0', 'index 必须是从 0 开始的位置'],
+  ['ไม่มี remote workspace ลำดับนี้', '此位置没有 remote workspace'],
   ['ชื่อห้องไม่ถูกต้อง', '房间名无效']
 ]

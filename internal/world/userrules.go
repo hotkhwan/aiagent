@@ -98,8 +98,9 @@ type RuleRequest struct {
 type rulesFile struct {
 	Rules    map[string]Rules `json:"rules"`
 	Requests []RuleRequest    `json:"requests"`
-	// Remotes: each room's remote workspace, by room (remotews.go)
-	Remotes map[string]RemoteWorkspace `json:"remoteWorkspaces,omitempty"`
+	// Remotes: each room's remote workspaces, by room (remotews.go); a file
+	// of v1.32.8 holds one object per room, read as a list of one
+	Remotes map[string]remoteList `json:"remoteWorkspaces,omitempty"`
 }
 
 var (

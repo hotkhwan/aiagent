@@ -313,8 +313,10 @@ type Snapshot struct {
 	RoomWorkspaces []RoomWorkspace `json:"roomWorkspaces,omitempty"`
 	// RemoteWorkspace is the viewed room's remote workspace, when it has one;
 	// RoomRemotes is every room's, for an admin (remotews.go).
-	RemoteWorkspace *RemoteWorkspace           `json:"remoteWorkspace,omitempty"`
-	RoomRemotes     map[string]RemoteWorkspace `json:"roomRemotes,omitempty"`
+	// (the first entry, as v1.32.8 had it; RemoteWorkspaces is the list)
+	RemoteWorkspace  *RemoteWorkspace             `json:"remoteWorkspace,omitempty"`
+	RemoteWorkspaces []RemoteWorkspace            `json:"remoteWorkspaces,omitempty"`
+	RoomRemotes      map[string][]RemoteWorkspace `json:"roomRemotes,omitempty"`
 	// RuleRequests is how many rule change requests wait for an admin
 	// (userrules.go). Admins only.
 	RuleRequests int `json:"ruleRequests,omitempty"`
