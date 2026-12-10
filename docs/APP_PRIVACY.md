@@ -51,13 +51,13 @@ Google Firebase Cloud Messaging, which delivers through Apple Push Notification
 service on iPhone and iPad, and directly on Android. The relay stores, for each registration: the device's push
 token, the platform, and the server address. Your server then sends the relay,
 per notification: the registration handle, the kind (answer / instructions /
-review / finished), the session or page **name**, a short **text** (at most 80
+review / finished), the agent's **name** (the session's), a short **text** (at most 80
 characters), and its id. The text is the agent's question (never its answer
-options) or the chat's title; a review sends no text. The relay and Apple's or
+options) the chat's title, or a review page's title. The relay and Apple's or
 Google's push services also see that short text, which is shown on your lock
 screen. **Never your access token and never a full message or a page's
-contents** is sent. In the app, the "hide names" setting sends no name and no
-text. Notifications can be turned off in the phone's settings; removing a
+contents** is sent. In the app, the "Hide message content in notifications" setting sends no text (the
+agent's name and character still show; no title, question or summary leaves your server). Notifications can be turned off in the phone's settings; removing a
 profile withdraws its registration.
 
 ## Voice and pictures
