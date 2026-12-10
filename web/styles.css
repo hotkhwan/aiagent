@@ -76,7 +76,7 @@ code, pre, .mono { font-family: ui-monospace, 'IBM Plex Mono', monospace; font-s
 .host .hostName:empty { display: none }
 .verChip { flex: none; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums }
 .views { display: flex; gap: 4px; background: var(--sky3); padding: 3px; border-radius: 12px }
-.views button { border: 0; padding: 5px 12px; color: var(--muted) }
+.views button { position: relative; border: 0; padding: 5px 12px; color: var(--muted) }
 .views button.on { background: var(--sky); color: var(--ink) }
 .energy { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap }
 .pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 999px; background: var(--sky3); color: var(--muted); font-size: 13px }
@@ -1631,7 +1631,8 @@ body:fullscreen .banner { padding: 6px 18px; font-size: 13px }
 .s-verifying { --sc: var(--s-verifying) } .s-awaitingReview { --sc: var(--s-awaitingReview) } .s-completed { --sc: var(--s-completed) }
 .s-blocked { --sc: var(--s-blocked) } .s-failed { --sc: var(--s-failed) } .s-cancelled { --sc: var(--s-cancelled) }
 
-.navBadge { display: inline-block; min-width: 16px; margin-left: 5px; padding: 0 5px; border-radius: 999px; background: var(--s-awaitingReview); color: #fff; font-size: 11px; font-weight: 700; line-height: 16px; text-align: center; vertical-align: 1px }
+.navBadge { position: absolute; top: -5px; right: -4px; margin: 0; display: flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--s-awaitingReview); color: #fff; font: 700 11px/1 var(--font); font-variant-numeric: tabular-nums }
+.navBadge[hidden] { display: none }
 #pmBadge { background: var(--s-ready); color: #0E1324 }
 
 /* The PM and review pages carry their own side column. */
@@ -1835,8 +1836,6 @@ button.rtChip:hover { background: #1D2440 }
 #accountsDlg[open] > .spBody { flex: none; overflow: visible; max-height: none }
 #accountsDlg[open] > .spHead { position: sticky; top: 0; z-index: 1 }
 
-.asBar { display: flex; align-items: center; gap: 10px; padding: 6px 14px; border-radius: 999px; background: #FFC24D; color: #14182B }
-.asBar .ghost { color: #14182B; border-color: #14182B }
 #roomBody .polRow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
 #roomBody input[type=number] { width: 80px; padding: 6px 8px; border: 1px solid #3A3F5C; border-radius: 8px; background: #0B1020; color: #E6ECFF }
 
@@ -1933,16 +1932,9 @@ button.rtChip:hover { background: #1D2440 }
 
 /* ---------- a narrow header ---------- */
 .top .conn { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.asBar { min-width: 0 }
-.top .asBar { flex: 0 1 auto }
-.asBar b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.asBar span, .asBar button { white-space: nowrap; flex: none }
-@media (max-width: 1320px) { .asBar { padding: 2px 4px 2px 12px } }
-@media (max-width: 1100px) { .brand .brandName { display: none } .asBar span { display: none } }
+@media (max-width: 1100px) { .brand .brandName { display: none } }
 @media (max-width: 900px) {
   .top { flex-wrap: wrap }
-  .top .asBar { order: 9; flex: 1 0 100%; box-sizing: border-box }
-  .asBar button { margin-left: auto }
 }
 /* A phone has no room for the tabs and the buttons side by side: the tabs take
    a row of their own. The page is a fixed-height column, so it stays in view. */
@@ -2088,3 +2080,84 @@ dialog.screenPop.devicesDlg { width: min(460px, calc(100vw - 32px)); max-width: 
 .ruleReqs { list-style: none; padding: 0 }
 .ruleReqs li { border-top: 1px solid var(--line); padding: 8px 0 }
 .rulesCard textarea, .accCard textarea { width: 100%; box-sizing: border-box }
+
+/* ---------- web redesign v1.32: icon header, room chip, account menu ---------- */
+.iconSprite { position: absolute; width: 0; height: 0; overflow: hidden }
+.icAcc { fill: var(--ic2, #00DC82) }
+.icAccS { stroke: var(--ic2, #00DC82) }
+.ic { width: 18px; height: 18px; flex: none; vertical-align: -4px }
+.ic.sm { width: 16px; height: 16px }
+.top .ib { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; line-height: 0 }
+.top .ib .roleBadge { margin: 0; line-height: 1.35 }
+.top .ib.on { background: var(--sky3); color: var(--ink) }
+.top .ib .bellDot { top: 4px; right: 5px }
+.top .ib.acct .bellDot { top: 2px; right: 2px }
+.crumb { display: inline-flex; align-items: center; gap: 6px; max-width: 280px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px 1px 8px; font-size: 13px; color: var(--ink); background: var(--sky2); white-space: nowrap }
+.crumb[hidden] { display: none }
+.crumb .ic { width: 16px; height: 16px; color: var(--brand) }
+.crumb b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600 }
+.crumb small { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 13px }
+.crumb small:empty { display: none }
+.crumb small::before { content: '› ' }
+.crumb i { font-style: normal; color: var(--muted); font-size: 11px }
+.crumb.as { border-color: rgba(245, 184, 75, .6); color: var(--amber) }
+.crumb.as .ic { color: var(--amber) }
+.crumb .crumbAs { flex: none }
+.qPop.acctPop, .qPop.roomPop { padding: 10px 12px }
+.qPop .pgp { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 10px; background: var(--sky3); margin-bottom: 6px }
+.qPop .pgp .av { width: 30px; height: 30px; flex: none; border-radius: 50%; background: linear-gradient(135deg, #8D89D8, #5CC8F0); display: grid; place-items: center; color: #10131f; font-weight: 700 }
+.qPop .pgp small { display: block; color: var(--muted); font-size: 12px }
+.qPop .pgp .roleBadge { margin: 2px 0 0 }
+.qPop .mi { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border: 0; background: none; padding: 6px 8px; border-radius: 8px; color: var(--ink); font-size: 14px }
+.qPop .mi:hover { background: var(--sky3) }
+.qPop .mi .ic { color: var(--muted) }
+.qPop .mi .e { margin-left: auto; color: var(--muted); font-size: 12px }
+.qPop .mi .e.on { color: var(--brand) }
+.qPop .mi .ico { position: relative; display: inline-flex }
+.qPop .mi .ico .navBadge { top: -6px; right: -7px }
+.qPop .mi .roleBadge, .helpPop .roleBadge { margin: 0 0 0 auto }
+.qPop .sep { height: 1px; background: var(--line); margin: 4px 2px }
+.qPop .qHead { display: block; margin: 4px 8px 2px; font-size: 12px; color: var(--muted) }
+.qPop .ls-cur { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: 8px; background: none; color: var(--ink); font-size: 14px; text-align: left }
+.qPop .ls-cur:hover { background: var(--sky3) }
+.qPop .ls-cur .ic { color: var(--muted) }
+.qPop .ls-cur .cur { margin-left: auto; font-weight: 600 }
+.qPop .ls-cur .chev { font-style: normal; color: var(--muted); font-size: 12px }
+.qPop .ls-list { list-style: none; padding: 0; margin: 2px 0 0 26px; display: none }
+.qPop .ls.open .ls-list { display: block }
+.qPop .ls-list button { display: block; width: 100%; text-align: left; border: 0; background: none; border-radius: 8px; padding: 5px 10px; font-size: 14px; color: var(--ink) }
+.qPop .ls-list button:hover { background: var(--sky3) }
+.qPop .ls-list button.on { color: var(--brand); font-weight: 700 }
+.helpPop button.ghost { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 5px 8px }
+@media (max-width: 700px) {
+  .crumb { max-width: 44vw }
+  .top .ib .roleBadge { display: none }
+}
+
+/* ---------- the usage page (/guide) ---------- */
+.guidePage { height: auto; min-height: 100% }
+.guidePage .brand { display: inline-flex; align-items: center; color: inherit; text-decoration: none }
+.gv { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 24px; padding: 14px 20px; max-width: 1100px; width: 100%; margin: 0 auto }
+.gv .side { position: sticky; top: 8px; align-self: start }
+.gv .tocHead { font-size: 13px; color: var(--muted) }
+.gv h2 { color: var(--ink); font-size: 20px; margin: 0 0 6px }
+@media (max-width: 800px) { .gv { grid-template-columns: 1fr } .gv .side { position: static } }
+.gd h3 { display: flex; align-items: center; gap: 8px; font-size: 16px; margin: 18px 0 6px; color: #A8F0C8; scroll-margin-top: 12px }
+.gd h3 .ic { width: 18px; height: 18px }
+.gd p, .gd li { font-size: 14px; line-height: 1.65 }
+.gd p { margin: 0 0 6px }
+.gd ol, .gd ul { margin: 4px 0 6px 20px }
+.gd table { border-collapse: collapse; width: 100%; font-size: 13px; margin: 4px 0 6px }
+.gd th, .gd td { border-bottom: 1px solid var(--line); padding: 4px 6px; text-align: left; vertical-align: top }
+.gd th { color: var(--muted); font-weight: 600; width: 38% }
+.gd .toc { list-style: none; margin: 0; padding: 0 }
+.gd .toc li { padding: 2px 0; font-size: 13.5px }
+.gd .toc a { color: var(--ink); text-decoration: none; display: flex; gap: 8px; align-items: center }
+.gd .toc a:hover { color: #A8F0C8 }
+.gd .toc .ic { width: 16px; height: 16px; color: var(--muted) }
+.gd .src { font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); margin-top: 14px; padding-top: 6px }
+.gd .dl { margin-top: 16px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 10px; font-size: 13px; color: var(--muted) }
+.gd .dl a { color: var(--muted); display: inline-block; margin-right: 14px }
+.gd .dl .dlNote { margin: 4px 0 0; font-size: 12.5px }
+.gd .dl .dlErr { color: var(--rose) }
+.gd code { font-size: 12px; background: var(--sky3); border-radius: 4px; padding: 0 4px }

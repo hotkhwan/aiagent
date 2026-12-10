@@ -2,6 +2,14 @@
 // The Thai string is the key, as in i18n.js. A missing entry falls back to English, then to Thai.
 
 var JA = {
+  // v1.32 header, account menu and help
+  'ห้อง · workspace': 'ルーム · ワークスペース',
+  'วิธีใช้งาน': '使い方',
+  'มีเวอร์ชันใหม่ของ aiagent': 'aiagent の新しいバージョンがあります',
+  'บัญชี': 'アカウント',
+  'ห้อง admin': '管理者ルーム',
+  'ภาษา': '言語',
+  'ลงชื่อเข้าใช้ด้วยโทเคนนี้': 'このトークンでサインイン中',
   '🖥 พรีวิว': '🖥 プレビュー',
   'พรีวิว': 'プレビュー',
   'หน้าที่ agent ของห้องกำลังสร้าง': 'ルームのエージェントが作成中のページ',

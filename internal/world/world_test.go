@@ -2067,7 +2067,7 @@ func TestPageResponsesCarryNoTransform(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{"/", "/aiagent", "/aiagent/", "/aiagent/app.js", "/aiagent/i18n.js", "/aiagent/i18n_ja.js", "/aiagent/i18n_ru.js", "/aiagent/styles.css"} {
+	for _, p := range []string{"/", "/aiagent", "/aiagent/", "/aiagent/app.js", "/aiagent/i18n.js", "/aiagent/i18n_ja.js", "/aiagent/i18n_ru.js", "/aiagent/i18n_zh.js", "/guide", "/aiagent/guide", "/aiagent/guide.js", "/aiagent/styles.css"} {
 		resp, err := e.app.Test(httptest.NewRequest("GET", p, nil))
 		if err != nil {
 			t.Fatal(err)
