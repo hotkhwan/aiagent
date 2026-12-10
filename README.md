@@ -101,6 +101,13 @@ for Claude Code, Codex and Antigravity:
 
 ### Phone app (iOS + Android)
 
+<p align="center">
+  <img src="docs/assets/marketing/app-for-you.png" alt="Phone app, For you tab: work waiting for your decision, with a quota chip in the header" width="240">
+  <img src="docs/assets/marketing/app-dashboard.png" alt="Phone app, Dashboard tab: daily token chart and commands by channel" width="240">
+  <img src="docs/assets/marketing/app-review.png" alt="Phone app, Review tab: review pages waiting, each with a Review button" width="240">
+</p>
+<p align="center"><sub>Screens of the phone app with fictional sample data (the "Try with sample data" button in the app).</sub></p>
+
 - **Pairing** with device names, so you can tell which phone is which.
 - **Push with tiers.** `urgent` (answers, waiting), `normal` (reviews),
   `passive` (done). Items for one session within 2 minutes arrive as one push.
