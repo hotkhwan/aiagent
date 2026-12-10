@@ -72,3 +72,38 @@ deliver(window, { aiagentReviewAsk: true })`)
 		t.Fatalf("reports after an ask = %d, want %d", after, before+1)
 	}
 }
+
+// The chosen button, pressed again, cancels the choice: the section is
+// unjudged again (the host counts verdict "" as not judged), and the last
+// report to the host says so. Pressing the other button switches.
+func TestReviewFrameVerdictToggle(t *testing.T) {
+	bars, _ := barState(t, `
+body.kids[0].kids[0].on.click()
+body.kids[0].kids[0].on.click()
+body.kids[1].kids[1].on.click()
+body.kids[1].kids[0].on.click()`)
+	a, b := bars[0], bars[1]
+	if a["verdict"] != "" || a["okPressed"] != "false" || a["fixPressed"] != "false" || a["okOutline"] != "" {
+		t.Fatalf("ผ่าน pressed twice = %+v, want unjudged", a)
+	}
+	if b["verdict"] != "approve" || b["okPressed"] != "true" || b["fixPressed"] != "false" || b["fixOutline"] != "" {
+		t.Fatalf("ต้องแก้ไข then ผ่าน = %+v, want approve", b)
+	}
+}
+
+func TestReviewFrameCancelReportsUnjudged(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not on PATH")
+	}
+	src := `var TITLES = ["ข้อ A", "ข้อ B"];` + "\n" + frameDOM + reviewFrameScript + `
+body.kids[0].kids[1].on.click()
+body.kids[0].kids[1].on.click()
+console.log(JSON.stringify(posted[posted.length-1].items.map(function (i) { return i.verdict + '|' + i.note })))`
+	raw, err := exec.Command("node", "-e", src).CombinedOutput()
+	if err != nil {
+		t.Fatalf("node failed: %v\n%s", err, raw)
+	}
+	if got := strings.TrimSpace(string(raw)); got != `["|","|"]` {
+		t.Fatalf("last report = %s, want both unjudged with no note", got)
+	}
+}
