@@ -112,6 +112,9 @@ type Session struct {
 	Look string `json:"look,omitempty"`
 	// Prompt is a question on the agent's screen that the web can answer.
 	Prompt *Prompt `json:"prompt,omitempty"`
+	// LastError is the CLI's own failure on its terminal that the session has
+	// not answered since (quota, login, rate, network, model; clierror.go).
+	LastError *CLIError `json:"lastError,omitempty"`
 	// Protected marks an admin's session: users see that it exists, no more.
 	Protected bool `json:"protected,omitempty"`
 	// ReadOnly marks a teammate's session: its chat can be read, nothing else.
