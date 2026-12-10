@@ -2,7 +2,10 @@ package world
 
 import (
 	"bytes"
+	"encoding/base64"
+	"io/fs"
 	"regexp"
+	"sync"
 )
 
 // reviewFrameScript adds a verdict bar to every section of a review page (the
@@ -163,7 +166,7 @@ var darkQueryRE = regexp.MustCompile(`(?i)prefers-color-scheme\s*:\s*dark`)
 // it is light.
 func lightOnly(page []byte) []byte {
 	page = darkQueryRE.ReplaceAll(page, []byte("aiagent-light-only"))
-	meta := []byte(`<meta name="color-scheme" content="light"><style>:root{color-scheme:light}</style>`)
+	meta := append([]byte(`<meta name="color-scheme" content="light"><style>:root{color-scheme:light}</style>`), maliStyle()...)
 	lower := bytes.ToLower(page)
 	if i := bytes.Index(lower, []byte("<head>")); i >= 0 {
 		i += len("<head>")
@@ -171,6 +174,33 @@ func lightOnly(page []byte) []byte {
 	}
 	return append(meta, page...)
 }
+
+const (
+	maliThai  = "U+02D7,U+0303,U+0331,U+0E01-0E5B,U+200C-200D,U+25CC"
+	maliLatin = "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+)
+
+// maliStyle is the base style of every review page: the product's Mali font
+// (embedded as data: URLs, the only font source the frame's CSP allows) as the
+// default for text, headings and form controls. It sits before the agent's own
+// CSS, so a page that sets its own font still wins; code keeps the browser's
+// monospace because no rule here touches it. Built once.
+var maliStyle = sync.OnceValue(func() []byte {
+	var b bytes.Buffer
+	b.WriteString("<style id=\"aiagent-mali\">")
+	for _, w := range []string{"400", "600", "700"} {
+		for _, sub := range []struct{ name, rng string }{{"thai", maliThai}, {"latin", maliLatin}} {
+			f, err := fs.ReadFile(uiFS, "fonts/mali-"+w+"-"+sub.name+".woff2")
+			if err != nil {
+				continue
+			}
+			b.WriteString("@font-face{font-family:'Mali';font-style:normal;font-weight:" + w + ";font-display:swap;src:url(data:font/woff2;base64," +
+				base64.StdEncoding.EncodeToString(f) + ") format('woff2');unicode-range:" + sub.rng + "}")
+		}
+	}
+	b.WriteString("html{font-family:'Mali','IBM Plex Sans Thai','Noto Sans Thai',system-ui,sans-serif}button,input,select,textarea{font-family:inherit}</style>")
+	return b.Bytes()
+})
 
 // withReviewFrame returns the page, light only, with the verdict script before </body>.
 func withReviewFrame(page []byte) []byte {
