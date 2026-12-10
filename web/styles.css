@@ -872,7 +872,13 @@ iframe { color-scheme: light }
 .revReply[hidden] { display: none }
 .revItems { display: flex; flex-direction: column; gap: 8px }
 .revChecks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px }
-.revCheck { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; padding: 8px 10px; border-radius: 10px; background: var(--sky3); border-left: 4px solid var(--line) }
+.revCheck { padding: 0; border-radius: 10px; background: var(--sky3); border-left: 4px solid var(--line) }
+.revCheckBtn { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; width: 100%; padding: 8px 10px; border: 0; border-radius: 0 10px 10px 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer }
+.revCheckBtn:hover { background: rgba(255,255,255,.06) }
+.revCheckBtn:focus-visible { outline: 3px solid #5B9DFF; outline-offset: 2px }
+.revCheck.cur { box-shadow: 0 0 0 2px #5B9DFF }
+.revHere { font-weight: 700; color: #5B9DFF !important }
+.revHere[hidden] { display: none }
 .revCheck.approve { border-left-color: var(--brand) }
 .revCheck.revise { border-left-color: var(--amber) }
 .revCheck span { font-size: 13px; color: var(--muted) }
