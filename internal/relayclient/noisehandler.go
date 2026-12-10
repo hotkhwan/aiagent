@@ -1,6 +1,7 @@
 package relayclient
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
@@ -30,17 +31,23 @@ type NoiseHandler struct {
 
 	mu    sync.Mutex
 	conns map[uint32]*relaycrypto.Session
-	seen  map[[32]byte]struct{}
-	order [][32]byte
+	// pending marks a handshake in flight on a connection id. Closed removes
+	// the mark, so a handshake that finishes after Closed (or after the id was
+	// reused) finds its mark gone and installs nothing.
+	pending map[uint32]*struct{}
+	seen    map[[32]byte]struct{}
+	order   [][32]byte
 }
 
 // TestSnapshotBody is the fixed document served to a request with the right token.
 const TestSnapshotBody = `{"test":true,"relay":"noise-t1"}`
 
 const (
-	// maxSeenM1 bounds the replay memory (FIFO). A replayed message 1 older
-	// than this still cannot yield a response (the replayer lacks the device's
-	// ephemeral key); the memory only stops it from costing a session.
+	// maxSeenM1 bounds the replay memory (FIFO). Only messages that
+	// authenticated (an allowlisted device's static key) are kept, so junk
+	// cannot flush it. A replayed message 1 older than this still cannot yield
+	// a response (the replayer lacks the device's ephemeral key); the memory
+	// only stops it from costing a session.
 	maxSeenM1 = 4096
 	// maxRequestJSON bounds what is parsed after decryption.
 	maxRequestJSON = 8 * 1024
@@ -87,6 +94,7 @@ func (h *NoiseHandler) Serve(connID uint32, payload []byte) ([]byte, error) {
 
 func (h *NoiseHandler) handshake(connID uint32, msg1 []byte) ([]byte, error) {
 	sum := sha256.Sum256(msg1)
+	mark := new(struct{})
 	h.mu.Lock()
 	if _, dup := h.seen[sum]; dup {
 		h.mu.Unlock()
@@ -95,23 +103,45 @@ func (h *NoiseHandler) handshake(connID uint32, msg1 []byte) ([]byte, error) {
 	if h.seen == nil {
 		h.seen = map[[32]byte]struct{}{}
 	}
+	if h.pending == nil {
+		h.pending = map[uint32]*struct{}{}
+	}
+	// Reserve the hash now so two identical messages racing cannot both pass;
+	// it joins the bounded FIFO only if the handshake authenticates, so junk
+	// that fails can never push a real entry out.
 	h.seen[sum] = struct{}{}
+	h.pending[connID] = mark
+	h.mu.Unlock()
+
+	fail := func(err error) ([]byte, error) {
+		h.mu.Lock()
+		delete(h.seen, sum)
+		if h.pending[connID] == mark {
+			delete(h.pending, connID)
+		}
+		h.mu.Unlock()
+		return nil, err
+	}
+	msg2, sess, err := h.Server.AcceptReconnect(msg1)
+	if err != nil {
+		return fail(err)
+	}
+	h.mu.Lock()
+	if h.pending[connID] != mark { // closed (or id reused) while we were answering
+		h.mu.Unlock()
+		sess.Close()
+		return fail(errors.New("noise handler: connection closed during handshake"))
+	}
+	delete(h.pending, connID)
+	if h.conns == nil {
+		h.conns = map[uint32]*relaycrypto.Session{}
+	}
+	h.conns[connID] = sess
 	h.order = append(h.order, sum)
 	if len(h.order) > maxSeenM1 {
 		delete(h.seen, h.order[0])
 		h.order = h.order[1:]
 	}
-	h.mu.Unlock()
-
-	msg2, sess, err := h.Server.AcceptReconnect(msg1)
-	if err != nil {
-		return nil, err
-	}
-	h.mu.Lock()
-	if h.conns == nil {
-		h.conns = map[uint32]*relaycrypto.Session{}
-	}
-	h.conns[connID] = sess
 	h.mu.Unlock()
 	return msg2, nil
 }
@@ -121,14 +151,57 @@ func (h *NoiseHandler) Closed(connID uint32) {
 	h.mu.Lock()
 	sess := h.conns[connID]
 	delete(h.conns, connID)
+	delete(h.pending, connID)
 	h.mu.Unlock()
 	if sess != nil {
 		sess.Close()
 	}
 }
 
+// headerPairs reads a JSON object of string values and keeps every pair,
+// duplicates included (a map would silently keep one).
+type headerPairs []struct{ k, v string }
+
+func (p *headerPairs) UnmarshalJSON(b []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	t, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if t == nil { // null
+		return nil
+	}
+	if d, ok := t.(json.Delim); !ok || d != '{' {
+		return errors.New("headers: not an object")
+	}
+	for dec.More() {
+		kt, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		k, _ := kt.(string)
+		vt, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		v, ok := vt.(string)
+		if !ok {
+			return errors.New("headers: value is not a string")
+		}
+		*p = append(*p, struct{ k, v string }{k, v})
+	}
+	_, err = dec.Token()
+	return err
+}
+
+type wireRequest struct {
+	Method  string      `json:"method"`
+	Path    string      `json:"path"`
+	Headers headerPairs `json:"headers"`
+}
+
 func (h *NoiseHandler) respond(pt []byte) FrameResponse {
-	var req FrameRequest
+	var req wireRequest
 	if len(pt) > maxRequestJSON || json.Unmarshal(pt, &req) != nil {
 		return FrameResponse{Status: 400}
 	}
@@ -138,14 +211,18 @@ func (h *NoiseHandler) respond(pt []byte) FrameResponse {
 	if req.Method != "GET" {
 		return FrameResponse{Status: 405}
 	}
+	// Fail closed on ambiguity: the token header must appear exactly once
+	// (names compared case-insensitively), otherwise which value counts would
+	// depend on map order or parser choice.
 	var tok string
-	for k, v := range req.Headers {
-		if strings.EqualFold(k, "X-Aiagent-Token") {
-			tok = v
-			break
+	n := 0
+	for _, kv := range req.Headers {
+		if strings.EqualFold(kv.k, "X-Aiagent-Token") {
+			tok = kv.v
+			n++
 		}
 	}
-	if !tokenEqual(tok, h.Token) || h.Token == "" {
+	if n != 1 || h.Token == "" || !tokenEqual(tok, h.Token) {
 		return FrameResponse{Status: 401}
 	}
 	return FrameResponse{Status: 200, Body: json.RawMessage(TestSnapshotBody)}

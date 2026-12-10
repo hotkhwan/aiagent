@@ -17,8 +17,19 @@ test payloads only. AI-assisted work, not an independent cryptographic audit.
 - Any handshake or frame error returns an error: that one connection is closed (the client sends `close`
   to the Worker). Nothing logs keys, tokens or payloads. The handler imports no `internal/world`, no API,
   no files, no shell.
-- Replay memory: SHA-256 of every message 1 seen (4096, FIFO). A repeated M1 is refused before any
-  handshake work, so it creates no session and no reply.
+- Replay memory: SHA-256 of every message 1 that AUTHENTICATED (an allowlisted device's key), 4096 entries,
+  FIFO. A repeated M1 is refused before any handshake work, so it creates no session and no reply. A hash is
+  reserved while its handshake runs (two identical messages racing cannot both pass) and removed again if
+  the handshake fails, so junk first messages cannot flush real entries (review finding C4). Residual risk:
+  after 4096 successful handshakes of allowlisted devices an old M1 is forgotten; a replay of it costs the
+  server one handshake and returns an M2 that only the original device's ephemeral key can use, so no
+  second authenticated session arises. A restart forgets the memory too.
+- Lifecycle (review findings C1, C2): `Closed(connId)` also cancels a handshake still in flight on that id
+  (a per-handshake mark under the handler lock), so a late handshake never installs or overwrites a session.
+  In `client.go` a worker only drops its own connection (`dropConn` compares the `connState`), so a slow
+  old worker cannot close or tell the relay to close a newer connection that reused the id.
+- Token header (C3): the token header must appear exactly once (case-insensitive, duplicates inside the
+  JSON are kept by a pair parser); any duplicate gives 401.
 - `relayclient.ConnCloser` (optional Handler extension) lets the handler drop per-connection state when
   a connection ends, including when the whole relay connection drops (connIds are only valid inside one
   relay connection, so stale state must not survive a reconnect).
@@ -47,6 +58,9 @@ cd relay && npm ci                                  # once; provides wrangler 4.
 go test -race ./internal/relaycrypto ./internal/relayclient
 go test -race -run 'E2ENoise|NoiseHandler' -v ./internal/relayclient
 ```
+
+Set `AIAGENT_REQUIRE_WRANGLER=1` (CI) to turn every "no Worker" skip into a FAILURE; without it the test
+skips with a message so developer machines without node still run `go test ./...`.
 
 `TestE2ENoiseSnapshotThroughRelay` starts `relay/node_modules/.bin/wrangler dev --local` on a free
 127.0.0.1 port with temp persistence (`--persist-to`, `WRANGLER_SEND_METRICS=false`, no account token) and
@@ -89,8 +103,14 @@ opaque frames. It must not see the token, the path, the method or the body (the 
 | `NoiseHandler*` unit tests (no relay) | same cases at handler level incl. case-insensitive header, empty/prefix token, empty configured token, closed connection forgets session |
 | `TestConnCloserHearsClosedAndSessionEnd` | hook fires on `closed` and at relay session end |
 
-Mutation check done by hand: disabling the M1 replay memory fails the replay tests; the dedicated checks
-do detect it.
+Mutation checks done by hand (each went red, then the code was restored): replay memory disabled (replay
+tests); Worker `MAX_FRAME` guard in `relay/src/room.ts` removed (oversize e2e); `Session.Open` size guard
+removed (`TestNoiseHandlerOversizeFrameCloses`, now checks `ErrFrameTooLarge`); `maxRequestJSON` removed
+(`TestNoiseHandlerRequestJSONIsCapped`). The recorder now also keeps the dial URL, headers, read/close
+errors and every text message, and the test fails on an unknown control op.
+Review regression tests (from Codex): `noisehandler_review_test.go`.
+Not covered by a mutation-proof test: the serverId in the Noise prologue (a device pinned to another
+server also fails because the keys differ); it is covered at unit level by Codex's wrong-prologue test.
 
 ## Known gaps vs the plan (nothing here is production)
 
@@ -103,6 +123,15 @@ do detect it.
   a response: the replayer lacks the device ephemeral key, it can only cost one handshake).
 - Server identity in the test is generated in memory; `LoadOrCreateServerIdentity` is not exercised here.
 - Preview Worker run (owner), interop with Node/Dart clients (X1), rate-limit/DoS review (review pack 7).
+
+## Owner decisions needed (not decided here)
+
+| id | question | options | recommendation |
+|---|---|---|---|
+| A7 | `NoiseHandler.conns` has no cap of its own; it grows only if the relay never sends `closed`. The client already allows 16 open connections per relay session and now clears state on session end. | (a) leave as is; (b) add a handler cap equal to `maxOpenConns`; (c) idle timeout per connection | (a) for T1, (b) when the handler is wired in (A2), because it is one line and keeps the bound local |
+| A8 | Worker trust on first use: `serverKeyHash` is stored by whoever connects first for a serverId (`relay/src/room.ts:115`). Someone who knows a serverId can claim it first and lock the real server out (availability only; they cannot read traffic). serverId is derived from the server key, but is public once shared. | (a) accept for the preview Worker; (b) bind the first claim to a signature by the server's Ed25519 key (the relay challenge in relaycrypto already exists); (c) owner-issued claim token at deploy | (a) while G1 holds, (b) before any non-test use |
+| A9 | Metadata the relay sees: deviceHash in the URL, frame sizes (a 200 snapshot reply and a 401 differ in length), timing, connect times. No padding. | (a) accept and document in the privacy text; (b) pad frames to fixed buckets (e.g. 256 B / 1 KiB / 4 KiB); (c) pad only responses | (a) for T1 (test payload), decide (b) before real data (post-G1); either way the privacy text must say sizes are visible |
+| L1 | The per-IP connection limit (20/min) is real in the Worker but the local test raises it to 100000. | (a) keep; (b) add a vitest case for the limit with the real value (exists in `relay/test`) | (a) |
 
 G1 items still open: P1 review pack zero open High; owner signature; `--relay-noise` flag (default off)
 does not exist yet; no real customer data over the relay.
