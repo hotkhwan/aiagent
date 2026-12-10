@@ -3,6 +3,11 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.32.6 (2026-12-10)
+
+- fix(push): a review's push names the agent that filed the page (its session's display name) and carries the page's title as the text, as every other kind does; before, the title was the name, so the lock screen showed the title where the agent's name belongs. The tiers, levels and coalescing are unchanged.
+- fix(push): a phone registered as quiet (the app's switch, now "Hide message content in notifications") is sent no text, but still the agent's name (names are not secret, what was said is). Before, it was sent neither. The registration flag `quiet` is unchanged, so a phone that had "hide names" on keeps its content hidden. Needs the app's relay worker (`relay/` of aiagentMobile) redeployed so it also keeps the name for a quiet handle, and a new app build for the new label.
+
 ## v1.32.3 (2026-12-10)
 
 - fix(web,app): review pages are easier to read. The base style (still before the agent's CSS; only the Mali `font-family` is `!important`) sets 17px text at line-height 1.7, a 72ch centered column with 16px padding, a clear h1/h2/h3 hierarchy, readable links, quote bars, code chips, scrolling `pre`, and tables that scroll sideways (never widen the page) with tinted header and zebra rows.

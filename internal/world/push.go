@@ -10,14 +10,15 @@
 // item once to the relay, which turns it into a notification with fixed text.
 //
 // What leaves this machine per item: the handle, the kind, the session's or
-// review page's id, the character's look, the session's name or the review
-// page's title, and a short text (at most 80 characters): the agent's question
-// for an answer, the chat's title for a waiting or finished turn, nothing for a
-// review, the user's message for a rule-change request (admins only, v1.29.0;
+// review page's id, the character's look, the session's name (the agent's), and a short text (at most 80 characters): the agent's question
+// for an answer, the chat's title for a waiting or finished turn, the page's
+// title for a review (v1.32.6; its name is the agent that filed it), the user's message for a rule-change request (admins only, v1.29.0;
 // named by the user who sent it). A name, title or text can be one an agent wrote (a session renamed by
 // its agent, a review page's <title>, a question). The relay sees it, and
 // Apple's or Google's push service shows it on the lock screen. A phone that
-// registered as quiet ({"quiet": true}) is sent an empty name and an empty text.
+// registered as quiet ({"quiet": true}; the app's "Hide message content"
+// switch) is sent an empty text and still the agent's name: names are not
+// secret, what was said is (v1.32.6; before, it was sent neither).
 // Never a token, never a full message or a page's contents, never a question's
 // options.
 //
@@ -308,7 +309,9 @@ type pushDevice struct {
 	// an entry from before has neither and counts as a user's.
 	Admin bool   `json:"admin,omitempty"`
 	User  string `json:"user,omitempty"`
-	// Quiet: the phone hides agents' names; it is sent none.
+	// Quiet: the phone hides message content; it is sent no text (the
+	// agent's name is still sent). Called "names" before v1.32.6; the stored
+	// key and the registered flag are unchanged.
 	Quiet bool `json:"quiet,omitempty"`
 }
 
@@ -350,8 +353,10 @@ func digestHex(s string) string {
 func pushItems(snap Snapshot, reviews []Review) []PushItem {
 	var out []PushItem
 	looks := map[string]string{}
+	names := map[string]string{}
 	for _, ss := range snap.Sessions {
 		looks[ss.SessionID] = lookOf(ss)
+		names[ss.SessionID] = ss.DisplayName
 	}
 	for _, ss := range snap.Sessions {
 		if ss.Protected && ss.MessageBlocked != "" {
@@ -380,7 +385,9 @@ func pushItems(snap Snapshot, reviews []Review) []PushItem {
 			if look == "" && r.SessionID != "" {
 				look = webLook(r.SessionID)
 			}
-			out = append(out, PushItem{Kind: "review", Key: "r|" + r.ID, Name: r.Title, Ref: r.ID, Look: look})
+			// the name is the agent that filed the page (as for every other
+			// kind); the page's title is content, so it rides as the text
+			out = append(out, PushItem{Kind: "review", Key: "r|" + r.ID, Name: names[r.SessionID], Text: pushText(r.Title), Ref: r.ID, Look: look})
 		}
 	}
 	return out
@@ -703,8 +710,10 @@ func (s *Service) pushDevice(ctx context.Context, handle string, quiet bool, ite
 			continue
 		}
 		if quiet {
-			it.Name = "" // the key stays: the payload's shape does not change
-			it.Text = ""
+			// the person hides message content, not who is speaking: the
+			// agent's name and character stay; titles, questions and
+			// summaries (the text) never leave this machine
+			it.Text = "" // the key stays: the payload's shape does not change
 		}
 		status, err := s.sendPush(ctx, handle, it)
 		if status == http.StatusNotFound || status == http.StatusGone {
