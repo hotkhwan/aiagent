@@ -91,6 +91,13 @@ for Claude Code, Codex and Antigravity:
   teaches agents how to file one.
 - **Delegation.** One session can open another for a task, and the child folds
   under its parent so your list stays readable.
+- **Capabilities and verified hand-back.** Work goes to a session that can do it
+  (only Codex makes pictures), and files come back through a checked exchange
+  (sha256), not a path in text.
+- **Major work through a SOW.** Download the template in the PM view, send the
+  SOW to the PM, and it plans the sprints from it.
+- **`/done`** ends a job: `HANDOFF.md`, review, then the session is cleared when
+  it is at rest.
 
 ### Phone app (iOS + Android)
 
@@ -109,12 +116,16 @@ for Claude Code, Codex and Antigravity:
 
 ### Web
 
+- **An icon header** with a `room › workspace` chip (amber while an admin looks at
+  another room) and an account menu: who you are signed in as, AI accounts,
+  paired devices, rule change requests, phone pairing and the language.
+- **Help opens a usage page** (`/guide`) with the manuals and slides at its foot.
 - **A one-row session header** and a version chip beside the machine name.
 - **A quota pill** that warns, then goes away by itself. Quota is read from the
   CLI, never guessed.
 - **A tasks board**, a Dashboard, and a village that shows real session state.
 - **Pages reload after an upgrade**, so a tab left open does not run stale code.
-- Thai, English, Japanese and Russian.
+- Thai, English, Japanese, Russian and Chinese (beta).
 
 ### Ops
 

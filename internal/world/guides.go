@@ -40,3 +40,56 @@ func (s *Service) handleGuide(c fiber.Ctx) error {
 	c.Set("Cache-Control", "no-store")
 	return c.Send(b)
 }
+
+// The usage page is written in five languages (web/guide/<lang>.html, English
+// is the source). A language the guide does not have, or a value that is not a
+// language at all, gets English, never Thai.
+var guideLangs = map[string]bool{"en": true, "th": true, "ja": true, "ru": true, "zh": true}
+
+func guideLang(c fiber.Ctx) string {
+	if l := c.Query("lang"); guideLangs[l] {
+		return l
+	}
+	return "en"
+}
+
+// readGuide reads one language's file, falling back to English.
+func readGuide(prefix, lang string) ([]byte, error) {
+	b, err := fs.ReadFile(uiFS, "guide/"+prefix+lang+".html")
+	if err != nil && lang != "en" {
+		return fs.ReadFile(uiFS, "guide/"+prefix+"en.html")
+	}
+	return b, err
+}
+
+// guidePage serves the usage page, which opens from the Help menu. Like the
+// page itself it is open to anyone who can reach the service, and 404 while
+// the service is off.
+func (s *Service) guidePage(c fiber.Ctx) error {
+	if !s.Store.Enabled() {
+		return hidden(c)
+	}
+	b, err := readGuide("", guideLang(c))
+	if err != nil {
+		return hidden(c)
+	}
+	s.pageHeaders(c)
+	c.Set("Cache-Control", "no-cache, no-store, must-revalidate, no-transform")
+	c.Status(fiber.StatusOK).Type("html")
+	return c.Send(b)
+}
+
+// handleGuideAdmin is the admin part of the usage page, for the admin token
+// only: guide.js asks for it once /me says the role is admin.
+func (s *Service) handleGuideAdmin(c fiber.Ctx) error {
+	if identity(c).Role != RoleAdmin {
+		return hidden(c)
+	}
+	b, err := readGuide("admin.", guideLang(c))
+	if err != nil {
+		return hidden(c)
+	}
+	c.Set("Content-Type", "text/html; charset=utf-8")
+	c.Set("Cache-Control", "no-store")
+	return c.Send(b)
+}
