@@ -253,6 +253,7 @@ func (s *Service) StartRooms(ctx context.Context) {
 	if err := s.publishOwnAccounts(s.ownAccountRooms()); err != nil {
 		log.Printf("room own accounts: %v", err)
 	}
+	s.StartQuotaFeed(ctx)
 	s.StartRoomCaptures(ctx)
 	s.StartAdminList(ctx)
 	s.StartRootClaudeKeeper(ctx)

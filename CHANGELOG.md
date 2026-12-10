@@ -3,6 +3,12 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.32.1 (2026-12-10)
+
+- feat(token-budget): the world service writes `/run/aiagent-room/quota.json` (0644, atomic, every minute): per CLI (`claude`, `codex`, `agy`) the 5-hour and 7-day `usedPercent` and `resetsAt`, `observedAt`, and a `budget` block (`paceSevenDay`, `ahead`, `mode` = normal | careful | tight | stop; `unknown` when the reading is older than 30 minutes). Numbers only. One rule in `budgetMode` (`internal/world/quotafeed.go`).
+- feat(skills): new shipped default skill `token-budget` (17 default skills): what to do in each mode so the tokens last through both windows. `docs/CONTEXT_STANDARD.md` section 5b.
+- packaging (hand-install on existing hosts): the binary; `install-skills.sh`, then run `aiagent-room-share.service` once.
+
 ## v1.31.0 (2026-12-10)
 
 - packaging: new shipped default skill `ux-ui` (original text): checklists for one product on iOS, Android and web, covering what differs per platform and what stays identical, touch targets, text that grows in translation, states, feedback, accessibility, responsive web, and a 10-line pre-handoff check. Hand-install on existing hosts: run `install-skills.sh`.
