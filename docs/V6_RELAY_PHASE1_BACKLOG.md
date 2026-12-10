@@ -1,0 +1,101 @@
+# V6 relay phase 1: backlog, gates, review pack
+
+Plan: `V6_RELAY_PHASE1.md`. Date: 2026-12-10. Sizes: S under half a day, M 1-2
+days, L 3+ days of agent work (estimates, not measured). Repos: `aiagent` (Go
+server, Worker `relay/`, embedded web `web/`), `aiagentMobile` (Flutter).
+Reviewer column: Codex = workspace `wD1`, agy = workspace `agy` (both through
+`agcmd eng <task> <ws>`), PM = the PM session. All reviews are **AI-assisted
+review, not an independent cryptographic audit**.
+
+## 1. Slices, in dependency order
+
+| Id | Goal | Files / areas | Acceptance test | Reviewer | Size | Repo |
+|---|---|---|---|---|---|---|
+| T1 | **Thinnest end-to-end:** Go server <-> Go test device over the real Worker (`wrangler dev`, then the preview Worker), Noise IK with keys provisioned by the test, one framed `GET /snapshot`-like call that checks `X-Aiagent-Token` and returns a fixed test document. No pairing, no mux, test payload only. | new `internal/relayclient/noisehandler.go`, `internal/relayclient/e2e_noise_test.go`; reuse `internal/relaycrypto` | `TestE2ENoiseSnapshotThroughRelay`: wrong token gets 401 envelope, right token gets the document, relay-side capture of frames shows no plaintext; `go test -race ./internal/relayclient/` | Codex | M | aiagent |
+| V1 | Vectors v2: header AD, mux layouts, negative vectors, request/response and SSE transcripts, reproducible generator | `internal/relaycrypto/testdata/vectors.json`, `vectors_test.go` | `TestGenerateVectors -update` reproduces the file byte for byte in CI; `TestVectors` still green | Codex | S | aiagent |
+| A2 | Mux framing package with flow control, limits, error codes; frame type as AD of DATA | new `internal/relaymux/`, `internal/relaycrypto/session.go` | table tests for every limit in plan 4.3/4.5; `go test -fuzz` 60 s on the decoder finds no panic; vectors from V1 pass | Codex | M | aiagent |
+| A4 | Persisted device allowlist bound to device token and `deviceHash`; revoke ends sessions and tells the relay | `internal/relaycrypto/handshake.go`, `internal/world/devices.go` | restart test: paired device reconnects, revoked one does not; `TestRevokeOverRealWorker` (closes live session, next IK refused even if relay `allow` is stale) | Codex | M | aiagent |
+| A3 | Pairing over the relay: IKpsk2 with the existing ticket as psk, SAS confirm by owner, token minted by the redeem code path, one atomic ticket `take` shared with HTTP redeem | `internal/world/pair.go`, `internal/relaycrypto`, `internal/relayclient` | `TestPairOverRelayHappyPath`, `...WrongTicket`, `...TicketReusedViaHTTPThenRelay`, `...SASMismatch`, handshake caps (plan 4.2) | Codex then agy | L | aiagent |
+| A5 | HTTP bridge: in-process request to the same fiber handlers; relay route allowlist (`GET /me`, `/snapshot`, `/events`); token-to-device match; root admin token refused | new `internal/relayclient/bridge.go`, hook in `cmd/aiagent` flags (`--relay-noise`, default off) | parity test: every allowlisted route returns identical status and body over HTTP and bridge; `AIAGENT_RELAY_ROUTE` for a non-listed route; `AIAGENT_RELAY_DEVICE_MISMATCH` test; per `docs/SECURITY.md` review | Codex + agy | L | aiagent |
+| A6 | SSE over mux: `GET /events` stream, flow control, cancel, slow reader | `internal/relaymux`, bridge | `TestSSEStreamCancel`, `TestSlowSSEReaderStallsOnlyItsStream`, goroutine-leak check | Codex | M | aiagent |
+| A7 | Session lifetime (24 h / 2^20 frames / 512 MiB), error-code table, fail-closed paths | `internal/relaycrypto/session.go`, mux | test with lowered limits; every code in plan 4.5 reachable | Codex | S | aiagent |
+| R1 | Worker: decide `deviceHash` transport (query vs subprotocol vs first frame); prove no URL or payload logging; pair window only honored while a ticket is open | `relay/src/{index,room,proto}.ts`, `relay/test/` | new tests `no request URL reaches console`, `pair window closes when the server says so`; `cd relay && npm test` | agy | S | aiagent |
+| R2 | Tenant isolation and abuse tests in the DO: two serverIds cannot cross; device allowlisted at A refused at B; replayed `IK_M1` flood; handshake-garbage flood; slow-reader | `relay/test/isolation.test.ts` (new) | tests named in the review pack (section 4) pass | agy then Codex | M | aiagent |
+| R3 | Cost test with real HTTP-over-Noise traffic (snapshot polling, an SSE hour, idle) on the preview Worker; extends C05; read DO duration from the dashboard | `docs/` note + script under `scripts/` | dated numbers: requests, WS messages, DO duration per active server per day, pricing date; labelled test traffic | PM + Codex | S | aiagent |
+| V2 | Node harness that runs `vectors.json` against the web candidate (W-A or W-B) | `web/relay/vectors.test.mjs` (new) | all positive vectors reproduce, all negative rejected, in `node --test` | Codex | S | aiagent |
+| W1 | Web spike: W-A (Go WASM) vs W-B (noble + JS Noise): bundle size (gzip), vector pass, handshake against `wrangler dev` | `web/relay/` (new, not wired to the UI) | table in the PR: bytes gzip, vector result, live handshake pass/fail; decision recorded as an ADR in `docs/adr/` | agy + PM | M | aiagent |
+| W2 | Web client: pairing from `https://www.joinanny.com/pair#...` fragment (format from phase 0), IK reconnect, `GET /me`, `/snapshot` through the relay; key in IndexedDB wrapped by a non-extractable AES-GCM key; behind a "Relay (test)" switch | `web/app.js` or a module beside it, `internal/web` tests | browser test against `wrangler dev` + Go server: pair, load snapshot, revoke at server then next call fails; CSP/SRI notes; `check-frontend` screenshot | Codex + agy | L | aiagent |
+| W3 | Web SSE over relay with reconnect and cancel | web module | event arrives, cancel closes stream, 1013 triggers backoff | Codex | M | aiagent |
+| V3 | Dart VM harness for `vectors.json` with candidates M-A and M-C | `aiagentMobile/test/relay_vectors_test.dart` (new, test only) | same pass rule as V2; `flutter test` | Codex | S | aiagentMobile |
+| M1 | Flutter spike: choose M-A (Dart) vs M-C (gomobile); live handshake from the Dart VM or a host test against the Go server; decision as ADR | `aiagentMobile/tool/` or a scratch package, **no change to `lib/`** | table: vector result, license, size, build steps | agy + PM | M | aiagentMobile |
+| M2 | Flutter client: `http.BaseClient` over relay, pairing, IK, `GET /me`, `/snapshot`, SSE; behind a debug/test flag | `lib/` relay module, `AiagentApi` constructor injection (doc 41 section 6) | `flutter test`; integration run on a simulator and an Android emulator against the Go server | Codex + agy | L | aiagentMobile |
+| M3 | Key storage: Keychain/Keystore via `flutter_secure_storage`, biometric gate via `local_auth` | `lib/` | unit test with fake storage; manual stolen-phone checklist; revoke test | agy | M | aiagentMobile |
+| M4 | Export-compliance prep: list of questions for the owner (Info.plist `ITSAppUsesNonExemptEncryption`, App Store Connect questionnaire, Play questionnaire); no answers filed by us | `docs/` note | owner decision recorded | PM | S | aiagentMobile |
+| X1 | Interop matrix in CI: Go server vs Go, Node and Dart clients over `wrangler dev` | CI config, scripts | matrix green on a clean checkout | Codex | M | both |
+| P1 | Review pack run (section 4) on A2..A7, R1, R2, W2, M2; findings triaged, each fixed or accepted by the owner | `docs/` findings file per round | every finding has a failing test or a tool run; zero open High | Codex + agy | M | aiagent |
+| G1 | Gate review and owner signature (section 2) | `docs/` sign-off record | owner signature recorded in aiagent Review | PM + owner | S | aiagent |
+
+Order: T1 -> V1 -> A2 -> (A4, R1) -> A3 -> A5 -> A6 -> A7 -> R2 -> R3 -> (V2, W1) ->
+W2 -> W3 -> (V3, M1) -> M2 -> M3 -> M4 -> X1 -> P1 -> G1. Web (V2..W3) and Flutter
+(V3..M3) lanes can run in parallel after A5. Totals: S x 8, M x 11, L x 4 (23 slices).
+
+## 2. Gates
+
+| Gate | Rule | Lifted by |
+|---|---|---|
+| **G1** | **No real customer data over the relay.** Test payloads only (fixed snapshot fixtures, the owner's own non-sensitive test server). `--relay-noise` stays default off and the Worker stays a preview. | Review pack P1 passes with zero open High findings **and** the owner signs, knowing the review was AI-assisted and not an independent audit. |
+| G2 | No mutation (POST/PUT/DELETE, approvals, messages to agents) over the relay. | G1 plus an idempotency design, a second AI-assisted review of mutation routes, owner approval. |
+| G3 | No production Worker, no `joinanny.com/<customerId>` routing, no public statement that relay traffic is secure or audited. | Owner decision; wording must keep "AI-assisted review, not an independent audit". |
+| G4 | Any new iOS binary, see section 3. | Apple answers App Review and the owner says go. |
+
+## 3. Freeze constraint
+
+The iOS app is in App Review until Apple answers: **no new iOS binary, and no
+change to the login, paywall or demo Worker contract.** This plan changes none of
+those contracts. Slices by effect on the freeze:
+
+| Slice | Needs a new app build? | Waits for Apple? |
+|---|---|---|
+| T1, V1, A2-A7, R1-R3, V2, W1-W3, X1, P1, G1 | no (Go server, relay Worker, embedded web) | no |
+| V3, M1 | no (Dart VM tests and a spike outside `lib/`; build nothing shipped) | no |
+| M2 (relay client in the app) | **yes** | **yes** for iOS; develop on a branch, do not merge to the branch used for a release |
+| M3 (Keychain/Keystore storage) | **yes** | **yes** |
+| M4 (export questions) | the answer changes `Info.plist`, so it lands with M2 | **yes** |
+| Any Android build of M2/M3 | yes | assumption: Android internal test builds are allowed during the iOS freeze, but the same Flutter branch must not be released; **owner to confirm (decision D3)** |
+
+Server-side changes must keep the existing mobile API behaviour for current app
+versions (the relay path is additive and default off). A5's parity test is the
+guard.
+
+## 4. Review pack for Codex and agy
+
+Rules for every round: read-only on the repo unless the prompt says "write tests
+only under the named test file"; a finding counts only with a failing test, a
+command output or a file:line the PM can re-run; if the sandbox blocks localhost,
+say so, do not guess (doc 44 had that problem); label the report "AI-assisted
+review, not an independent cryptographic audit"; no deploys, no real credentials.
+Send with `agcmd eng "<prompt>" wD1` (Codex) or `agcmd eng "<prompt>" agy`.
+
+| # | Attack | Tool or test (reproducible) | Prompt (copy as is) |
+|---|---|---|---|
+| 1 | Handshake misuse: wrong prologue, psk placement, early data, non-empty M1, reuse of one device key for DH and signing, pairing without SAS | `go test -race ./internal/relaycrypto/ -run 'Pairing|SAS|Squatter|Early'`; new negative tests | "Read docs/V6_RELAY_PHASE1.md section 4 and internal/relaycrypto/*.go. Try to make a device join the allowlist without knowing the ticket, without the owner typing the SAS, or with a prologue/serverId from another server. For each attempt write a Go test in internal/relaycrypto/review_handshake_test.go, run `go test -race ./internal/relaycrypto/`, and report: attempt, test name, result, file:line. End with 'AI-assisted review, not an independent cryptographic audit'." |
+| 2 | Nonce reuse and counter handling: concurrent Seal, session clone, state reset after reconnect, failure not advancing the counter | `go test -race` stress test with 64 goroutines; `grep -n 'Encrypt\|Decrypt\|Rekey' internal/relaycrypto internal/relaymux` | "Audit how Session.Seal/Open and any new mux code use flynn/noise CipherState. Show whether two frames can ever be sealed with the same (key, nonce): concurrent callers, handshake reuse after reconnect, retry after error. Write a -race stress test and list every call site with file:line. Report only demonstrated or clearly argued issues, marked as such." |
+| 3 | Replay: replayed IK M1, replayed DATA, replay after reconnect, relay duplicating or reordering frames | `TestReplayedFirstIKMessage`, `TestReplayedFrameRejected` plus new relay-in-the-middle test harness that duplicates/reorders | "Build a test relay (in Go, in internal/relayclient/review_replay_test.go) that duplicates, drops, reorders and replays frames between a Noise server and device. Show which outcomes are rejected, which session closes, and what server work a replayed IK M1 causes. Quantify server cost per replayed M1 (allocations, ms)." |
+| 4 | Key confusion: serverId squatting, Ed25519/X25519 mix-up, device key presented for another server, domain separation of SAS/challenge/serverId labels | `TestSquatterWithOwnSigningKeyIsRejected`, `TestServerIDIsSelfCertifying`; vectors | "List every hash/signature label in internal/relaycrypto and check domain separation and unambiguous encoding. Try to make a signature or hash made for one purpose valid for another. Try to pair a device to server A using server B's keys. Write tests; report test names and results." |
+| 5 | Downgrade: change `ver`/`type`, force IK where IKpsk2 expected and the reverse, strip the confirm frame, send DATA before handshake | new table test in `internal/relaymux` / bridge | "Given the outer header in docs/V6_RELAY_PHASE1.md 4.1, write a table-driven test that sends every (ver, type) pair in every server state (no ticket, ticket open, allowlisted, revoked) and asserts the exact close code. Report any state in which application data is accepted before a verified handshake." |
+| 6 | Tenant isolation in the Durable Object | `relay/test/isolation.test.ts` (new) with `cd relay && npm test` | "In relay/, write vitest tests: (a) two serverIds, a device allowlisted at A cannot reach B; (b) a server key for A cannot replace B's server socket; (c) a pairing window at A does not admit devices at B; (d) connId from A never appears in B. Run `npm ci && npm test` if the sandbox allows, else say it did not run. Report per test: pass/fail and file:line of the code that enforces it." |
+| 7 | Rate limits | `relay/test/hardening.test.ts` patterns; new flood tests | "Attack the Worker and DO limits: handshake garbage flood, replayed IK M1 flood, 9th device, per-IP limiter missing or throwing, oversize control text. For each limit give the number, the test, and the worst-case work one attacker IP can force on the DO per minute." |
+| 8 | Cost abuse | numbers from R3; `scripts/` run on preview | "Using the measured numbers in docs for C05/R3 and Cloudflare's current pricing page (cite the date), compute the cost of an attacker who (a) holds 8 idle sockets for a month, (b) floods up to the budget in relay/src/room.ts, (c) pairs repeatedly. Say which numbers are measured and which are assumed. Do not run any load against a non-preview Worker." |
+| 9 | Metadata leakage | read `relay/src`, capture frames in a test | "List everything the relay and Cloudflare logs can learn: URL query (deviceHash), sizes, timing, connect times, close codes. Show with a test that no payload byte or token and no ticket reaches console.log or storage in the Worker. Propose wording for the privacy text; do not edit docs." |
+| 10 | Token layer: relay path gives no extra privilege | bridge parity test (A5) | "Compare every route in internal/world/devicegate.go deviceRoutes and userRoutes with the relay allowlist. Show a request that succeeds over the relay and fails over HTTP with the same token, or the reverse. Try the root admin token, a user token, a revoked device token and a token from a different device over the relay." |
+| 11 | Web and mobile client review | files from W2/M2 | "Review the browser/Flutter relay client for: key stored or logged in clear text, key sent to any origin, ticket in a URL sent to a server, missing CSP/SRI, a fallback to plain HTTP when the relay fails, a second Noise implementation passing vectors but failing live. Cite file:line." |
+
+Findings file per round: `docs/V6_RELAY_REVIEW_<round>.md` (written by the
+reviewer's PM, not by this plan). PM triage: Critical/High = fix before G1;
+Medium = fix or owner-accepted in writing; Low = log.
+
+## 5. Not verified by this plan
+
+Library facts in `V6_RELAY_PHASE1.md` section 5 (licenses, bundle sizes, package
+maintenance, export-compliance classification) were not checked against live
+registries; slices W1, M1 and M4 start with that check. Size estimates are guesses.
