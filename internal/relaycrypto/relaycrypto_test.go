@@ -631,3 +631,49 @@ func TestConcurrentTrafficAndRevoke(t *testing.T) {
 		t.Fatalf("after concurrent revoke: got %v, want ErrSessionClosed", err)
 	}
 }
+
+// AllowDevice is the pre-provisioned allowlist entry used by the relay T1
+// slice (no pairing). It must admit exactly the key given, refuse malformed
+// keys, and be undone by Revoke.
+func TestAllowDeviceProvisionsAllowlist(t *testing.T) {
+	id, err := GenerateServerIdentity(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(id, Options{})
+	devKey, _ := GenerateDeviceKey(nil)
+	otherKey, _ := GenerateDeviceKey(nil)
+
+	if _, err := srv.AllowDevice([]byte("short")); err == nil {
+		t.Fatal("a key that is not 32 bytes must be refused")
+	}
+	dh, err := srv.AllowDevice(devKey.Public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dh != DeviceHash(devKey.Public) || !srv.IsAllowed(dh) {
+		t.Fatal("device not on the allowlist after AllowDevice")
+	}
+
+	dev, _ := NewDevice(devKey, id.ServerID(), id.StaticPublic(), id.SigningPublic(), nil)
+	rc, m1, _ := dev.StartReconnect()
+	m2, sess, err := srv.AcceptReconnect(m1)
+	if err != nil {
+		t.Fatalf("provisioned device refused: %v", err)
+	}
+	if _, err := rc.Finish(m2); err != nil || sess == nil {
+		t.Fatalf("device finish: %v", err)
+	}
+
+	other, _ := NewDevice(otherKey, id.ServerID(), id.StaticPublic(), id.SigningPublic(), nil)
+	_, om1, _ := other.StartReconnect()
+	if _, _, err := srv.AcceptReconnect(om1); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("device that was never provisioned: got %v, want ErrNotAllowed", err)
+	}
+
+	srv.Revoke(dh)
+	_, m1b, _ := dev.StartReconnect()
+	if _, _, err := srv.AcceptReconnect(m1b); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("after Revoke: got %v, want ErrNotAllowed", err)
+	}
+}

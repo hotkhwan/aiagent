@@ -782,3 +782,43 @@ func waitFor(t *testing.T, cond func() bool) {
 	}
 	t.Fatal("condition not reached")
 }
+
+type closerHandler struct {
+	recHandler
+	cmu    sync.Mutex
+	closed []uint32
+}
+
+func (h *closerHandler) Closed(id uint32) {
+	h.cmu.Lock()
+	h.closed = append(h.closed, id)
+	h.cmu.Unlock()
+}
+func (h *closerHandler) closedIDs() []uint32 {
+	h.cmu.Lock()
+	defer h.cmu.Unlock()
+	return append([]uint32(nil), h.closed...)
+}
+
+// A handler that implements ConnCloser hears about every end of a relayed
+// connection: relay "closed", and the relay connection going away.
+func TestConnCloserHearsClosedAndSessionEnd(t *testing.T) {
+	fc := newFakeConn()
+	d, _ := fakeDialer(fc)
+	h := &closerHandler{}
+	c := newTestClient(t, d)
+	c.Handler = h
+	cancel, done := runBG(c)
+
+	fc.in <- ctl(`{"op":"open","conn":5,"device":"` + strings.Repeat("a", 64) + `"}`)
+	fc.in <- ctl(`{"op":"open","conn":6,"device":"` + strings.Repeat("b", 64) + `"}`)
+	fc.in <- ctl(`{"op":"closed","conn":5}`)
+	waitFor(t, func() bool { return len(h.closedIDs()) == 1 })
+	if got := h.closedIDs(); got[0] != 5 {
+		t.Fatalf("closed = %v, want [5]", got)
+	}
+	stop(t, cancel, done) // the relay connection ends: conn 6 is reported too
+	if got := h.closedIDs(); len(got) != 2 || got[1] != 6 {
+		t.Fatalf("closed = %v, want [5 6]", got)
+	}
+}
