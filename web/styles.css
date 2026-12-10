@@ -2164,3 +2164,26 @@ dialog.screenPop.devicesDlg { width: min(460px, calc(100vw - 32px)); max-width: 
 .gd .dl .dlNote { margin: 4px 0 0; font-size: 12.5px }
 .gd .dl .dlErr { color: var(--rose) }
 .gd code { font-size: 12px; background: var(--sky3); border-radius: 4px; padding: 0 4px }
+
+/* ---------- quota chips: one per CLI (v1.32.4) ---------- */
+.energy { gap: 6px; align-items: center }
+.qBadge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px 2px 6px; font-size: 12.5px }
+.qBadge .ic { width: 18px; height: 18px }
+.qBadge b { font-weight: 600 }
+.qBadge.normal { color: var(--muted) } .qBadge.normal .ic { color: var(--brand) }
+.qBadge.careful, .qBadge.careful .ic { color: var(--amber) }
+.qBadge.tight, .qBadge.tight .ic { color: var(--rose) }
+.qBadge.guarded .ic { color: var(--muted) }
+.qBadge.normal b { color: var(--ink) }
+.qInit { display: none }
+.qSum { display: none }
+.qSum.only { display: inline-flex }
+/* three chips take a row of the header: the machine name goes first */
+@media (max-width: 1600px) { .top .host { display: none } .qCli .qName { display: none } .qCli .qInit { display: inline } }
+/* quota chips narrow */
+@media (max-width: 700px) {
+  .qCli { display: none }
+  .qSum { display: inline-flex }
+  .qSum .qName { display: none }
+  .tokChip { display: none }
+}
