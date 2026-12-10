@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## Unreleased
+
+- feat(packaging): a release also ships `aiagent_<ver>_linux_amd64.deb`, `..._arm64.deb`, `..._amd64.rpm` and `..._arm64.rpm` (Ubuntu, Debian, CentOS, RHEL, Rocky, Alma, Fedora), built by `packaging/build-packages.sh` with nfpm pinned in `packaging/nfpm/go.mod` and `go.sum`. They install `/usr/bin/aiagent` and `agcmd`, the systemd unit templates and helpers, completions and docs; they start nothing, create no user and write nothing under `/etc`. They are listed in their own signed `SHA256SUMS.packages` (+ `.sig`); `SHA256SUMS` still lists only the archives, so an aiagent that is already installed keeps updating itself. `aiagent verify-release DIR` also checks the package list when it is there. `release.sh` gets `--no-packages` and `--build-only [--out DIR]`; `packaging/test-release-build.sh` and `packaging/test-packages.sh` test them. Windows runs the Linux build in WSL2 (docs/INSTALL.md); there is no Windows binary.
+
 ## v1.32.11 (2026-12-10)
 
 - fix(send): a slash command typed in the web or the app (`/done`) is verified against the CLI's command menu. Claude Code draws the menu in the rows above the input box, and one Enter runs the menu's selected row, so `/do` would have run `/done`; that is refused (box cleared, nothing sent) with its own message, as is a box that is not exactly the command (`/done/done`) after the menu has had time to redraw. The reads of the pane are kept as fixtures in `internal/world/testdata/slash`. The refusal messages are translated in the web (en, ja, ru, zh); the old "ไม่ครบหรือไม่ตรงกับที่ส่ง" message had no translation either.

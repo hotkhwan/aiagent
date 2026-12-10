@@ -119,6 +119,13 @@ func check(dir string) error {
 		}
 		fmt.Printf("ok %s/%s v%s\n", p[0], p[1], v.Version)
 	}
+	pkgs, err := release.VerifyPackages(dir, world.ReleasePublicKey())
+	if err != nil {
+		return err
+	}
+	for _, p := range pkgs {
+		fmt.Printf("ok package %s\n", p)
+	}
 	return nil
 }
 

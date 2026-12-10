@@ -135,7 +135,20 @@ for Claude Code, Codex and Antigravity:
 
 ## Quick start
 
-macOS or Linux, arm64 or amd64. Windows is not supported.
+macOS or Linux, arm64 or amd64. Windows runs the Linux build inside WSL2.
+Every download is on [GitHub Releases](https://github.com/hotkhwan/aiagent/releases/latest).
+
+| Platform | Download | Install |
+|---|---|---|
+| macOS (Apple silicon, Intel) | `aiagent_<ver>_darwin_arm64.tar.gz`, `..._darwin_amd64.tar.gz` | `sh install-release.sh` (below) |
+| Linux, any distro | `aiagent_<ver>_linux_amd64.tar.gz`, `..._linux_arm64.tar.gz` | `sh install-release.sh` (below) |
+| Ubuntu, Debian | `aiagent_<ver>_linux_amd64.deb`, `..._linux_arm64.deb` | `sudo apt install ./aiagent_<ver>_linux_amd64.deb` |
+| CentOS, RHEL, Rocky, Alma, Fedora | `aiagent_<ver>_linux_amd64.rpm`, `..._linux_arm64.rpm` | `sudo dnf install ./aiagent_<ver>_linux_amd64.rpm` |
+| Windows 10/11 | no Windows binary: use WSL2 | [Windows](docs/INSTALL.md#windows-through-wsl2) |
+
+The `.deb` and `.rpm` put the programs and the systemd unit templates in place and
+start nothing. Check any download with `aiagent verify-release DIR`; details in
+[docs/INSTALL.md](docs/INSTALL.md#download-and-verify-a-release).
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/hotkhwan/aiagent/main/packaging/install-release.sh
