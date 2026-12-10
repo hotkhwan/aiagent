@@ -20,6 +20,14 @@
 var LANG_KEY = 'aiagentLang'
 
 var EN = {
+  // v1.32 header, account menu and help
+  'ห้อง · workspace': 'Room · workspace',
+  'วิธีใช้งาน': 'How to use',
+  'มีเวอร์ชันใหม่ของ aiagent': 'A new aiagent version is available',
+  'บัญชี': 'Account',
+  'ห้อง admin': 'Admin room',
+  'ภาษา': 'Language',
+  'ลงชื่อเข้าใช้ด้วยโทเคนนี้': 'Signed in with this token',
   // a room's page
   '🖥 พรีวิว': '🖥 Preview',
   'พรีวิว': 'Preview',
@@ -1680,9 +1688,9 @@ var EN = {
   'ส่ง SOW ให้ PM': 'Send a SOW to the PM',
 }
 
-// English first; a Thai, Japanese or Russian browser gets its own language. A
+// English first; a Thai, Japanese, Russian or Chinese browser gets its own language. A
 // choice saved in this browser wins over the browser, so nobody is moved.
-var LANGS = ['en', 'th', 'ja', 'ru']
+var LANGS = ['en', 'th', 'ja', 'ru', 'zh']
 var LANG = 'en'
 var BROWSER_LANG = (navigator.language || '').split('-')[0].toLowerCase()
 if (LANGS.indexOf(BROWSER_LANG) >= 0) LANG = BROWSER_LANG
@@ -1694,18 +1702,19 @@ try {
 // ?lang= wins over the stored choice and replaces it, so a link can carry
 // the language to someone who has never opened the page. It is also the only
 // way to screenshot a given language without a browser you can script.
-var q = /[?&]lang=(en|th|ja|ru)\b/.exec(location.search)
+var q = /[?&]lang=(en|th|ja|ru|zh)\b/.exec(location.search)
 if (q) {
   LANG = q[1]
   try { localStorage.setItem(LANG_KEY, LANG) } catch (e) { /* see above */ }
 }
 
-// The Japanese and Russian tables live in i18n_ja.js and i18n_ru.js, loaded
+// The Japanese, Russian and Chinese tables live in i18n_ja.js, i18n_ru.js and i18n_zh.js, loaded
 // first. A missing file leaves the global undefined, so the page falls back
 // to English rather than breaking.
 function langTable (l) {
   if (l === 'ja' && typeof JA !== 'undefined') return JA
   if (l === 'ru' && typeof RU !== 'undefined') return RU
+  if (l === 'zh' && typeof ZH !== 'undefined') return ZH
   return EN
 }
 
@@ -1801,11 +1810,12 @@ var SERVER_PARTS = [
   ['ไม่มีห้องนี้', 'no such room'],
   ['บันทึกไม่สำเร็จ', 'could not save']
 ]
-// Japanese and Russian use their own fragments first and the English ones for
+// Japanese, Russian and Chinese use their own fragments first and the English ones for
 // anything they do not cover, so a message is never left half Thai.
 function serverParts (l) {
   if (l === 'ja' && typeof JA_PARTS !== 'undefined') return JA_PARTS.concat(SERVER_PARTS)
   if (l === 'ru' && typeof RU_PARTS !== 'undefined') return RU_PARTS.concat(SERVER_PARTS)
+  if (l === 'zh' && typeof ZH_PARTS !== 'undefined') return ZH_PARTS.concat(SERVER_PARTS)
   return SERVER_PARTS
 }
 function serverText (s) {

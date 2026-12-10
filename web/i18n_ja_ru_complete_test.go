@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// The Japanese and Russian tables are generated from translated JSON (machine
+// The Japanese, Russian and Chinese tables are generated from translated JSON (machine
 // translation, beta). A Thai text that the English table knows but they do not
 // would show in English on those pages with nothing saying so, so every key of
 // the English table must have an entry, and no translated value may carry Thai.
@@ -22,7 +22,7 @@ func TestJapaneseAndRussianCoverEveryEnglishKey(t *testing.T) {
 	thai := regexp.MustCompile(`[\x{0E00}-\x{0E7F}]`)
 	valRE := regexp.MustCompile(`(?m)^\s*'(?:[^'\\]|\\.)*':\s*'((?:[^'\\]|\\.)*)',?$`)
 
-	for _, lang := range []struct{ file, name string }{{"i18n_ja.js", "Japanese"}, {"i18n_ru.js", "Russian"}} {
+	for _, lang := range []struct{ file, name string }{{"i18n_ja.js", "Japanese"}, {"i18n_ru.js", "Russian"}, {"i18n_zh.js", "Chinese"}} {
 		src := readWebFile(t, lang.file)
 		have := map[string]bool{}
 		for _, m := range keyRE.FindAllStringSubmatch(src, -1) {

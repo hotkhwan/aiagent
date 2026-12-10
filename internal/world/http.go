@@ -3,6 +3,7 @@
 // Routes (mounted on this service's own listener, loopback by default):
 //
 //	GET  /aiagent                      the AI Agent World page (404 while disabled)
+//	GET  /guide, /aiagent/guide        the usage page (404 while disabled); its script is /aiagent/guide.js
 //	GET  /aiagent/api/snapshot         token
 //	GET  /aiagent/api/events           token or ?ticket= — server-sent events: what changed, never what it says (events.go)
 //	POST /aiagent/api/events/ticket    token — one-time ticket for browser EventSource (events.go)
@@ -521,6 +522,13 @@ func (s *Service) Mount(app *fiber.App) {
 	app.Get("/aiagent/i18n.js", s.asset("i18n.js", "js"))
 	app.Get("/aiagent/i18n_ja.js", s.asset("i18n_ja.js", "js"))
 	app.Get("/aiagent/i18n_ru.js", s.asset("i18n_ru.js", "js"))
+	app.Get("/aiagent/i18n_zh.js", s.asset("i18n_zh.js", "js"))
+	// The usage page opens from the Help menu, on its own, so it answers on
+	// both entry points like the page does; its script is the one thing it
+	// loads (the manuals at its foot need the browser's token).
+	app.Get("/guide", s.asset("guide.html", "html"))
+	app.Get("/aiagent/guide", s.asset("guide.html", "html"))
+	app.Get("/aiagent/guide.js", s.asset("guide.js", "js"))
 	app.Get("/aiagent/app.js", s.asset("app.js", "js"))
 	app.Get("/aiagent/styles.css", s.asset("styles.css", "css"))
 	// The manifest is what makes this installable to a home screen. It is not
