@@ -22,6 +22,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/hotkhwan/aiagent/internal/release"
 	"github.com/hotkhwan/aiagent/internal/world"
@@ -129,6 +130,18 @@ func check(dir string) error {
 	return nil
 }
 
+// checkSumsFile validates a list before it is signed with the parser that
+// matches it: SHA256SUMS (archives only, what installed clients accept) or
+// SHA256SUMS.packages (.deb and .rpm).
+func checkSumsFile(in string, sums []byte) error {
+	if filepath.Base(in) == release.PackageSumsFile {
+		_, err := release.ParsePackageSums(sums)
+		return err
+	}
+	_, err := release.ParseSums(sums)
+	return err
+}
+
 func sign(keyFile, in, out string) error {
 	if in == "" || out == "" {
 		return errors.New("-in and -out are required")
@@ -141,7 +154,7 @@ func sign(keyFile, in, out string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := release.ParseSums(sums); err != nil {
+	if err := checkSumsFile(in, sums); err != nil {
 		return err
 	}
 	sig := []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(k, sums)) + "\n")
