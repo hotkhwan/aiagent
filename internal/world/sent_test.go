@@ -401,13 +401,15 @@ func TestUnknownMessageCanBeCleared(t *testing.T) {
 	}
 }
 
-// Claude Code logs its queue, so a message with no evidence stays sending.
-func TestClaudeMessageWithNoEvidenceStaysSending(t *testing.T) {
+// Claude Code logs its queue, so a message with no evidence is settled by the
+// watchdog (sent_stuck.go) instead of staying sending for ever (owner,
+// 2026-12-11). This used to assert "sending" after two hours.
+func TestClaudeMessageWithNoEvidenceIsSettledNotSendingForever(t *testing.T) {
 	e, tok := sentEnv(t)
 	id := "m20261104-102000-0123456789ad"
 	typedSent(e, id, outboxSession, "ยังไม่เห็น", e.now)
 	e.svc.RefreshSent(context.Background(), e.now.Add(2*time.Hour))
-	if got := sentStatus(t, e, tok, id)["status"]; got != SentSending {
-		t.Fatalf("claude after 2 h: %v", got)
+	if got := sentStatus(t, e, tok, id)["status"]; got != SentUnknown {
+		t.Fatalf("claude after 2 h: %v, want unknown (the pane cannot be read here)", got)
 	}
 }
