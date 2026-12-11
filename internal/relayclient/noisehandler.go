@@ -6,10 +6,12 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 	"sync"
 
 	"github.com/hotkhwan/aiagent/internal/relaycrypto"
+	"github.com/hotkhwan/aiagent/internal/relaymux"
 )
 
 // NoiseHandler is the relay v1 slice T1 handler: it terminates the Noise IK
@@ -31,6 +33,9 @@ type NoiseHandler struct {
 	// CloseConn, when set, is called for every (id, gen) connection that RevokeDevice ended, so the
 	// relay closes the device's socket too (Client.CloseConn). It is called without any lock held.
 	CloseConn func(id, gen uint32)
+	// Bridge, when set (slice A5, flag --relay-noise), serves every request of an authenticated session
+	// through the mux layer and the HTTP bridge instead of the T1 test document.
+	Bridge *Bridge
 
 	mu sync.Mutex
 	// State is keyed by connection id AND the relay's generation, so a late
@@ -46,7 +51,10 @@ type NoiseHandler struct {
 	order   [][32]byte
 	// closedGen remembers recently closed (id, gen) pairs, gen >= 1 only (R5-1);
 	// closedRing is its FIFO order and closedNext the slot to overwrite next.
-	closedGen  map[connRef]struct{}
+	closedGen map[connRef]struct{}
+	// A5: the sender the client gave at OpenGen, and the mux of an authenticated connection (Bridge set).
+	senders    map[connRef]func([]byte) error
+	muxes      map[connRef]*muxState
 	closedRing []connRef
 	closedNext int
 }
@@ -109,9 +117,17 @@ func (h *NoiseHandler) ServeGen(connID, gen uint32, payload []byte) ([]byte, err
 	k := connRef{connID, gen}
 	h.mu.Lock()
 	sess := h.conns[k]
+	ms := h.muxes[k]
 	h.mu.Unlock()
 	if sess == nil {
 		return h.handshake(k, payload)
+	}
+	if ms != nil { // A5: the mux opens and seals its own frames; nothing is answered here
+		if !ms.tr.push(payload) {
+			h.ClosedGen(connID, gen)
+			return nil, errors.New("noise handler: mux queue full")
+		}
+		return nil, nil
 	}
 	pt, err := sess.Open(payload)
 	if err != nil {
@@ -210,6 +226,24 @@ func (h *NoiseHandler) handshake(k connRef, msg1 []byte) ([]byte, error) {
 		sess.Close()
 		return fail(errors.New("noise handler: device revoked during handshake"))
 	}
+	if h.Bridge != nil {
+		send := h.senders[k]
+		if send == nil {
+			h.mu.Unlock()
+			sess.Close()
+			return fail(errors.New("noise handler: no sender for this connection"))
+		}
+		ms, err := h.newMuxLocked(k, sess, send)
+		if err != nil {
+			h.mu.Unlock()
+			sess.Close()
+			return fail(err)
+		}
+		if h.muxes == nil {
+			h.muxes = map[connRef]*muxState{}
+		}
+		h.muxes[k] = ms
+	}
 	h.conns[k] = sess
 	h.order = append(h.order, sum)
 	if len(h.order) > maxSeenM1 {
@@ -227,6 +261,7 @@ func (h *NoiseHandler) handshake(k connRef, msg1 []byte) ([]byte, error) {
 func (h *NoiseHandler) RevokeDevice(deviceHash string) (bool, error) {
 	known, err := h.Server.RevokeDevice(deviceHash)
 	var ended []connRef
+	var muxes []*muxState
 	h.mu.Lock()
 	for k, sess := range h.conns {
 		if sess.DeviceHash() == deviceHash {
@@ -234,9 +269,17 @@ func (h *NoiseHandler) RevokeDevice(deviceHash string) (bool, error) {
 			delete(h.conns, k)
 			h.markClosedLocked(k)
 			sess.Close()
+			if ms := h.muxes[k]; ms != nil {
+				muxes = append(muxes, ms)
+				delete(h.muxes, k)
+			}
+			delete(h.senders, k)
 		}
 	}
 	h.mu.Unlock()
+	for _, ms := range muxes {
+		ms.conn.Close()
+	}
 	if h.CloseConn != nil {
 		for _, k := range ended {
 			h.CloseConn(k.id, k.gen)
@@ -250,12 +293,24 @@ func (h *NoiseHandler) RevokeDevice(deviceHash string) (bool, error) {
 // guarantee). The client uses ClosedGen instead.
 func (h *NoiseHandler) Closed(connID uint32) {
 	var gone []*relaycrypto.Session
+	var muxes []*muxState
 	h.mu.Lock()
 	for k, sess := range h.conns {
 		if k.id == connID {
 			gone = append(gone, sess)
 			delete(h.conns, k)
 			h.markClosedLocked(k)
+		}
+	}
+	for k, ms := range h.muxes {
+		if k.id == connID {
+			muxes = append(muxes, ms)
+			delete(h.muxes, k)
+		}
+	}
+	for k := range h.senders {
+		if k.id == connID {
+			delete(h.senders, k)
 		}
 	}
 	for k := range h.pending {
@@ -265,6 +320,9 @@ func (h *NoiseHandler) Closed(connID uint32) {
 		}
 	}
 	h.mu.Unlock()
+	for _, ms := range muxes {
+		ms.conn.Close()
+	}
 	for _, sess := range gone {
 		sess.Close()
 	}
@@ -276,10 +334,16 @@ func (h *NoiseHandler) ClosedGen(connID, gen uint32) {
 	k := connRef{connID, gen}
 	h.mu.Lock()
 	sess := h.conns[k]
+	ms := h.muxes[k]
 	delete(h.conns, k)
+	delete(h.muxes, k)
+	delete(h.senders, k)
 	delete(h.pending, k)
 	h.markClosedLocked(k)
 	h.mu.Unlock()
+	if ms != nil {
+		ms.conn.Close()
+	}
 	if sess != nil {
 		sess.Close()
 	}
@@ -359,4 +423,98 @@ func (h *NoiseHandler) respond(pt []byte) FrameResponse {
 func tokenEqual(got, want string) bool {
 	a, b := sha256.Sum256([]byte(got)), sha256.Sum256([]byte(want))
 	return subtle.ConstantTimeCompare(a[:], b[:]) == 1
+}
+
+// AsyncOpener is an optional Handler extension (slice A5): the client calls OpenGen when a relayed connection
+// opens, handing over send, which writes one payload to that connection (and fails once it is gone).
+type AsyncOpener interface {
+	OpenGen(id, gen uint32, send func(payload []byte) error)
+}
+
+// OpenGen implements AsyncOpener. Only a handler with a Bridge keeps the sender.
+func (h *NoiseHandler) OpenGen(id, gen uint32, send func([]byte) error) {
+	if h.Bridge == nil {
+		return
+	}
+	h.mu.Lock()
+	if h.senders == nil {
+		h.senders = map[connRef]func([]byte) error{}
+	}
+	h.senders[connRef{id, gen}] = send
+	h.mu.Unlock()
+}
+
+// muxState is the mux of one authenticated connection.
+type muxState struct {
+	conn *relaymux.Conn
+	tr   *muxTransport
+}
+
+// muxTransport carries the mux's messages for one relayed connection: Recv takes what ServeGen pushed, Send
+// writes to the relay through the client's sender.
+type muxTransport struct {
+	in   chan []byte
+	send func([]byte) error
+	done chan struct{}
+	once sync.Once
+}
+
+const muxInbox = 64
+
+func (t *muxTransport) push(m []byte) bool {
+	select {
+	case <-t.done:
+		return false
+	default:
+	}
+	select {
+	case t.in <- append([]byte(nil), m...):
+		return true
+	default:
+		return false
+	}
+}
+
+func (t *muxTransport) Send(m []byte) error {
+	select {
+	case <-t.done:
+		return io.ErrClosedPipe
+	default:
+	}
+	return t.send(m)
+}
+
+func (t *muxTransport) Recv() ([]byte, error) {
+	select {
+	case m := <-t.in:
+		return m, nil
+	case <-t.done:
+		return nil, io.EOF
+	}
+}
+
+func (t *muxTransport) Close() error { t.once.Do(func() { close(t.done) }); return nil }
+
+// newMuxLocked starts the mux for an authenticated session. When the mux ends by itself (a protocol error,
+// the device's close) the relay connection is closed too. h.mu is held.
+func (h *NoiseHandler) newMuxLocked(k connRef, sess *relaycrypto.Session, send func([]byte) error) (*muxState, error) {
+	tr := &muxTransport{in: make(chan []byte, muxInbox), send: send, done: make(chan struct{})}
+	conn, err := relaymux.NewConn(relaymux.RoleServer, tr, sess, relaymux.Options{Handler: h.Bridge.Handler(sess.DeviceHash())})
+	if err != nil {
+		return nil, err
+	}
+	ms := &muxState{conn: conn, tr: tr}
+	go func() {
+		<-conn.Done()
+		h.mu.Lock()
+		own := h.muxes[k] == ms
+		h.mu.Unlock()
+		if own {
+			h.ClosedGen(k.id, k.gen)
+			if h.CloseConn != nil {
+				h.CloseConn(k.id, k.gen)
+			}
+		}
+	}()
+	return ms, nil
 }
