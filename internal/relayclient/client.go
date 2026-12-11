@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -89,6 +90,20 @@ type Handler interface {
 // callbacks are skipped, with a log line, until some return).
 type ConnCloser interface {
 	Closed(connID uint32)
+}
+
+// GenerationHandler is an optional Handler extension for handlers that keep
+// per-connection state. The client calls ServeGen and ClosedGen instead of
+// Serve and Closed, passing the relay's generation of the connection (0 when
+// the relay sent none), so a Closed that finishes late for generation g can
+// only tear down state that belongs to generation g, never a replacement that
+// reused the connection id. A handler without it keeps the id-only Serve and
+// Closed, with the old guarantee: the client finishes (or abandons after
+// TeardownTimeout) the old teardown before a replacement is installed, so a
+// Closed that outlives the timeout may still act on the replacement.
+type GenerationHandler interface {
+	ServeGen(connID, gen uint32, payload []byte) (reply []byte, err error)
+	ClosedGen(connID, gen uint32)
 }
 
 // GenerationRequirer is an optional Handler extension. A handler that returns
@@ -173,8 +188,11 @@ func (c *Client) defaults() {
 	})
 }
 
-// HungCallbacks counts Closed callbacks that did not return within
-// TeardownTimeout (or before the session was cancelled), since the client started.
+// HungCallbacks counts Closed callbacks (one per connection, not per batch)
+// that had not returned when the client stopped waiting for them, because
+// TeardownTimeout passed or the session was cancelled, since the client
+// started. A callback that returns later is still counted: the number says how
+// many callbacks were ever abandoned, not how many are stuck now.
 func (c *Client) HungCallbacks() int64 { return c.hung.Load() }
 
 // backoff is exponential with jitter: uniform in [1 s, min(1 s * 2^attempt, 60 s)].
@@ -285,6 +303,9 @@ type connState struct {
 	gen    uint32 // 0: the relay sent none
 }
 
+// connRef names one relayed connection: the id plus the relay's generation.
+type connRef struct{ id, gen uint32 }
+
 type session struct {
 	c        *Client
 	conn     Conn
@@ -316,9 +337,9 @@ func (c *Client) session(ctx context.Context, u, key string) error {
 		s.wg.Wait()
 		// connection ids are only meaningful within one relay connection
 		s.mu.Lock()
-		ids := make([]uint32, 0, len(s.conns))
-		for id := range s.conns {
-			ids = append(ids, id)
+		ids := make([]connRef, 0, len(s.conns))
+		for id, cs := range s.conns {
+			ids = append(ids, connRef{id, cs.gen})
 		}
 		s.conns = map[uint32]*connState{}
 		s.mu.Unlock()
@@ -398,12 +419,23 @@ func (s *session) control(b []byte) {
 		return
 	}
 	var m struct {
-		Op   string  `json:"op"`
-		Conn *uint32 `json:"conn"`
-		Gen  uint32  `json:"gen"` // unknown fields are ignored; a missing one is 0
+		Op   string          `json:"op"`
+		Conn *uint32         `json:"conn"`
+		Gen  json.RawMessage `json:"gen"` // unknown fields are ignored
 	}
 	if json.Unmarshal(b, &m) != nil || m.Conn == nil {
 		return
+	}
+	// A missing gen is 0 ("the relay sent none"). One that is present must be
+	// an integer in 1..MaxUint32: null, 0, negative, fractional, string, huge
+	// and every other shape make the whole message ignored, never "absent".
+	var gen uint32
+	if m.Gen != nil {
+		g, err := strconv.ParseUint(string(m.Gen), 10, 32)
+		if err != nil || g == 0 {
+			return
+		}
+		gen = uint32(g)
 	}
 	strict := false
 	if r, ok := s.c.Handler.(GenerationRequirer); ok {
@@ -411,17 +443,17 @@ func (s *session) control(b []byte) {
 	}
 	switch m.Op {
 	case "open":
-		if strict && m.Gen == 0 {
+		if strict && gen == 0 {
 			s.c.Logger.Printf("connection %d: open without a generation refused (relay not updated?)", *m.Conn)
 			s.sendClose(*m.Conn, 0)
 			return
 		}
-		s.open(*m.Conn, m.Gen)
+		s.open(*m.Conn, gen)
 	case "closed":
-		if strict && m.Gen == 0 {
+		if strict && gen == 0 {
 			return
 		}
-		s.closedByRelay(*m.Conn, m.Gen)
+		s.closedByRelay(*m.Conn, gen)
 	}
 }
 
@@ -507,7 +539,7 @@ func (s *session) dropConn(id uint32, own *connState, notify bool) {
 		close(done)
 	}()
 	cs.cancel()
-	s.c.callClosed(s.ctx, []uint32{id})
+	s.c.callClosed(s.ctx, []connRef{{id, cs.gen}})
 	if notify {
 		s.sendClose(id, cs.gen)
 	}
@@ -517,24 +549,32 @@ func (s *session) dropConn(id uint32, own *connState, notify bool) {
 // them at most TeardownTimeout (and not past ctx). It never waits for a stuck
 // callback: that one is logged, counted and left running (it cannot be killed).
 // At most maxHungCallbacks callbacks run at once; the rest are skipped.
-func (c *Client) callClosed(ctx context.Context, ids []uint32) {
-	cc, ok := c.Handler.(ConnCloser)
-	if !ok || len(ids) == 0 {
+func (c *Client) callClosed(ctx context.Context, ids []connRef) {
+	cc, isCloser := c.Handler.(ConnCloser)
+	gh, isGen := c.Handler.(GenerationHandler)
+	if (!isCloser && !isGen) || len(ids) == 0 {
 		return
 	}
 	var wg sync.WaitGroup
+	var left atomic.Int64 // callbacks started and not yet returned
 	done := make(chan struct{})
 	for _, id := range ids {
 		if c.running.Add(1) > maxHungCallbacks {
 			c.running.Add(-1)
-			c.Logger.Printf("connection %d: %d Closed callbacks already stuck; skipping this one", id, maxHungCallbacks)
+			c.Logger.Printf("connection %d: %d Closed callbacks already stuck; skipping this one", id.id, maxHungCallbacks)
 			continue
 		}
 		wg.Add(1)
-		go func(id uint32) {
+		left.Add(1)
+		go func(id connRef) {
 			defer c.running.Add(-1)
 			defer wg.Done()
-			cc.Closed(id)
+			defer left.Add(-1)
+			if isGen {
+				gh.ClosedGen(id.id, id.gen)
+				return
+			}
+			cc.Closed(id.id)
 		}(id)
 	}
 	go func() { wg.Wait(); close(done) }()
@@ -543,10 +583,10 @@ func (c *Client) callClosed(ctx context.Context, ids []uint32) {
 	select {
 	case <-done:
 	case <-t.C:
-		c.hung.Add(1)
+		c.hung.Add(left.Load())
 		c.Logger.Printf("a Closed callback did not return within %s; continuing without it", c.TeardownTimeout)
 	case <-ctx.Done():
-		c.hung.Add(1)
+		c.hung.Add(left.Load())
 		c.Logger.Printf("session ended while a Closed callback was running; not waiting for it")
 	}
 }
@@ -585,7 +625,13 @@ func (s *session) worker(ctx context.Context, id uint32, cs *connState) {
 		case <-ctx.Done():
 			return
 		case p := <-cs.q:
-			reply, err := s.c.Handler.Serve(id, p)
+			var reply []byte
+			var err error
+			if gh, ok := s.c.Handler.(GenerationHandler); ok {
+				reply, err = gh.ServeGen(id, cs.gen, p)
+			} else {
+				reply, err = s.c.Handler.Serve(id, p)
+			}
 			if err != nil || len(reply) > MaxFrame {
 				s.c.Logger.Printf("connection %d: handler failed or reply too large; closing it", id)
 				s.dropConn(id, cs, true)

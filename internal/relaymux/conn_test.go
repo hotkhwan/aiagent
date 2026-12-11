@@ -934,20 +934,32 @@ func TestReceiveMemoryBoundDerivedFromLimits(t *testing.T) {
 		rp.send(Frame{Kind: KindPing, Body: []byte("12345678")})
 		rp.until(func(f Frame) bool { return f.Kind == KindPong })
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed {
-		t.Fatalf("session closed: %v", c.err)
-	}
+	// Read the state under the lock, then assert with it released: a failing
+	// assertion (t.Fatalf) must never run with, or unlock, the mutex.
 	var held, chunks int64
-	for _, s := range c.streams {
-		for _, ch := range s.chunks {
-			held += int64(len(ch))
-			chunks++
+	var closed bool
+	var closeErr error
+	var winOK = true
+	var badWin int64
+	func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		closed, closeErr = c.closed, c.err
+		for _, s := range c.streams {
+			for _, ch := range s.chunks {
+				held += int64(len(ch))
+				chunks++
+			}
+			if s.recvAvail < 0 || s.recvAvail > int64(lim.StreamWindow) {
+				winOK, badWin = false, s.recvAvail
+			}
 		}
-		if s.recvAvail < 0 || s.recvAvail > int64(lim.StreamWindow) {
-			t.Fatalf("stream window out of range: %d", s.recvAvail)
-		}
+	}()
+	if closed {
+		t.Fatalf("session closed: %v", closeErr)
+	}
+	if !winOK {
+		t.Fatalf("stream window out of range: %d", badWin)
 	}
 	bound := int64(lim.MaxStreams) * int64(lim.StreamWindow) // 8 x 64 KiB of unread payload per window, never more
 	if held > bound {
@@ -964,7 +976,6 @@ func TestReceiveMemoryBoundDerivedFromLimits(t *testing.T) {
 	if held <= int64(lim.ConnWindow) {
 		t.Fatalf("held %d bytes, expected more than the connection window %d (credit is on receipt)", held, lim.ConnWindow)
 	}
-	c.mu.Unlock()
 	// R3-5: both bounds are enforced, not merely observed. A further stream is
 	// refused (admission) and one byte past a full stream window ends the
 	// session (receive bound).
@@ -973,5 +984,4 @@ func TestReceiveMemoryBoundDerivedFromLimits(t *testing.T) {
 	rp.expectError(next, CodeLimit)
 	rp.send(dataF(1, false, []byte{1}))
 	rp.expectFatal(CodeFlow)
-	c.mu.Lock()
 }

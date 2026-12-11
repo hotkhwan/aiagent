@@ -81,7 +81,7 @@ func TestCloseDuringHandshakeNeverKeepsSession(t *testing.T) {
 			var replacement *relaycrypto.Session
 			if reuse {
 				r.open(t, 7)
-				replacement = r.h.conns[7]
+				replacement = r.h.conns[connRef{7, 0}]
 			}
 			release()
 			var got result
@@ -94,7 +94,7 @@ func TestCloseDuringHandshakeNeverKeepsSession(t *testing.T) {
 			if got.err == nil || len(got.out) != 0 {
 				t.Errorf("closed handshake returned %d-byte reply, err=%v", len(got.out), got.err)
 			}
-			if r.h.conns[7] != replacement {
+			if r.h.conns[connRef{7, 0}] != replacement {
 				t.Error("late handshake resurrected/overwrote connection state")
 			}
 			if replacement != nil {
@@ -136,7 +136,7 @@ func TestReplayMemorySurvivesJunkFlood(t *testing.T) {
 	if out, err := r.h.Serve(2, m1); err == nil || out != nil {
 		t.Fatal("cached replay answered")
 	}
-	if g.calls.Load() != before || r.h.conns[2] != nil {
+	if g.calls.Load() != before || r.h.conns[connRef{2, 0}] != nil {
 		t.Fatal("cached replay generated an ephemeral key or session")
 	}
 	// Four-byte invalid first messages must not occupy the replay memory.
@@ -174,7 +174,7 @@ func TestLifecycleReflectionFailureCloseAndReuse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := r.h.conns[1]
+	server := r.h.conns[connRef{1, 0}]
 	if out, err := r.h.Serve(1, reply); err == nil || out != nil {
 		t.Fatal("server reply reflected successfully")
 	}
@@ -219,7 +219,7 @@ func TestLifecycleAllowDeviceCopiesAndRevoke(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.open(t, 1)
-	server := r.h.conns[1]
+	server := r.h.conns[connRef{1, 0}]
 	if !r.srv.Revoke(dh) {
 		t.Fatal("device missing")
 	}
@@ -259,7 +259,7 @@ func TestLifecycleConcurrentDuplicateFrame(t *testing.T) {
 	if successes > 1 {
 		t.Fatal("same nonce accepted twice")
 	}
-	if r.h.conns[1] != nil {
+	if r.h.conns[connRef{1, 0}] != nil {
 		t.Fatal("duplicate did not close connection")
 	}
 }
