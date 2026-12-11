@@ -29,12 +29,15 @@ type NoiseHandler struct {
 	// Token is the value X-Aiagent-Token must carry.
 	Token string
 
-	mu    sync.Mutex
-	conns map[uint32]*relaycrypto.Session
-	// pending marks a handshake in flight on a connection id. Closed removes
+	mu sync.Mutex
+	// State is keyed by connection id AND the relay's generation, so a late
+	// ClosedGen for generation g only touches state of generation g, never a
+	// replacement that reused the id (generation 0 is the id-only legacy path).
+	conns map[connRef]*relaycrypto.Session
+	// pending marks a handshake in flight on a connection. Closed removes
 	// the mark, so a handshake that finishes after Closed (or after the id was
 	// reused) finds its mark gone and installs nothing.
-	pending map[uint32]uint64
+	pending map[connRef]uint64
 	gen     uint64 // last handshake generation issued
 	seen    map[[32]byte]struct{}
 	order   [][32]byte
@@ -87,32 +90,38 @@ type FrameResponse struct {
 
 // Serve implements Handler.
 func (h *NoiseHandler) Serve(connID uint32, payload []byte) ([]byte, error) {
+	return h.ServeGen(connID, 0, payload)
+}
+
+// ServeGen implements GenerationHandler.
+func (h *NoiseHandler) ServeGen(connID, gen uint32, payload []byte) ([]byte, error) {
+	k := connRef{connID, gen}
 	h.mu.Lock()
-	sess := h.conns[connID]
+	sess := h.conns[k]
 	h.mu.Unlock()
 	if sess == nil {
-		return h.handshake(connID, payload)
+		return h.handshake(k, payload)
 	}
 	pt, err := sess.Open(payload)
 	if err != nil {
-		h.Closed(connID)
+		h.ClosedGen(connID, gen)
 		return nil, err
 	}
 	resp := h.respond(pt)
 	b, err := json.Marshal(resp)
 	if err != nil {
-		h.Closed(connID)
+		h.ClosedGen(connID, gen)
 		return nil, err
 	}
 	frame, err := sess.Seal(b)
 	if err != nil {
-		h.Closed(connID)
+		h.ClosedGen(connID, gen)
 		return nil, err
 	}
 	return frame, nil
 }
 
-func (h *NoiseHandler) handshake(connID uint32, msg1 []byte) ([]byte, error) {
+func (h *NoiseHandler) handshake(k connRef, msg1 []byte) ([]byte, error) {
 	sum := sha256.Sum256(msg1)
 	h.mu.Lock()
 	mark := h.nextGenLocked()
@@ -124,20 +133,20 @@ func (h *NoiseHandler) handshake(connID uint32, msg1 []byte) ([]byte, error) {
 		h.seen = map[[32]byte]struct{}{}
 	}
 	if h.pending == nil {
-		h.pending = map[uint32]uint64{}
+		h.pending = map[connRef]uint64{}
 	}
 	// Reserve the hash now so two identical messages racing cannot both pass;
 	// it joins the bounded FIFO only if the handshake authenticates, so junk
 	// that fails can never push a real entry out.
 	h.seen[sum] = struct{}{}
-	h.pending[connID] = mark
+	h.pending[k] = mark
 	h.mu.Unlock()
 
 	fail := func(err error) ([]byte, error) {
 		h.mu.Lock()
 		delete(h.seen, sum)
-		if h.pending[connID] == mark {
-			delete(h.pending, connID)
+		if h.pending[k] == mark {
+			delete(h.pending, k)
 		}
 		h.mu.Unlock()
 		return nil, err
@@ -147,16 +156,16 @@ func (h *NoiseHandler) handshake(connID uint32, msg1 []byte) ([]byte, error) {
 		return fail(err)
 	}
 	h.mu.Lock()
-	if h.pending[connID] != mark { // closed (or id reused) while we were answering
+	if h.pending[k] != mark { // closed (or id reused) while we were answering
 		h.mu.Unlock()
 		sess.Close()
 		return fail(errors.New("noise handler: connection closed during handshake"))
 	}
-	delete(h.pending, connID)
+	delete(h.pending, k)
 	if h.conns == nil {
-		h.conns = map[uint32]*relaycrypto.Session{}
+		h.conns = map[connRef]*relaycrypto.Session{}
 	}
-	h.conns[connID] = sess
+	h.conns[k] = sess
 	h.order = append(h.order, sum)
 	if len(h.order) > maxSeenM1 {
 		delete(h.seen, h.order[0])
@@ -166,12 +175,37 @@ func (h *NoiseHandler) handshake(connID uint32, msg1 []byte) ([]byte, error) {
 	return msg2, nil
 }
 
-// Closed implements ConnCloser.
+// Closed implements ConnCloser for callers that know no generation: it ends
+// every connection with that id, whatever its generation (the old id-only
+// guarantee). The client uses ClosedGen instead.
 func (h *NoiseHandler) Closed(connID uint32) {
+	var gone []*relaycrypto.Session
 	h.mu.Lock()
-	sess := h.conns[connID]
-	delete(h.conns, connID)
-	delete(h.pending, connID)
+	for k, sess := range h.conns {
+		if k.id == connID {
+			gone = append(gone, sess)
+			delete(h.conns, k)
+		}
+	}
+	for k := range h.pending {
+		if k.id == connID {
+			delete(h.pending, k)
+		}
+	}
+	h.mu.Unlock()
+	for _, sess := range gone {
+		sess.Close()
+	}
+}
+
+// ClosedGen implements GenerationHandler: it ends only the connection of that
+// generation, so a Closed that runs late cannot end a replacement.
+func (h *NoiseHandler) ClosedGen(connID, gen uint32) {
+	k := connRef{connID, gen}
+	h.mu.Lock()
+	sess := h.conns[k]
+	delete(h.conns, k)
+	delete(h.pending, k)
 	h.mu.Unlock()
 	if sess != nil {
 		sess.Close()

@@ -97,12 +97,22 @@ type genDelayedCloser struct {
 	once             atomic.Bool
 }
 
-func (h *genDelayedCloser) Closed(id uint32) {
+// gate blocks the first call, whichever Closed variant makes it.
+func (h *genDelayedCloser) gate() {
 	if h.once.CompareAndSwap(false, true) {
 		close(h.entered)
 		<-h.release
 	}
+}
+
+func (h *genDelayedCloser) Closed(id uint32) {
+	h.gate()
 	h.NoiseHandler.Closed(id)
+}
+
+func (h *genDelayedCloser) ClosedGen(id, gen uint32) {
+	h.gate()
+	h.NoiseHandler.ClosedGen(id, gen)
 }
 func TestDropConnDelayedCloseCannotCloseReplacement(t *testing.T) {
 	r := newHandlerRig(t)
@@ -132,9 +142,9 @@ func TestDropConnDelayedCloseCannotCloseReplacement(t *testing.T) {
 	genWait(t, opened)
 	afterOpen := len(s.conn.(*fakeConn).written())
 	r.open(t, 7)
-	replacement := r.h.conns[7]
+	replacement := r.h.conns[connRef{7, 0}]
 	genWait(t, done)
-	if r.h.conns[7] != replacement {
+	if r.h.conns[connRef{7, 0}] != replacement {
 		t.Error("old drop callback removed replacement Noise session")
 	}
 	if _, err := replacement.Seal(nil); err != nil {
@@ -252,6 +262,13 @@ func (h *slowCloser) Closed(id uint32) {
 	defer h.inflight.Add(-1)
 	time.Sleep(200 * time.Microsecond)
 	h.NoiseHandler.Closed(id)
+}
+
+func (h *slowCloser) ClosedGen(id, gen uint32) {
+	h.inflight.Add(1)
+	defer h.inflight.Add(-1)
+	time.Sleep(200 * time.Microsecond)
+	h.NoiseHandler.ClosedGen(id, gen)
 }
 
 // R2-2: with a reused id, no teardown of the old connection may still be

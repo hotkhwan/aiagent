@@ -91,8 +91,8 @@ func (errHandler) Serve(uint32, []byte) ([]byte, error) { return nil, errors.New
 func TestCloseEchoesGenerationAndOmitsItWhenAbsent(t *testing.T) {
 	for _, tc := range []struct{ open, want string }{
 		{`{"op":"open","conn":9,"gen":5}`, `{"op":"close","conn":9,"gen":5}`},
-		{`{"op":"open","conn":9}`, `{"op":"close","conn":9}`},         // echo path against an older relay: as before
-		{`{"op":"open","conn":9,"gen":0}`, `{"op":"close","conn":9}`}, // 0 is reserved for absent
+		{`{"op":"open","conn":9}`, `{"op":"close","conn":9}`}, // echo path against an older relay: as before
+		// a present gen of 0 is not "absent": that message is ignored (TestControlGenerationValidation)
 	} {
 		fc := newFakeConn()
 		d, _ := fakeDialer(fc)
