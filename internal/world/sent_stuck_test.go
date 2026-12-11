@@ -222,3 +222,25 @@ func TestResendKeepsTheFailedEntryAndLinksTheNewOne(t *testing.T) {
 		t.Fatalf("old entry = %v, want failed and resentAs %s", got, newID)
 	}
 }
+
+// The shadow must not wait for the watchdog: the first tick that sees the
+// delivered twin starts it, so the chat never shows a second "Sending".
+func TestShadowEntrySettlesOnTheTickItsTwinStarts(t *testing.T) {
+	text := "ดูรูปนี้\n\nรูปแนบ 1: /home/dev/.local/state/aiagent/uploads/b1.png"
+	e, tok := sentEnv(t)
+	first, shadow := "m20261104-102000-0123456789ab", "m20261104-102003-0123456789ac"
+	typedSent(e, first, outboxSession, text, e.now)
+	typedSent(e, shadow, outboxSession, text, e.now.Add(3*time.Second))
+	appendLines(t, outboxTranscript(e), dequeuedLines("2026-11-04T10:20:04Z", strings.ReplaceAll(text, "\n", "\\n"))...)
+	screenIs(e, promptEmpty)
+	e.svc.RefreshSent(context.Background(), e.now.Add(10*time.Second))
+	if got := sentStatus(t, e, tok, first)["status"]; got != SentStarted {
+		t.Fatalf("first = %v", got)
+	}
+	if got := sentStatus(t, e, tok, shadow)["status"]; got != SentStarted {
+		t.Fatalf("shadow after 10 s = %v, want started", got)
+	}
+	if n := timesTyped(e, text); n != 0 {
+		t.Fatalf("typed %d times, want 0", n)
+	}
+}
