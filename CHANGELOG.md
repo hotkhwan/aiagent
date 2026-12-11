@@ -5,6 +5,7 @@ GitHub Releases retains binary archives for only the **5 most recent versions** 
 
 ## Unreleased
 
+- test(relay): slice V1 of the V6 relay, vectors v2 for the web (Node) and Dart harnesses (no behaviour change for any shipped path; nothing is wired into `cmd/aiagent`). `internal/relaycrypto/testdata/vectors.json` gains `version: 2` and a `v2` section: the DATA header `ver||type` as AEAD associated data, mux frame layouts, negative vectors (tampered tag, wrong AD, wrong frame type, truncated, oversize, replayed and reordered counter, flipped handshake bytes, wrong psk) and two transcripts (`GET /snapshot`, a three-event SSE stream). `Session.SealAD`/`OpenAD` bind the AD (`Seal`/`Open` are the empty-AD case). `TestGenerateVectors -update` rewrites the file byte for byte, `TestVectors` checks it. All keys are labelled TEST ONLY. See `docs/V6_VECTORS.md`.
 - feat(relay): slice T1 of the V6 relay, server and Worker side only (no app, pairing, login or paywall change; nothing is wired into `cmd/aiagent`). New `relayclient.NoiseHandler` ends a Noise IK handshake (keys provisioned, one allowlisted device) and serves one framed `GET /snapshot` that checks `X-Aiagent-Token` and returns a fixed test document. `relaycrypto.Server.AllowDevice` provisions an allowlist entry without pairing; `relayclient.ConnCloser` lets a handler drop per-connection state. Tested against the real Worker (`wrangler dev --local`) with negative tests; see `docs/V6_RELAY_T1_NOTES.md`.
 
 ## v1.32.12 (2026-12-10)

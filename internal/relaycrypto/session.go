@@ -45,8 +45,12 @@ func newSession(send, recv *noise.CipherState, h []byte, deviceHash string) *Ses
 	return &Session{send: send, recv: recv, handshakeHash: clone(h), deviceHash: deviceHash}
 }
 
-// Seal encrypts one frame.
-func (s *Session) Seal(plaintext []byte) ([]byte, error) {
+// Seal encrypts one frame with empty associated data.
+func (s *Session) Seal(plaintext []byte) ([]byte, error) { return s.SealAD(nil, plaintext) }
+
+// SealAD encrypts one frame and binds ad (for DATA frames: the outer header
+// ver||type) to the ciphertext. The receiver must pass the same ad to OpenAD.
+func (s *Session) SealAD(ad, plaintext []byte) ([]byte, error) {
 	if len(plaintext) > MaxPlaintextLen {
 		return nil, ErrFrameTooLarge
 	}
@@ -55,11 +59,15 @@ func (s *Session) Seal(plaintext []byte) ([]byte, error) {
 	if s.closed.Load() {
 		return nil, ErrSessionClosed
 	}
-	return s.send.Encrypt(nil, nil, plaintext)
+	return s.send.Encrypt(nil, ad, plaintext)
 }
 
-// Open authenticates and decrypts the next frame.
-func (s *Session) Open(frame []byte) ([]byte, error) {
+// Open authenticates and decrypts the next frame sent with empty associated data.
+func (s *Session) Open(frame []byte) ([]byte, error) { return s.OpenAD(nil, frame) }
+
+// OpenAD authenticates and decrypts the next frame against ad. A wrong ad
+// fails authentication and closes the session, like any other bad frame.
+func (s *Session) OpenAD(ad, frame []byte) ([]byte, error) {
 	s.recvMu.Lock()
 	defer s.recvMu.Unlock()
 	if s.closed.Load() {
@@ -69,7 +77,7 @@ func (s *Session) Open(frame []byte) ([]byte, error) {
 		s.Close()
 		return nil, ErrFrameTooLarge
 	}
-	pt, err := s.recv.Decrypt(nil, nil, frame)
+	pt, err := s.recv.Decrypt(nil, ad, frame)
 	if err != nil {
 		s.Close()
 		return nil, ErrFrameAuth
