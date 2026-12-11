@@ -49,6 +49,10 @@ type vectorFile struct {
 	PairConfirmPlaintext string          `json:"pairConfirmPlaintext"`
 	Pairing              handshakeVector `json:"pairing"`
 	Reconnect            handshakeVector `json:"reconnect"`
+	// Version 2 additions. The version 1 fields above are unchanged.
+	Version  int       `json:"version"`
+	TestOnly string    `json:"testOnly"`
+	V2       vectorsV2 `json:"v2"`
 }
 
 func fill(b byte) []byte { return bytes.Repeat([]byte{b}, 32) }
@@ -145,7 +149,7 @@ func buildVectors(t *testing.T) vectorFile {
 			"Noise per noiseprotocol.org rev 34; psk placement 2; empty handshake payloads; transport AD empty. " +
 			"sas = decimal(uint64_be(SHA-256(sasLabel || handshakeHash)[0:8]) mod 1000000), zero-padded to 6. " +
 			"serverId = lowercase(base32_nopad(SHA-256(serverIdLabel || serverStaticPublic || serverEd25519Public)))[0:26]; deviceHash = hex(SHA-256(deviceStaticPublic)). " +
-			"prologue = 'aiagent-relay-v1' || 0x00 || serverId. Regenerate: go test ./internal/relaycrypto -run TestVectors -update",
+			"prologue = 'aiagent-relay-v1' || 0x00 || serverId. Version 2 adds the section v2 (see docs/V6_VECTORS.md). Regenerate: go test ./internal/relaycrypto -run TestGenerateVectors -update; check: go test ./internal/relaycrypto -run TestVectors",
 		ServerStaticPrivate: hex.EncodeToString(sPriv), ServerStaticPublic: hex.EncodeToString(id.StaticPublic()),
 		ServerEd25519Seed: hex.EncodeToString(sSeed), ServerEd25519Public: hex.EncodeToString(id.SigningPublic()),
 		ServerID:            id.ServerID(),
@@ -154,6 +158,8 @@ func buildVectors(t *testing.T) vectorFile {
 		ServerIDLabel: hex.EncodeToString([]byte(serverIDLabel)),
 		SasLabel:      hex.EncodeToString([]byte(sasLabel)), PairConfirmPlaintext: hex.EncodeToString([]byte(pairConfirmLabel)),
 		Pairing: pairing, Reconnect: reconnectV,
+		Version: 2, TestOnly: testOnlyNotice,
+		V2: buildV2(t),
 	}
 }
 
@@ -184,26 +190,38 @@ func frames(t *testing.T, dev, srv *Session) []transportVector {
 	return out
 }
 
+// TestGenerateVectors rewrites testdata/vectors.json. It does nothing unless
+// -update is given, so a plain `go test ./...` never touches the file.
+func TestGenerateVectors(t *testing.T) {
+	if !*updateVectors {
+		t.Skip("run with -update to rewrite testdata/vectors.json")
+	}
+	got, err := json.MarshalIndent(buildVectors(t), "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = append(got, '\n')
+	if err := os.MkdirAll(filepath.Dir(vectorsPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(vectorsPath, got, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestVectors is the CI-style check: regenerating gives the stored bytes.
 func TestVectors(t *testing.T) {
 	got, err := json.MarshalIndent(buildVectors(t), "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}
 	got = append(got, '\n')
-	if *updateVectors {
-		if err := os.MkdirAll(filepath.Dir(vectorsPath), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(vectorsPath, got, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
 	want, err := os.ReadFile(vectorsPath)
 	if err != nil {
-		t.Fatalf("%v (run with -update to create)", err)
+		t.Fatalf("%v (run TestGenerateVectors with -update to create)", err)
 	}
 	if !bytes.Equal(got, want) {
-		t.Fatal("handshake output differs from testdata/vectors.json; an unintended change breaks Dart/JS interop")
+		t.Fatal("generator output differs from testdata/vectors.json; an unintended change breaks Dart/JS interop (regenerate with TestGenerateVectors -update only if the change is intended)")
 	}
 	// Determinism: a second run gives the same bytes.
 	again, _ := json.MarshalIndent(buildVectors(t), "", "  ")
