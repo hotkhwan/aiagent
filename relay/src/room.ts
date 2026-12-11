@@ -204,6 +204,7 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
       if (!c) return;
       if (c.op === 'allow') await this.ctx.storage.put('allow', c.devices);
       else if (c.op === 'pair') await this.ctx.storage.put('pairUntil', c.until);
+      else if (c.op === 'deny') await this.deny(ws, c.device);
       else {
         // With a gen only that generation closes; without one (echo clients) every socket on the id does.
         for (const d of this.ctx.getWebSockets(`c${c.conn}`)) {
@@ -222,6 +223,17 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
     const ta = attachmentOf(target);
     if (ta && !withinBudget(target, ta, 'down', f.payload.byteLength)) return;
     relayTo(target, f.payload, MAX_QUEUED);
+  }
+
+  /** A4: drop one device from the allow list, close its live sockets (1008), then tell the server it is done. */
+  private async deny(server: WebSocket, device: string) {
+    const allow = (await this.ctx.storage.get<string[]>('allow')) ?? [];
+    await this.ctx.storage.put('allow', allow.filter((h) => !ctEqualHex(h, device)));
+    for (const d of this.ctx.getWebSockets('device')) {
+      const da = attachmentOf(d);
+      if (da?.role === 'device' && ctEqualHex(da.device, device)) safeClose(d, 1008, 'revoked');
+    }
+    safeSend(server, JSON.stringify({ op: 'denied', device }));
   }
 
   async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
