@@ -114,6 +114,12 @@ type sentRecord struct {
 	Source string `json:"source,omitempty"`
 	// ReviewID: a review answer; cancelled while queued, the review opens again.
 	ReviewID string `json:"reviewId,omitempty"`
+	// Retries counts how often the service typed it again after nothing showed
+	// it arrived (sent_stuck.go); at most one.
+	Retries int `json:"retries,omitempty"`
+	// ResentAs is the id of the new message a person sent this one's text as,
+	// so a failed one that was sent again says so.
+	ResentAs string `json:"resentAs,omitempty"`
 	// ErrChecks and ErrDone bound how often the pane is read for a CLI error
 	// after the message started (clierror_track.go); CLIError is what it showed.
 	ErrChecks int       `json:"errChecks,omitempty"`
@@ -176,6 +182,8 @@ type SentMessage struct {
 	CanEdit   bool   `json:"canEdit"`
 	CanCancel bool   `json:"canCancel"`
 	Source    string `json:"source"`
+	// ResentAs: the failed message was sent again as this one.
+	ResentAs string `json:"resentAs,omitempty"`
 	// CLIError: the CLI took the message and answered with an error on its
 	// terminal (status failed); the app composes its text from kind and resetsAt.
 	CLIError *CLIError `json:"cliError,omitempty"`
@@ -404,7 +412,7 @@ func queuedState(r sentRecord, p *Pending, now time.Time) (status, errText strin
 	}
 	switch p.State {
 	case PendingWaiting:
-		return SentQueued, ""
+		return SentQueued, "รอ agent ว่างก่อน ระบบจะพิมพ์ให้เองเมื่อ agent พร้อมรับข้อความ"
 	case PendingSending:
 		return SentSending, ""
 	}
@@ -519,6 +527,23 @@ func (s *Service) RefreshSent(ctx context.Context, now time.Time) bool {
 	}
 	sort.SliceStable(order, func(a, b int) bool { return list[order[a]].SentAt.Before(list[order[b]].SentAt) })
 	changed := false
+	var retype []string
+	peeks := map[string]paneView{}
+	peek := func(sid string) func() paneView {
+		return func() paneView {
+			if pv, ok := peeks[sid]; ok {
+				return pv
+			}
+			read := s.cliPane
+			if read == nil {
+				read = s.defaultCLIPane
+			}
+			screen, ok := read(ctx, sid)
+			peeks[sid] = viewScreen(screen, ok)
+			return peeks[sid]
+		}
+	}
+	timeout := s.sendingTimeout()
 	for _, i := range order {
 		r := &list[i]
 		if !due(*r) {
@@ -534,12 +559,27 @@ func (s *Service) RefreshSent(ctx context.Context, now time.Time) bool {
 			}
 			continue
 		}
-		if advanceTyped(r, view(r.SessionID), taken[r.SessionID], now) {
+		v := view(r.SessionID)
+		if advanceTyped(r, v, taken[r.SessionID], now) {
 			changed = true
+			continue
+		}
+		if ch, again := stuckTyped(r, v, list, peek(r.SessionID), timeout, now); ch {
+			changed = true
+			if again {
+				retype = append(retype, r.ID)
+			}
 		}
 	}
 	if changed {
 		_ = s.saveSent(list)
+	}
+	if len(retype) > 0 {
+		// unlock while typing; the deferred Unlock runs at return, so release
+		// here and take it again for it
+		sentMu.Unlock()
+		s.retypeStuck(ctx, retype, now)
+		sentMu.Lock()
 	}
 	return changed
 }
@@ -585,7 +625,7 @@ func (s *Service) SentFor(sessionID string, who Identity) []SentMessage {
 			ID: r.ID, SessionID: r.SessionID, Text: r.Text, Status: r.Status, Position: pos[r.ID],
 			SentAt: r.SentAt, StatusAt: r.StatusAt, Error: r.Error, Mine: sentMine(who, r),
 			CanEdit: may && r.Status == SentQueued, CanCancel: may && (r.Status == SentQueued || r.Status == SentFailed || r.Status == SentUnknown),
-			Source: r.source(), CLIError: r.CLIError,
+			Source: r.source(), CLIError: r.CLIError, ResentAs: r.ResentAs,
 		})
 	}
 	return out
@@ -750,5 +790,24 @@ func (s *Service) handleSentCancel(c fiber.Ctx) error {
 			return fiber.Map{"sessionId": id, "messageId": mid}, err
 		}
 		return fiber.Map{"sessionId": id, "messageId": mid, "message": m}, nil
+	})
+}
+
+// markResent notes on a failed or unknown message that its text was sent again
+// as newID, so the old one stays on screen (a duplicate is then visible) but
+// offers no second Send again.
+func (s *Service) markResent(sessionID, oldID, newID string, who Identity) {
+	if !sentIDRE.MatchString(oldID) || newID == "" {
+		return
+	}
+	if r, err := s.sentOf(sessionID, oldID, who); err != nil || (r.Status != SentFailed && r.Status != SentUnknown) {
+		return
+	}
+	s.updateSent(oldID, func(r *sentRecord) bool {
+		if r.Status != SentFailed && r.Status != SentUnknown {
+			return false
+		}
+		r.ResentAs = newID
+		return true
 	})
 }

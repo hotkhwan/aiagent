@@ -3268,9 +3268,34 @@ function drawOutgoing () {
       h('div', { class: 'body plain' }, m.text),
       h('div', { class: 'sentRow' }, sentChip(m),
         m.status === 'failed' && m.error ? h('small', null, serverText(m.error)) : null,
-        retryable(m) && sess ? h('button', { type: 'button', class: 'ghost', onclick: () => resendSent(sess, m) }, tr('ส่งอีกครั้ง')) : null,
+        m.resentAs ? h('small', null, tr('ส่งซ้ำแล้ว — เก็บรายการนี้ไว้ให้ดูว่าซ้ำหรือไม่')) : null,
+        retryable(m) && sess && !m.resentAs ? h('button', { type: 'button', class: 'ghost', onclick: () => resendSent(sess, m) }, tr('ส่งอีกครั้ง')) : null,
         retryable(m) && m.canCancel ? h('button', { type: 'button', class: 'ghost', onclick: () => cancelSent(m, true) }, tr('ล้างรายการ')) : null)))
   }
+}
+// queuePreview is the one line the queue card shows for a message: its first
+// 80 characters without the attachment lines the composer appends, or, when
+// only pictures were sent, how many.
+function queuePreview (m) {
+  const text = String((m && m.text) || '')
+  const lines = text.split('\n')
+  const body = lines.filter(l => !/\/uploads\//.test(l)).join(' ').replace(/\s+/g, ' ').trim()
+  const pics = (text.match(uploadRef) || []).length
+  const chars = Array.from(body)
+  if (chars.length) return chars.length > 80 ? chars.slice(0, 80).join('') + '…' : body
+  if (pics) return '🖼 ' + pics + tr(' รูป')
+  return text.trim() ? tr('ดูไฟล์ที่แนบ') : ''
+}
+// queueBarParts is what the queue card holds: the head, and the list when it
+// is open. Never a null: replaceChildren turns one into the text "null", which
+// the card showed for hours under "Queue: 1 message(s)" (owner, 2026-12-11).
+function queueBarParts (list, open) {
+  const prev = queuePreview(list[0])
+  const parts = [h('button', { type: 'button', class: 'ghost queueHead', 'aria-expanded': String(!!open), onclick: () => { st.queueOpen = !st.queueOpen; drawQueueBar() } },
+    '🕓 ' + tr('คิว ') + list.length + tr(' ข้อความ'),
+    prev ? h('span', { class: 'qPrev' }, ' · ' + prev) : null)]
+  if (open) parts.push(h('ol', { class: 'queueList' }, list.map(queueItem)))
+  return parts
 }
 // drawQueueBar is the "คิว N ข้อความ" bar above the composer; it opens the
 // list where a queued message can be edited or cancelled.
@@ -3279,10 +3304,7 @@ function drawQueueBar () {
   if (!bar || !st.sel) return
   const list = sentOf(st.sel.id).filter(m => ['queued', 'sending', 'delivered'].includes(m.status))
   if (!list.length) { st.queueOpen = false; bar.replaceChildren(); return }
-  bar.replaceChildren(
-    h('button', { type: 'button', class: 'ghost queueHead', 'aria-expanded': String(!!st.queueOpen), onclick: () => { st.queueOpen = !st.queueOpen; drawQueueBar() } },
-      '🕓 ' + tr('คิว ') + list.length + tr(' ข้อความ')),
-    st.queueOpen ? h('ol', { class: 'queueList' }, list.map(queueItem)) : null)
+  bar.replaceChildren(...queueBarParts(list, st.queueOpen))
 }
 function sentPath (m) { return '/sessions/' + encodeURIComponent(m.sessionId) + '/sent/' + encodeURIComponent(m.id) }
 function queueItem (m) {
@@ -3308,12 +3330,12 @@ async function cancelSent (m, quiet) {
   await act(sentPath(m) + '/cancel', {}, () => tr('ยกเลิกข้อความแล้ว'))
   loadSent()
 }
-// resendSent sends a failed message's text again as a new message, then
-// clears the failed one so it is not shown twice.
+// resendSent sends a failed message's text again as a NEW message. The failed
+// one stays (the server marks it sent again), so a duplicate is visible; it
+// is cleared by hand.
 async function resendSent (sess, m) {
   await onceFor('resend:' + m.id, async () => {
-    const ok = await act('/sessions/' + encodeURIComponent(sess.sessionId) + '/message', { message: m.text, sendId: newSendId(), resend: true }, () => tr('ส่งอีกครั้งแล้ว'))
-    if (ok && m.canCancel) await api(sentPath(m) + '/cancel', { method: 'POST', body: {} }).catch(() => {})
+    await act('/sessions/' + encodeURIComponent(sess.sessionId) + '/message', { message: m.text, sendId: newSendId(), resend: true, resendOf: m.id }, () => tr('ส่งอีกครั้งแล้ว'))
     loadSent()
   })
 }
