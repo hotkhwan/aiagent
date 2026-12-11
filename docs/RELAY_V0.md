@@ -46,6 +46,7 @@ waits for it. The echo handler never blocks.
 | `--relay-url` | `wss://host` (or `ws://127.0.0.1` / `ws://localhost` for tests). Empty = relay off. See "URL rules" below. |
 | `--relay-server-id` | 26 characters of `[a-z2-7]`; required with `--relay-url`. |
 | `--relay-echo` | Echo every relayed payload back (test only). |
+| `--relay-noise` | Relay v1, slice A5: serve `GET /me`, `/snapshot`, `/events` over Noise through the HTTP bridge (also `AIAGENT_RELAY_NOISE=1`). Default OFF; test payloads only until gate G1; see `docs/V6_RELAY_A5_NOTES.md`. |
 
 Invalid values stop start-up with a clear message.
 

@@ -199,6 +199,7 @@ func serve(args []string) {
 	relayURL := fs.String("relay-url", "", "relay v0 prototype: wss:// URL of the relay (off when empty; test payloads only, not end-to-end encrypted; docs/RELAY_V0.md)")
 	relayID := fs.String("relay-server-id", "", "relay v0: this server's id, 26 characters of [a-z2-7]")
 	relayEcho := fs.Bool("relay-echo", false, "relay v0: echo every relayed payload back (test only)")
+	relayNoise := fs.Bool("relay-noise", false, "relay v1 (slice A5): serve GET /me, /snapshot, /events over Noise through --relay-url; OFF by default (also AIAGENT_RELAY_NOISE=1); test payloads only until the owner signs gate G1; docs/V6_RELAY_A5_NOTES.md")
 	_ = fs.Parse(args)
 
 	trusted, err := world.ParseTrustedProxies(*proxies)
@@ -370,7 +371,7 @@ func serve(args []string) {
 	// child sessions that finished are taken off the lists by themselves
 	svc.StartAutoClose(context.Background())
 	// Relay v0: its own goroutine, so a relay that is down never touches serving.
-	if err := relayclient.Start(context.Background(), relayclient.Options{URL: *relayURL, ServerID: *relayID, Echo: *relayEcho, StateDir: dir}); err != nil {
+	if err := startRelay(context.Background(), app, store, relayNoiseOn(*relayNoise, os.Getenv("AIAGENT_RELAY_NOISE")), relayclient.Options{URL: *relayURL, ServerID: *relayID, Echo: *relayEcho, StateDir: dir}); err != nil {
 		log.Fatalf("relay: %v", err)
 	}
 
