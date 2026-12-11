@@ -279,7 +279,7 @@ func TestOldWorkerCannotDropReusedID(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s := &session{c: c, conn: newFakeConn(), ctx: ctx, cancel: cancel, conns: map[uint32]*connState{}}
-	s.open(7)
+	s.open(7, 0)
 	s.dispatch(7, []byte("old"))
 	select {
 	case <-h.entered:
@@ -287,7 +287,7 @@ func TestOldWorkerCannotDropReusedID(t *testing.T) {
 		close(h.release)
 		t.Fatal("worker did not start")
 	}
-	s.open(7)
+	s.open(7, 0)
 	s.mu.Lock()
 	replacement := s.conns[7]
 	s.mu.Unlock()

@@ -164,13 +164,13 @@ describe('forwarding', () => {
     const { s, d1, c1 } = await setup();
     s.ws.send(JSON.stringify({ op: 'close', conn: c1 }));
     await d1.waitClosed();
-    expect(await s.nextJson()).toEqual({ op: 'closed', conn: c1 });
+    expect(await s.nextJson()).toMatchObject({ op: 'closed', conn: c1, gen: expect.any(Number) });
   });
 
   it('device closing itself is reported to the server', async () => {
     const { s, d1, c1 } = await setup();
     d1.ws.close(1000, 'bye');
-    expect(await s.nextJson()).toEqual({ op: 'closed', conn: c1 });
+    expect(await s.nextJson()).toMatchObject({ op: 'closed', conn: c1, gen: expect.any(Number) });
   });
 
   it('no server connected: device is told noserver and frames are dropped', async () => {
@@ -264,7 +264,7 @@ describe('heartbeat and hibernation-safe state', () => {
     }));
     // The one control message the server sent is counted in its flood window.
     expect(info.server).toEqual([{ role: 'server', gen: 1, up: { start: expect.any(Number), frames: 1, bytes: expect.any(Number) } }]);
-    expect(info.device).toEqual([{ role: 'device', connId: expect.any(Number), device: dev(1) }]);
+    expect(info.device).toEqual([{ role: 'device', connId: expect.any(Number), gen: expect.any(Number), device: dev(1) }]);
     expect(info.next).toBeGreaterThan(info.device[0].connId);
     expect(info.pair).toBeGreaterThan(nowSec());
   });

@@ -79,12 +79,48 @@ connId prefix; text messages are relay control JSON).
 
 1. Server -> Worker (text): `{"op":"allow","devices":["<deviceHash>",...]}` (plaintext, relay-level allowlist).
 2. Device -> Worker: GET `/v0/device/<serverId>?device=<deviceHash>` (WebSocket upgrade; hash visible).
-3. Worker -> Server (text): `{"op":"open","conn":N,"device":"<hash>"}`.
+3. Worker -> Server (text): `{"op":"open","conn":N,"device":"<hash>","gen":G}` (`gen`: see "Per-connection generation" below).
 4. Device -> Worker -> Server: **M1** = Noise `IK` message 1, 96 bytes (`e` 32 + encrypted `s` 48 + encrypted empty payload 16), prologue `aiagent-relay-v1\0<serverId>`; server side gets `[connId(4)] ++ M1`.
 5. Server -> Worker -> Device: `[connId(4)] ++ M2`, M2 = 48 bytes (`e` 32 + 16 tag). Both sides now hold two ChaChaPoly CipherStates (implicit counters).
 6. Device -> server: frame = `AEAD(JSON request) ` = len(JSON)+16 bytes, e.g. request JSON ~90 bytes -> ~106 bytes.
 7. Server -> device: frame = `AEAD(JSON response)`, response JSON `{"status":200,"body":{"test":true,"relay":"noise-t1"}}` (~55 bytes) -> ~71 bytes.
-8. Close: either side; Worker sends `{"op":"closed","conn":N}` or the server sends `{"op":"close","conn":N}`.
+8. Close: either side; Worker sends `{"op":"closed","conn":N,"gen":G}` or the server sends `{"op":"close","conn":N,"gen":G}`.
+
+### Per-connection generation (review R3-1; the relay Worker must be redeployed)
+
+Closing by connection id alone is ambiguous when an id is reused (the Worker wraps its uint32 ids): a late
+`close` for the old connection would close the replacement at the relay. R2-2 only fixed the local side.
+Wire change, additive:
+
+- The Worker gives every device connection a generation `gen` (uint32, `1..4294967295`, from the storage
+  counter `nextGen`; it wraps past `0`, which is never issued because `0` means "absent"). It is stored in
+  the socket attachment and sent in `open` (also when a reconnecting server is told about live devices) and
+  in `closed`.
+- The Go client keeps it per connection and echoes it in `close`. The Worker closes only the socket whose
+  `gen` equals the one in the `close`; a close for generation g never closes g+1. The client likewise
+  ignores a `closed` whose `gen` differs from the live connection's.
+- Backward compatible: unknown fields are ignored by both sides. A `close` without `gen` still closes every
+  socket on that id (the old behaviour), and a connection opened without `gen` (an old Worker) is closed
+  without one. A `gen` that is present but not a uint32 >= 1 makes the Worker ignore the whole message
+  (never widens into an id-only close).
+- Only the echo handler may run without a generation. A handler implementing
+  `relayclient.GenerationRequirer` (`NoiseHandler` returns true) is never given a connection whose `open`
+  had none: the client refuses it (id-only `close`, one log line), and ignores a `closed` without `gen`.
+  So against a relay that has not been redeployed the Noise path does not serve at all (fail closed);
+  the owner must redeploy the Worker (`wrangler deploy`, not done here) for the Noise path to work.
+- A socket accepted before the deploy and still hibernating has no `gen`: a `close` with a `gen` does not
+  match it, so such a device is only closed by its own disconnect.
+
+### Bounded teardown (review R3-2)
+
+`Closed` callbacks run in their own goroutine; the client waits at most `Client.TeardownTimeout` (default
+5 s) and never past the session's cancellation, then logs one line, counts it (`Client.HungCallbacks()`) and
+carries on, so a `Closed` that never returns cannot stop the read loop or a reconnect. A goroutine cannot be
+killed: a hung callback leaks exactly that goroutine (plus a small waiter), and at most 16 callbacks run at
+once; further ones are skipped with a log line until some return. Consequence to know: after a timeout the
+replacement connection may be installed while the old `Closed(id)` is still running, so a handler's
+`Closed` must be quick and must not assume it runs before the next `Serve` for a reused id (NoiseHandler's
+does not block). Session end runs all remaining callbacks concurrently under one shared timeout.
 
 The relay sees: serverId, deviceHash, sizes, timing, the allow list, M1/M2 (public keys and ciphertext) and
 opaque frames. It must not see the token, the path, the method or the body (the test greps for them).
