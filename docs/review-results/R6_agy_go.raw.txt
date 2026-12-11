@@ -1,0 +1,181 @@
+Gemini 4 Neon (High)
+
+# AI-assisted review, not an independent cryptographic audit
+
+## Baseline Test Run (`ran`)
+
+Command:
+`go test -race -count=1 ./internal/relaymux ./internal/relaycrypto ./internal/relayclient ./internal/world -run 'Relay|Device|Revoke|Binding|Noise'`
+
+Output:
+```text
+ok  	github.com/hotkhwan/aiagent/internal/relaymux	1.424s
+ok  	github.com/hotkhwan/aiagent/internal/relaycrypto	8.518s
+ok  	github.com/hotkhwan/aiagent/internal/relayclient	10.613s
+ok  	github.com/hotkhwan/aiagent/internal/world	15.085s
+```
+
+Files `read`: [0003-relay-devicehash-transport.md](file:///tmp/r6rev/docs/adr/0003-relay-devicehash-transport.md), [V6_RELAY_PHASE1.md](file:///tmp/r6rev/docs/V6_RELAY_PHASE1.md), [V6_RELAY_T1_NOTES.md](file:///tmp/r6rev/docs/V6_RELAY_T1_NOTES.md), [devicestore.go](file:///tmp/r6rev/internal/relaycrypto/devicestore.go), [handshake.go](file:///tmp/r6rev/internal/relaycrypto/handshake.go), [session.go](file:///tmp/r6rev/internal/relaycrypto/session.go), [revoke.go](file:///tmp/r6rev/internal/relayclient/revoke.go), [noisehandler.go](file:///tmp/r6rev/internal/relayclient/noisehandler.go), [client.go](file:///tmp/r6rev/internal/relayclient/client.go), [transport.go](file:///tmp/r6rev/internal/relayclient/transport.go), [devices.go](file:///tmp/r6rev/internal/world/devices.go), [state.go](file:///tmp/r6rev/internal/world/state.go), [roles.go](file:///tmp/r6rev/internal/world/roles.go), [room.ts](file:///tmp/r6rev/relay/src/room.ts), and adjacent `*_test.go` files.
+
+New test files added and `ran`:
+- [review_r6_store_test.go](file:///tmp/r6rev/internal/relaycrypto/review_r6_store_test.go)
+- [review_r6_revoke_test.go](file:///tmp/r6rev/internal/relayclient/review_r6_revoke_test.go)
+- [review_r6_revoke_hook_test.go](file:///tmp/r6rev/internal/world/review_r6_revoke_hook_test.go)
+
+---
+
+## Findings
+
+### R6-01
+- **Severity**: High
+- **Location**: [devicestore.go:260-270](file:///tmp/r6rev/internal/relaycrypto/devicestore.go#L260-L270), [handshake.go:406-431](file:///tmp/r6rev/internal/relaycrypto/handshake.go#L406-L431)
+- **Claim** (`read`, `ran`): `DeviceStore.Revoke` mutates `r.RevokedAt` and `r.RelayPending` in memory before calling `writeLocked`. If `writeLocked` fails (e.g., transient unwritable directory / ENOSPC), the doc comment instructs the caller to retry (`"the caller must retry"`, `"It is safe to call twice"`). On retry, `if !ok || !r.RevokedAt.IsZero() { return false, nil }` short-circuits and returns `(false, nil)` **without** calling `writeLocked`. The caller sees `err == nil` while `relay-devices.json` on disk still marks the device active; on restart, the revoked device is resurrected and completes Noise IK handshakes.
+- **Proof** (`ran`): Failing test `TestReviewR6RevokeRetryAfterPersistFailureDoesNotPersist` in [review_r6_store_test.go](file:///tmp/r6rev/internal/relaycrypto/review_r6_store_test.go#L16-L61):
+  `go test -race -count=1 -v ./internal/relaycrypto -run TestReviewR6RevokeRetryAfterPersistFailureDoesNotPersist`
+  Output: `FAIL: revoked device was resurrected after retry returned nil error and server restarted`.
+
+### R6-02
+- **Severity**: High
+- **Location**: [state.go:117-146](file:///tmp/r6rev/internal/world/state.go#L117-L146), [roles.go:187-236](file:///tmp/r6rev/internal/world/roles.go#L187-L236)
+- **Claim** (`read`, `ran`): `world.Store.OnDevicesRevoked` is only invoked by `Store.RevokeDevice` ([devices.go:227-233](file:///tmp/r6rev/internal/world/devices.go#L227-L233)). Four other code paths remove `DeviceToken` records from `state.json` without firing `OnDevicesRevoked`: `Store.RevokeUser`, `Store.ReissueUser`/`ReissueUserBy`, `Store.Enable` (admin token rotation removes admin phones and user phones created by them), and `Store.Disable` (wipes all devices). As a result, relay-paired devices under those scopes remain active in `relay-devices.json`, keep live Noise sessions open, remain on the relay allowlist, and continue to pass `CheckTokenBinding` (only layer-2 `world.Identify` rejects the token). Separately, a crash between writing `state.json` and writing `relay-devices.json` leaves `relay-devices.json` active with no startup reconciliation.
+- **Proof** (`ran`): Failing test `TestReviewR6OnDevicesRevokedMissedByUserRevokeReissueEnableDisable` in [review_r6_revoke_hook_test.go](file:///tmp/r6rev/internal/world/review_r6_revoke_hook_test.go#L10-L89):
+  `go test -race -count=1 -v ./internal/world -run TestReviewR6OnDevicesRevokedMissedByUserRevokeReissueEnableDisable`
+  Output: all 4 subtests (`RevokeUser`, `ReissueUser`, `Enable_RotateAdmin`, `Disable`) FAIL with 0 hook invocations after devices are removed from `state.json`.
+
+### R6-03
+- **Severity**: High
+- **Location**: [revoke.go:85-100](file:///tmp/r6rev/internal/relayclient/revoke.go#L85-L100), [revoke.go:157-164](file:///tmp/r6rev/internal/relayclient/revoke.go#L157-L164)
+- **Claim** (`read`, `ran`): `deny` and `denied` carry only `deviceHash` with no revocation sequence number/version. If a device is revoked (#1, `deny` #1 sent), re-paired (`Put` + `allow:[h]` sent to relay), and revoked again (#2), a late `{"op":"denied","device":h}` ack from revocation #1 arriving in `readLoop` calls `MarkRelayRemoved(h)` and clears `RelayPending` for revocation #2. `PendingRelayRemovals()` becomes empty even though `deny` #2 was never sent after `allow:[h]`, so `revokeLoop` stops retrying `deny` (and never triggers the relay's `deny` 1008 socket teardown; if `Notify` is nil or `allow` is not resent, the device remains on the relay allowlist).
+- **Proof** (`ran`): Failing test `TestReviewR6StaleDeniedClearsLaterRevocationPending` in [review_r6_revoke_test.go](file:///tmp/r6rev/internal/relayclient/review_r6_revoke_test.go#L20-L82):
+  `go test -race -count=1 -v ./internal/relayclient -run TestReviewR6StaleDeniedClearsLaterRevocationPending`
+  Output: `FAIL: stale denied from revocation #1 cleared RelayPending for revocation #2; pending=[]`.
+
+### R6-04
+- **Severity**: Medium
+- **Location**: [devicestore.go:162-222](file:///tmp/r6rev/internal/relaycrypto/devicestore.go#L162-L222), [devicestore.go:260-305](file:///tmp/r6rev/internal/relaycrypto/devicestore.go#L260-L305)
+- **Claim** (`read`, `ran`): `DeviceStore` uses only an in-process `sync.Mutex` (`s.mu`) with no file lock (`flock`) and no reload/CAS check before `os.Rename`. Two concurrent writers/processes opening the same state directory clobber each other: Process B calling `Put` or `Touch` overwrites Process A's `Revoke`, silently resurrecting the revoked device on disk.
+- **Proof** (`ran`): Failing test `TestReviewR6ConcurrentStoreWritersClobberRevoke` in [review_r6_store_test.go](file:///tmp/r6rev/internal/relaycrypto/review_r6_store_test.go#L65-L105):
+  `go test -race -count=1 -v ./internal/relaycrypto -run TestReviewR6ConcurrentStoreWritersClobberRevoke`
+  Output: `FAIL: device A revocation was clobbered by concurrent writer`.
+
+### R6-05
+- **Severity**: Medium
+- **Location**: [devicestore.go:280-290](file:///tmp/r6rev/internal/relaycrypto/devicestore.go#L280-L290)
+- **Claim** (`read`, `ran`): `DeviceStore.MarkRelayRemoved` clears `r.RelayPending = false` in memory before calling `writeLocked`. If `writeLocked` fails transiently, `PendingRelayRemovals()` stops returning the device in memory and retrying `MarkRelayRemoved` after disk recovery hits `!r.RelayPending` and returns `nil` without writing to disk, leaving memory and disk diverged.
+- **Proof** (`ran`): Failing test `TestReviewR6MarkRelayRemovedRetryAfterWriteFailureDoesNotPersist` in [review_r6_store_test.go](file:///tmp/r6rev/internal/relaycrypto/review_r6_store_test.go#L109-L148):
+  `go test -race -count=1 -v ./internal/relaycrypto -run TestReviewR6MarkRelayRemovedRetryAfterWriteFailureDoesNotPersist`
+  Output: `FAIL: after nil-error retry of MarkRelayRemoved, disk still has pending=[...]`.
+
+### R6-06
+- **Severity**: Medium
+- **Location**: [revoke.go:54-74](file:///tmp/r6rev/internal/relayclient/revoke.go#L54-L74)
+- **Claim** (`read`, `ran`): When `Client.Allow` (static list) is configured alongside `Client.Revocations` (`AllowFn == nil`), `allowList()` only skips `PendingRelayRemovals()`. Once the relay sends `"denied"` and `MarkRelayRemoved` clears `RelayPending`, the next `NotifyDevicesChanged()` or reconnect emits an `allow` op that **re-adds the revoked device** to the relay allowlist.
+- **Proof** (`ran`): Failing test `TestReviewR6StaticAllowReAddsRevokedDeviceAfterDeniedAck` in [review_r6_revoke_test.go](file:///tmp/r6rev/internal/relayclient/review_r6_revoke_test.go#L87-L117):
+  `go test -race -count=1 -v ./internal/relayclient -run TestReviewR6StaticAllowReAddsRevokedDeviceAfterDeniedAck`
+  Output: `FAIL: allow op after denied ack re-added revoked device 2222...`.
+
+### R6-07
+- **Severity**: Medium (Test quality / TOCTOU coverage gap)
+- **Location**: [handshake.go:358-362](file:///tmp/r6rev/internal/relaycrypto/handshake.go#L358-L362), [devicestore_test.go:421-442](file:///tmp/r6rev/internal/relaycrypto/devicestore_test.go#L421-L442), [noisehandler.go:208-212](file:///tmp/r6rev/internal/relayclient/noisehandler.go#L208-L212), [revoke_test.go:412-440](file:///tmp/r6rev/internal/relayclient/revoke_test.go#L412-L440)
+- **Claim** (`read`, `ran`): Both handshake allowlist recheck mutations survive the existing test suites:
+  1. Removing `if _, still := s.allow[dh]; !still` in `Server.AcceptReconnect` ([handshake.go:358-362](file:///tmp/r6rev/internal/relaycrypto/handshake.go#L358-L362)) **survived** `go test -race -count=1 ./internal/relaycrypto -run 'Revoke|Device|Handshake'` because `TestRevokeDuringHandshakeYieldsNoSession` spawns `AcceptReconnect` concurrently with `RevokeDevice` without synchronizing into the window between line 345 and line 357.
+  2. Removing `if !h.Server.IsAllowed(sess.DeviceHash())` in `NoiseHandler.handshake` ([noisehandler.go:208-212](file:///tmp/r6rev/internal/relayclient/noisehandler.go#L208-L212)) **survived** `go test -race -count=1 ./internal/relayclient -run 'Revoke|Device|Noise'` because `TestNoiseHandlerRevokeRacingHandshakesLeavesNoLiveSession` only checks whether a subsequent frame is answered, not whether `h.conns` leaks a zombie session or whether `ServeGen` returns `(msg2, nil)` without calling `CloseConn`.
+- **Proof** (`ran`): Both rechecks are **needed** and are caught immediately by the new deterministic tests `TestReviewR6AcceptReconnectRecheckDeterministic` ([review_r6_store_test.go:195-247](file:///tmp/r6rev/internal/relaycrypto/review_r6_store_test.go#L195-L247)) and `TestReviewR6HandshakeRevokeInterleavingInvariants` ([review_r6_revoke_test.go:142-241](file:///tmp/r6rev/internal/relayclient/review_r6_revoke_test.go#L142-L241)). Removing the rechecks and running:
+  `go test -race -count=1 -v ./internal/relaycrypto ./internal/relayclient -run 'TestReviewR6AcceptReconnectRecheckDeterministic|TestReviewR6HandshakeRevokeInterleavingInvariants'`
+  failed immediately on both (`AcceptReconnect err = <nil>, want ErrNotAllowed`; `round 0: h.conns leaked 1 zombie session(s) after RevokeDevice`). With the rechecks restored, both pass.
+
+### R6-08
+- **Severity**: Low
+- **Location**: [devicestore.go:131-157](file:///tmp/r6rev/internal/relaycrypto/devicestore.go#L131-L157)
+- **Claim** (`read`, `ran`): `validateRecord` accepts (i) an inconsistent persisted record with `RelayPending: true` while `RevokedAt` is zero (the device appears in both `ActiveHashes()` and `PendingRelayRemovals()`), and (ii) an empty `DeviceID: ""` (`deviceIDRe` allows `{0,64}`), which creates an active bound device that `ByDeviceID` can never find and `DeviceRevoker.DevicesRevoked` can never revoke by world device ID.
+- **Proof** (`ran`): Failing test `TestReviewR6ValidateRecordAcceptsInconsistentRelayPendingAndEmptyDeviceID` in [review_r6_store_test.go](file:///tmp/r6rev/internal/relaycrypto/review_r6_store_test.go#L152-L176):
+  `go test -race -count=1 -v ./internal/relaycrypto -run TestReviewR6ValidateRecordAcceptsInconsistentRelayPendingAndEmptyDeviceID`
+  Output: `FAIL: OpenDeviceStore accepted inconsistent active+RelayPending record with empty DeviceID`.
+
+### R6-09
+- **Severity**: Low
+- **Location**: [transport.go:59-79](file:///tmp/r6rev/internal/relayclient/transport.go#L59-L79)
+- **Claim** (`read`, `ran`): Unlike `OpenDeviceStore` (which uses `os.Lstat`), `readKey` uses `os.Stat`, so `LoadOrCreateKey` follows symlinks at `KeyPath`.
+- **Proof** (`ran`): Failing test `TestReviewR6LoadOrCreateKeyFollowsSymlink` in [review_r6_revoke_test.go](file:///tmp/r6rev/internal/relayclient/review_r6_revoke_test.go#L120-L133):
+  `go test -race -count=1 -v ./internal/relayclient -run TestReviewR6LoadOrCreateKeyFollowsSymlink`
+  Output: `FAIL: LoadOrCreateKey followed symlink and returned key aaaaaaaa...`.
+
+### R6-10
+- **Severity**: Low
+- **Location**: [handshake.go:419-429](file:///tmp/r6rev/internal/relaycrypto/handshake.go#L419-L429), [devicestore.go:82-95](file:///tmp/r6rev/internal/relaycrypto/devicestore.go#L82-L95), [devicestore.go:207-209](file:///tmp/r6rev/internal/relaycrypto/devicestore.go#L207-L209)
+- **Claim** (`read`): Three minor robustness items observed by code inspection:
+  1. `Server.RevokeDevice` ([handshake.go:419-429](file:///tmp/r6rev/internal/relaycrypto/handshake.go#L419-L429)) runs `s.store.Revoke(deviceHash)` (temp file + write + fsync + rename + dir fsync) while holding `s.mu` and **before** closing `live` sessions at line 427-429, contrary to its comment (`"live sessions go first"`). During that disk I/O window, `Session.Open`/`Seal` (which do not take `s.mu`) remain usable and all other devices' `AcceptReconnect`/`IsAllowed`/`Session.Close` block on `s.mu`.
+  2. `OpenDeviceStore` ([devicestore.go:82-95](file:///tmp/r6rev/internal/relaycrypto/devicestore.go#L82-L95)) performs `os.Lstat` then `os.Open` without `O_NOFOLLOW` or a post-open `f.Stat()`/`os.SameFile` check (low risk if state dir is `0700`).
+  3. Revoked entries are never pruned from `DeviceStore.m`, so after 1,000 lifetime pairings/revocations `Put` hits `len(s.m) >= maxStoreDevices` (`devicestore.go:207`) and refuses new pairings permanently.
+- **Proof**: Code inspection (`read`) at cited lines.
+
+---
+
+## Direct Answers to Review Questions
+
+### (a) TOCTOU between `IsAllowed`, handshake completion, and `RevokeDevice`
+- **Can a revoke landing during an in-flight handshake yield a live (usable) session?** (`read`, `ran`): **No** once `RevokeDevice` returns. In `Server.AcceptReconnect` ([handshake.go:357-364](file:///tmp/r6rev/internal/relaycrypto/handshake.go#L357-L364)) and `Server.RevokeDevice` ([handshake.go:407-429](file:///tmp/r6rev/internal/relaycrypto/handshake.go#L407-L429)), both serialize on `s.mu`: either `RevokeDevice` deletes `s.allow[dh]` before `AcceptReconnect`'s second `s.mu` critical section (so `AcceptReconnect` sees `!still`, closes `sess`, and returns `ErrNotAllowed`), or `AcceptReconnect` inserts `sess` into `s.live[dh]` first and `RevokeDevice` collects and closes `sess`.
+- **Subtle caveat** (`read`): While `Server.RevokeDevice` is executing `s.store.Revoke` disk I/O under `s.mu` (lines 419-423), `sess.Close()` has not yet run (line 428), so already-tracked sessions remain open during the fsync window (R6-10). Also, in an ABA revoke-then-immediate-re-pair race between `AcceptReconnect` returning and `NoiseHandler.handshake` acquiring `h.mu`, `IsAllowed` returns `true` for a `sess` that `RevokeDevice` already closed, so `NoiseHandler.handshake` would still install a closed session and return `(msg2, nil)` (not a usable session because `sess.closed` is `true`).
+
+### (b) Persisted store ([devicestore.go](file:///tmp/r6rev/internal/relaycrypto/devicestore.go))
+- **Crash between allowlist and pending-removal file** (`read`): **NO finding** inside `DeviceStore` — both `RevokedAt` and `RelayPending` live in the single file `relay-devices.json`, updated via one atomic temp-file + `Sync` + `Rename` + dir `Sync`. However, there IS a two-file crash window between `world`'s `state.json` and `relay-devices.json` with no startup reconciliation (R6-02).
+- **Partial writes** (`read`): **NO finding** — `writeLocked` writes to `.relay-devices-*`, calls `Sync()` and `Close()`, then `os.Rename`.
+- **File permissions** (`read`, `ran`): **NO finding** on `DeviceStore` write/open mode checks (`0600` enforced on create via `Chmod(0o600)` and refused on open if `Perm()&0o077 != 0`), with minor Lstat-then-Open TOCTOU noted in R6-10 and `readKey` symlink issue in R6-09.
+- **Corrupt JSON behaviour (fail closed?)** (`read`, `ran`): **Mostly NO finding** — `OpenDeviceStore` refuses truncated/malformed JSON, unknown fields (`DisallowUnknownFields`), trailing tokens, wrong version, >1 MiB, >1000 devices, and key/hash mismatches, and never rewrites an unparseable file. Exceptions: `validateRecord` accepts `RelayPending: true` on an active record and empty `DeviceID` (R6-08).
+- **Concurrent writers/processes** (`read`, `ran`): **Finding R6-04** (no `flock`/CAS; second writer clobbers `Revoke`).
+- **Symlink** (`read`, `ran`): **NO finding** in `OpenDeviceStore` (`os.Lstat` rejects symlinks; `os.Rename` replaces rather than follows). **Finding R6-09** in `transport.go:readKey` (`os.Stat` follows symlinks).
+- **Leftover temp file** (`read`, `ran`): **NO finding** — `defer os.Remove(name)` cleans up on error; crash-leftover `.relay-devices-*` files are ignored by `OpenDeviceStore`.
+- **Does any path replace a file it could not parse?** (`read`): **NO finding** in `DeviceStore` (`OpenDeviceStore` returns `(nil, err)` and no write path runs without an opened `*DeviceStore`). Note: in `internal/world/state.go:122`, `Enable` ignores `s.Load()` error (`prev, _ := s.Load()`), which is outside `DeviceStore`.
+- **Failed write + retry** (`read`, `ran`): **Findings R6-01 and R6-05** (`Revoke` and `MarkRelayRemoved` mutate in-memory state before `writeLocked`, making retries silent no-ops).
+
+### (c) Pending removal replay
+- **Same-session ordering with `AllowFn: st.ActiveHashes`** (`read`, `ran`): **NO finding** for single-revocation `allow` vs `deny` ordering — `session()` sends the initial `allow` synchronously before starting `revokeLoop()`, and `revokeLoop()` is the sole sender thereafter, always running `sendDenies()` immediately after `sendAllow()` (and `allowList()` filters `PendingRelayRemovals()`).
+- **Findings** (`read`, `ran`):
+  1. **R6-03**: No sequence/versioning on `deny`/`denied` lets a delayed `denied` from revocation #1 clear `RelayPending` for revocation #2 after re-pair + `allow`.
+  2. **R6-06**: Using static `Client.Allow` (without `AllowFn`) + `Revocations` re-adds a revoked device on the next `allow` after `denied` clears `RelayPending`.
+
+### (d) `CheckTokenBinding` ([devicestore.go:310-322](file:///tmp/r6rev/internal/relaycrypto/devicestore.go#L310-L322), [revoke.go:183-188](file:///tmp/r6rev/internal/relayclient/revoke.go#L183-L188))
+- **Constant-time compare** (`read`): **NO finding** — computes `sha256(token)` unconditionally, hex-encodes to 64 bytes, and compares with `subtle.ConstantTimeCompare(got, want)` before branching. (When `deviceHash` is unknown, `len(want) == 0` so `ConstantTimeCompare` returns 0 on length mismatch, which only depends on public `deviceHash` membership.)
+- **Root admin token / another device's token** (`read`, `ran`): **NO finding** — checks only `s.m[deviceHash].TokenHash`; another device's token, the root admin token, empty token, unknown device, revoked device, and `st == nil` are all refused (assuming callers in A3/A5 only pass freshly minted device token hashes to `AllowBoundDevice`). Note: `CheckTokenBinding` is not wired into `NoiseHandler` yet (documented as slice A5).
+- **Same answer for every cause** (`read`, `ran`): **NO finding** — `CheckBinding` always returns `ErrTokenBinding`; `CheckTokenBinding` always returns `&BindingError{Status: 403, Code: "AIAGENT_RELAY_DEVICE_MISMATCH"}`.
+- **Is the token itself ever stored or logged?** (`read`, `ran` grep across `internal/relaycrypto` and `internal/relayclient`): **NO finding** — only `TokenHash` (64-hex SHA-256) is stored in `DeviceRecord`; no error or log line prints the token or token hash (`DeviceRevoker` logs only `%.8s` of `deviceHash`).
+
+### (f) Goroutine / memory leaks in `NotifyDevicesChanged` and `revokeLoop`
+- **NO finding** (`read`, `ran`).
+  - `NotifyDevicesChanged` ([revoke.go:26-32](file:///tmp/r6rev/internal/relayclient/revoke.go#L26-L32)) performs a non-blocking send to capacity-1 buffered channel `c.wake`; spawns no goroutines and never blocks.
+  - `revokeLoop` ([revoke.go:106-154](file:///tmp/r6rev/internal/relayclient/revoke.go#L106-L154)) spawns at most one sleep goroutine per retry iteration with a buffered `slept` channel (cap 1), cancels `tctx` via `tcancel()` and awaits `<-slept` on every exit/wake path, and `sleepCtx` stops its `time.Timer` via `defer t.Stop()`. Verified empirically with `TestReviewR6RevokeLoopNoGoroutineLeak` (`ran`: PASS, goroutine count returns to baseline after 200 rapid wakeups + retries + shutdown).
+
+### (g) Test quality & mutation testing (`ran`, all files restored afterward)
+
+| Feature | Mutation applied (then restored) | Command run | Result |
+|---|---|---|---|
+| Revoke closes sessions | Removed `for _, sess := range live { sess.Close() }` in [handshake.go:427-429](file:///tmp/r6rev/internal/relaycrypto/handshake.go#L427-L429) | `go test -race -count=1 ./internal/relaycrypto ./internal/relayclient -run 'Revoke\|Device\|Noise'` | **FAILED (killed)** — `TestRevokeDeviceClosesLiveSessionsAndPersists`, `TestRevokedDeviceCannotIK`, `TestConcurrentTrafficAndRevoke`, `TestLifecycleAllowDeviceCopiesAndRevoke` failed |
+| Allowlist recheck in handshake (1: `NoiseHandler`) | Removed `if !h.Server.IsAllowed(sess.DeviceHash())` in [noisehandler.go:208-212](file:///tmp/r6rev/internal/relayclient/noisehandler.go#L208-L212) | `go test -race -count=1 ./internal/relayclient -run 'Revoke\|Device\|Noise'` | **PASSED (survived)** — caught by new `TestReviewR6HandshakeRevokeInterleavingInvariants` |
+| Allowlist recheck in handshake (2: `Server`) | Removed `if _, still := s.allow[dh]; !still` in [handshake.go:358-362](file:///tmp/r6rev/internal/relaycrypto/handshake.go#L358-L362) | `go test -race -count=1 ./internal/relaycrypto -run 'Revoke\|Device\|Handshake'` | **PASSED (survived)** — caught by new `TestReviewR6AcceptReconnectRecheckDeterministic` |
+| `CheckTokenBinding` (revoked check) | Removed `!r.RevokedAt.IsZero() \|\|` in [devicestore.go:318](file:///tmp/r6rev/internal/relaycrypto/devicestore.go#L318) | `go test -race -count=1 ./internal/relaycrypto ./internal/relayclient -run 'Binding'` | **FAILED (killed)** — `TestDeviceStoreCheckBinding` and `TestCheckTokenBinding` failed |
+| `CheckTokenBinding` (empty token guard) | Removed `token == "" \|\|` in [devicestore.go:318](file:///tmp/r6rev/internal/relaycrypto/devicestore.go#L318) | `go test -race -count=1 ./internal/relaycrypto ./internal/relayclient -run 'Binding'` | **PASSED (survived)** — no test registers a record with `TokenHash = sha256("")` |
+| Pending persisted retry | Replaced `revokeLoop` retry branch (`case err := <-slept:`) with immediate `return` in [revoke.go:140-147](file:///tmp/r6rev/internal/relayclient/revoke.go#L140-L147) | `go test -race -count=1 ./internal/relayclient -run 'Client\|Revoke\|Deny\|Notify'` | **FAILED (killed)** — `TestClientRetriesDenyWithBackoffUntilAcked` failed (`only 1 denies`) |
+
+**Is the `IsAllowed` recheck in `NoiseHandler.handshake` ([noisehandler.go:208-212](file:///tmp/r6rev/internal/relayclient/noisehandler.go#L208-L212)) needed or dead code?**
+- **Verdict**: **Needed (NOT dead code).**
+- **Interleaving proof** (`read`, `ran`):
+  1. Goroutine H runs `NoiseHandler.handshake(k, msg1)` -> `h.Server.AcceptReconnect(msg1)` succeeds, tracks `sess` in `s.live[dh]`, and returns `(msg2, sess, nil)`.
+  2. Before H acquires `h.mu` at line 196, Goroutine R runs `NoiseHandler.RevokeDevice(dh)` to completion: `Server.RevokeDevice(dh)` removes `dh` from `s.allow` and closes `sess`, then R locks `h.mu` and scans `h.conns`. Because `k` is not in `h.conns` yet, `ended` is empty: R does **not** mark `k` in `closedGen` and does **not** call `h.CloseConn(k.id, k.gen)`.
+  3. H now acquires `h.mu` at line 196. **Without** the `IsAllowed` recheck:
+     - H installs the closed `sess` into `h.conns[k]` (**zombie map entry leak** until a frame or relay disconnect arrives);
+     - H records `sum` in `h.seen`/`h.order`;
+     - H returns **`(msg2, nil)`**, causing `Client.worker` ([client.go:716-732](file:///tmp/r6rev/internal/relayclient/client.go#L716-L732)) to **send `msg2` to the revoked device** and **never send `{"op":"close"}`** to the relay, leaving the revoked device's relayed connection open and holding a `maxOpenConns` slot.
+  - **With** the `IsAllowed` recheck, H sees `!IsAllowed(dh)`, does not install `h.conns[k]`, returns an error (so `Client.worker` immediately closes the connection at the relay), and sends no `msg2`.
+  - Proven empirically by `TestReviewR6HandshakeRevokeInterleavingInvariants` in [review_r6_revoke_test.go](file:///tmp/r6rev/internal/relayclient/review_r6_revoke_test.go#L142-L241), which passes with the recheck and fails on round 0 without it.
+
+---
+
+## Checks That Produced NO Finding
+- `DeviceStore` single-file atomicity (`RevokedAt` + `RelayPending` in one file), partial-write safety, `0600` creation/load permission checks, symlink rejection in `OpenDeviceStore`, leftover temp-file tolerance, and refusal to rewrite unparseable JSON (`read`, `ran`).
+- `Server.AcceptReconnect` vs `Server.RevokeDevice` post-return live-session prevention under `s.mu` (`read`, `ran`).
+- `CheckTokenBinding` / `DeviceStore.CheckBinding` constant-time hash comparison, uniform `403 AIAGENT_RELAY_DEVICE_MISMATCH` / `ErrTokenBinding` error, refusal of root admin/other device/empty/revoked/unknown tokens, and zero raw-token storage or logging (`read`, `ran`).
+- `NotifyDevicesChanged` and `revokeLoop` goroutine/timer/memory leak check (`read`, `ran` via `TestReviewR6RevokeLoopNoGoroutineLeak`).
+- Single-revocation `allow`-then-`deny` wire ordering within a session when `AllowFn: st.ActiveHashes` is configured (`read`, `ran`).
+
+AI-assisted review, not an independent cryptographic audit
+done 0
