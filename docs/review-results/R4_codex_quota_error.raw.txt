@@ -1,0 +1,31 @@
+Reading additional input from stdin...
+OpenAI Codex v0.172.0
+--------
+workdir: /private/tmp/r4rev
+model: gpt-6-astra
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR]
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a262f6-f107-7a60-ba37-e6104ae1a59d
+--------
+user
+This is a defensive robustness review of our own open-source Go and TypeScript code (repo copy in the current directory, no git) after a fix commit: protocol versioning, concurrency, state machine, memory bound and test quality. List findings with severity and a failing test. Do not write exploits or tools aimed at any system; only tests inside this copy. Label: AI-assisted review, not an independent cryptographic audit. Network and socket binding are blocked in your sandbox, so no wrangler e2e; vitest unit tests in relay/ may run with `cd relay && npx vitest run` if they work.
+
+Read docs/review-results/R3_FINDINGS.md and R2_FINDINGS.md, docs/V6_RELAY_T1_NOTES.md first. Scope of the fix commit: internal/relayclient, internal/relaycrypto, internal/relaymux, relay/src, relay/test, .github/workflows/ci.yml. You may run: go test -race ./internal/relaymux ./internal/relaycrypto ./internal/relayclient. Put new test files only as /tmp/r4rev/review_*_test.go.txt copies or inside the scratch copy, never claim without a failing test or file:line.
+
+Fixes to review:
+R3-1: the Worker issues a per-connection gen uint32 (0 reserved) in open/closed ops; client echoes it in close; Worker closes only the socket whose gen matches; unknown fields ignored on both sides; a close without gen still closes by id for the ECHO path only; malformed-but-present gen makes the whole message ignored; NoiseHandler via GenerationRequirer rejects an open without gen and ignores closed without gen (if relay not redeployed the Noise path refuses service = fail closed).
+R3-2: callClosed runs the Closed callback in its own goroutine, waits at most TeardownTimeout 5s or ctx.Done, logs one line, counts HungCallbacks(), max 16 concurrent hung callbacks; documented: after timeout a replacement may be installed before old Closed finishes, weakening R2-2.
+R3-3: counter skips 0 in Go and in the Worker. R3-4: CI actions pinned to full SHAs, persist-credentials false. R3-5: killed mutants.
+
+Questions:
+(1) gen design: can a client or malicious device cause a gen collision or forge a gen for someone else's socket (is gen chosen only by the Worker and scoped per server room)? uint32 wrap reuse after 4 billion connections with skipping 0; replay of an old open message; downgrade by omitting gen on the Noise path; can an attacker route Noise traffic via the echo-compatible close-by-id path; tenant isolation unaffected?
+(2) R3-2: goroutine/leak bound with 16 concurrent hung callbacks (what happens at the 17th: block, drop, panic?); with the reduced R2-2 guarantee can a replacement connection and a late Closed of the old connection corrupt shared state (handler conns map, handshake generation, replay memory) when Closed finally runs after the replacement is installed?
+(3) Did the changes break the existing echo e2e or vector/mux tests?
+(4) Is the Worker change covered by tests that fail without the fix?
+(5) CI pins: do the SHAs look like real full 40-hex SHAs with right tag comments (format and consistency only, no network).
+Report: model, verdict, findings table (id, severity, claim, test/file:line), and what you tried and found nothing.
+ERROR: You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 11:40 AM.
+ERROR: You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 11:40 AM.

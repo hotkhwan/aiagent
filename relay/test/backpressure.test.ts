@@ -49,7 +49,7 @@ describe('relay flood budget', () => {
     await secondDeviceWorks(s, d2, c2);
     expect(framesFor(s, c1)).toBe(BUDGET_FRAMES);
     // The server learns the connection is gone, as for any other close.
-    await s.until(() => s.inbox.some((m) => typeof m === 'string' && m === JSON.stringify({ op: 'closed', conn: c1 })));
+    await s.until(() => s.inbox.some((m) => typeof m === 'string' && JSON.parse(m).op === 'closed' && JSON.parse(m).conn === c1));
   });
 
   it('a device sending more than BUDGET_BYTES in a window is closed with 1013', async () => {

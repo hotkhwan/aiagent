@@ -32,15 +32,17 @@ const (
 	// MaxDevices is the relay's allow-list bound.
 	MaxDevices = 100
 
-	maxOpenConns   = 16
-	defaultQueue   = 16
-	heartbeatEvery = 30 * time.Second
-	deadAfter      = 90 * time.Second
-	backoffMin     = time.Second
-	backoffMax     = time.Minute
-	healthyAfter   = time.Minute
-	writeTimeout   = 10 * time.Second
-	dialTimeout    = 15 * time.Second
+	maxOpenConns     = 16
+	maxHungCallbacks = 16 // Closed callbacks allowed to be running at once
+	defaultTeardown  = 5 * time.Second
+	defaultQueue     = 16
+	heartbeatEvery   = 30 * time.Second
+	deadAfter        = 90 * time.Second
+	backoffMin       = time.Second
+	backoffMax       = time.Minute
+	healthyAfter     = time.Minute
+	writeTimeout     = 10 * time.Second
+	dialTimeout      = 15 * time.Second
 )
 
 var (
@@ -77,8 +79,25 @@ type Handler interface {
 // ConnCloser is an optional Handler extension: Closed is called once a relayed
 // connection ends (device left, relay said closed, handler error, or the relay
 // connection itself went down), so a handler can drop per-connection state.
+//
+// Closed should return quickly. The client waits for it at most
+// Client.TeardownTimeout (and never past its own cancellation); after that it
+// logs one line, counts it (Client.HungCallbacks) and carries on, so a stuck
+// Closed cannot stop the read loop or a reconnect. A goroutine cannot be
+// killed: a Closed that never returns leaks that one goroutine, and at most
+// maxHungCallbacks of them are ever started at the same time (further
+// callbacks are skipped, with a log line, until some return).
 type ConnCloser interface {
 	Closed(connID uint32)
+}
+
+// GenerationRequirer is an optional Handler extension. A handler that returns
+// true (NoiseHandler) is only given relayed connections whose open carried a
+// generation (see "Generation" below); an open without one is refused. Handlers
+// without it (the echo handler) accept a missing generation, as with a relay
+// that predates it.
+type GenerationRequirer interface {
+	RequiresGeneration() bool
 }
 
 // EchoHandler sends the payload back. It is the only v0 handler and exists for
@@ -103,8 +122,13 @@ type Client struct {
 	Rand           func() float64                                   // [0,1) jitter source
 	Logger         *log.Logger
 	QueueLen       int // per-connection queue, default 16
+	// TeardownTimeout bounds how long ending a connection waits for the
+	// handler's Closed callback; default 5 s.
+	TeardownTimeout time.Duration
 
-	once sync.Once
+	once    sync.Once
+	hung    atomic.Int64 // Closed callbacks abandoned after the timeout
+	running atomic.Int32 // Closed callbacks running right now (bounded by maxHungCallbacks)
 }
 
 func newLogger(w io.Writer) *log.Logger { return log.New(w, "relay: ", log.LstdFlags) }
@@ -143,8 +167,15 @@ func (c *Client) defaults() {
 		if c.QueueLen <= 0 {
 			c.QueueLen = defaultQueue
 		}
+		if c.TeardownTimeout <= 0 {
+			c.TeardownTimeout = defaultTeardown
+		}
 	})
 }
+
+// HungCallbacks counts Closed callbacks that did not return within
+// TeardownTimeout (or before the session was cancelled), since the client started.
+func (c *Client) HungCallbacks() int64 { return c.hung.Load() }
 
 // backoff is exponential with jitter: uniform in [1 s, min(1 s * 2^attempt, 60 s)].
 func (c *Client) backoff(attempt int) time.Duration {
@@ -242,9 +273,16 @@ func (c *Client) Run(ctx context.Context) error {
 	}
 }
 
+// Generation: the relay numbers every device connection (uint32, 1 and up, 0
+// is reserved for "absent") and puts the number in its open and closed
+// messages; the server echoes it in close. A close or closed for generation g
+// therefore never ends generation g+1 that reused the same connection id. Old
+// relays send no generation: that is accepted only for handlers that do not
+// require one (see GenerationRequirer), and then the id alone decides, as before.
 type connState struct {
 	q      chan []byte
 	cancel context.CancelFunc
+	gen    uint32 // 0: the relay sent none
 }
 
 type session struct {
@@ -284,9 +322,8 @@ func (c *Client) session(ctx context.Context, u, key string) error {
 		}
 		s.conns = map[uint32]*connState{}
 		s.mu.Unlock()
-		for _, id := range ids {
-			s.notifyClosed(id)
-		}
+		// The session context is over; the callbacks still get their bounded wait.
+		s.c.callClosed(context.Background(), ids)
 	}()
 
 	devs := c.Allow
@@ -363,19 +400,47 @@ func (s *session) control(b []byte) {
 	var m struct {
 		Op   string  `json:"op"`
 		Conn *uint32 `json:"conn"`
+		Gen  uint32  `json:"gen"` // unknown fields are ignored; a missing one is 0
 	}
 	if json.Unmarshal(b, &m) != nil || m.Conn == nil {
 		return
 	}
+	strict := false
+	if r, ok := s.c.Handler.(GenerationRequirer); ok {
+		strict = r.RequiresGeneration()
+	}
 	switch m.Op {
 	case "open":
-		s.open(*m.Conn)
+		if strict && m.Gen == 0 {
+			s.c.Logger.Printf("connection %d: open without a generation refused (relay not updated?)", *m.Conn)
+			s.sendClose(*m.Conn, 0)
+			return
+		}
+		s.open(*m.Conn, m.Gen)
 	case "closed":
-		s.drop(*m.Conn, false)
+		if strict && m.Gen == 0 {
+			return
+		}
+		s.closedByRelay(*m.Conn, m.Gen)
 	}
 }
 
-func (s *session) open(id uint32) {
+// closedByRelay ends the connection the relay reports closed. With a
+// generation it only ends that generation: a late closed for an earlier
+// connection must not end the one that reused the id.
+func (s *session) closedByRelay(id, gen uint32) {
+	if gen != 0 {
+		s.mu.Lock()
+		cs := s.conns[id]
+		s.mu.Unlock()
+		if cs != nil && cs.gen != gen {
+			return
+		}
+	}
+	s.drop(id, false)
+}
+
+func (s *session) open(id, gen uint32) {
 	s.drop(id, false) // a reused id replaces the old state
 	s.mu.Lock()
 	// The old connection's teardown (handler callback, relay close) must be
@@ -391,11 +456,11 @@ func (s *session) open(id uint32) {
 	}
 	if len(s.conns) >= maxOpenConns {
 		s.mu.Unlock()
-		s.sendClose(id)
+		s.sendClose(id, gen)
 		return
 	}
 	cctx, cancel := context.WithCancel(s.ctx)
-	cs := &connState{q: make(chan []byte, s.c.QueueLen), cancel: cancel}
+	cs := &connState{q: make(chan []byte, s.c.QueueLen), cancel: cancel, gen: gen}
 	s.conns[id] = cs
 	s.mu.Unlock()
 	s.wg.Add(1)
@@ -442,23 +507,56 @@ func (s *session) dropConn(id uint32, own *connState, notify bool) {
 		close(done)
 	}()
 	cs.cancel()
-	s.notifyClosed(id)
+	s.c.callClosed(s.ctx, []uint32{id})
 	if notify {
-		s.sendClose(id)
+		s.sendClose(id, cs.gen)
 	}
 }
 
-func (s *session) notifyClosed(id uint32) {
-	if cc, ok := s.c.Handler.(ConnCloser); ok {
-		cc.Closed(id)
+// callClosed runs the handler's Closed for every id, concurrently, and waits for
+// them at most TeardownTimeout (and not past ctx). It never waits for a stuck
+// callback: that one is logged, counted and left running (it cannot be killed).
+// At most maxHungCallbacks callbacks run at once; the rest are skipped.
+func (c *Client) callClosed(ctx context.Context, ids []uint32) {
+	cc, ok := c.Handler.(ConnCloser)
+	if !ok || len(ids) == 0 {
+		return
+	}
+	var wg sync.WaitGroup
+	done := make(chan struct{})
+	for _, id := range ids {
+		if c.running.Add(1) > maxHungCallbacks {
+			c.running.Add(-1)
+			c.Logger.Printf("connection %d: %d Closed callbacks already stuck; skipping this one", id, maxHungCallbacks)
+			continue
+		}
+		wg.Add(1)
+		go func(id uint32) {
+			defer c.running.Add(-1)
+			defer wg.Done()
+			cc.Closed(id)
+		}(id)
+	}
+	go func() { wg.Wait(); close(done) }()
+	t := time.NewTimer(c.TeardownTimeout)
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-t.C:
+		c.hung.Add(1)
+		c.Logger.Printf("a Closed callback did not return within %s; continuing without it", c.TeardownTimeout)
+	case <-ctx.Done():
+		c.hung.Add(1)
+		c.Logger.Printf("session ended while a Closed callback was running; not waiting for it")
 	}
 }
 
-func (s *session) sendClose(id uint32) {
+func (s *session) sendClose(id, gen uint32) {
 	b, _ := json.Marshal(struct {
 		Op   string `json:"op"`
 		Conn uint32 `json:"conn"`
-	}{"close", id})
+		Gen  uint32 `json:"gen,omitempty"`
+	}{"close", id, gen})
 	if err := s.write(Text, b); err != nil {
 		s.cancel()
 	}

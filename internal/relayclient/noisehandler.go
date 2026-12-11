@@ -43,10 +43,21 @@ type NoiseHandler struct {
 // nextGenLocked issues a handshake generation. It is a counter, not a pointer
 // to a zero-size value: those may compare equal in Go, which would let an old
 // handshake pass for its replacement.
+//
+// 0 is never issued: a missing pending entry reads as 0, so a counter that
+// wrapped onto 0 would let a closed handshake pass for the current one.
 func (h *NoiseHandler) nextGenLocked() uint64 {
 	h.gen++
+	if h.gen == 0 {
+		h.gen = 1
+	}
 	return h.gen
 }
+
+// RequiresGeneration implements GenerationRequirer: Noise connections are only
+// accepted when the relay numbers them, so a stale close can never end a
+// replacement that reused the connection id.
+func (h *NoiseHandler) RequiresGeneration() bool { return true }
 
 // TestSnapshotBody is the fixed document served to a request with the right token.
 const TestSnapshotBody = `{"test":true,"relay":"noise-t1"}`

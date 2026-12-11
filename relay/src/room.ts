@@ -129,7 +129,7 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
     // Tell the new server about devices that are still connected (after a server reconnect).
     for (const d of this.ctx.getWebSockets('device')) {
       const a = attachmentOf(d);
-      if (a?.role === 'device') safeSend(ws, JSON.stringify({ op: 'open', conn: a.connId, device: a.device }));
+      if (a?.role === 'device') safeSend(ws, JSON.stringify({ op: 'open', conn: a.connId, device: a.device, gen: a.gen }));
     }
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -151,14 +151,18 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
     let connId = ((await this.ctx.storage.get<number>('nextConnId')) ?? 1) >>> 0;
     while (this.ctx.getWebSockets(`c${connId}`).length > 0) connId = (connId + 1) >>> 0;
     await this.ctx.storage.put('nextConnId', (connId + 1) >>> 0);
+    // Per-connection generation, uint32 like connId but 0 is never issued (it means "absent").
+    let gen = ((await this.ctx.storage.get<number>('nextGen')) ?? 1) >>> 0;
+    if (gen === 0) gen = 1;
+    await this.ctx.storage.put('nextGen', ((gen + 1) >>> 0) || 1);
 
     const pair = new WebSocketPair();
     const [client, ws] = [pair[0], pair[1]];
     this.ctx.acceptWebSocket(ws, ['device', `c${connId}`]);
-    ws.serializeAttachment({ role: 'device', connId, device } satisfies Attachment);
+    ws.serializeAttachment({ role: 'device', connId, gen, device } satisfies Attachment);
 
     const server = await this.server();
-    if (server) safeSend(server, JSON.stringify({ op: 'open', conn: connId, device }));
+    if (server) safeSend(server, JSON.stringify({ op: 'open', conn: connId, device, gen }));
     else safeSend(ws, NOSERVER);
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -192,7 +196,11 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
       if (c.op === 'allow') await this.ctx.storage.put('allow', c.devices);
       else if (c.op === 'pair') await this.ctx.storage.put('pairUntil', c.until);
       else {
-        for (const d of this.ctx.getWebSockets(`c${c.conn}`)) safeClose(d, 1000, 'closed by server');
+        // With a gen only that generation closes; without one (echo clients) every socket on the id does.
+        for (const d of this.ctx.getWebSockets(`c${c.conn}`)) {
+          const da = attachmentOf(d);
+          if (c.gen === undefined || (da?.role === 'device' && da.gen === c.gen)) safeClose(d, 1000, 'closed by server');
+        }
       }
       return;
     }
@@ -212,7 +220,7 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
     safeClose(ws, code >= 1000 && code !== 1005 && code !== 1006 && code !== 1015 ? code : 1000, reason);
     if (a?.role === 'device') {
       const server = await this.server();
-      if (server) safeSend(server, JSON.stringify({ op: 'closed', conn: a.connId }));
+      if (server) safeSend(server, JSON.stringify({ op: 'closed', conn: a.connId, gen: a.gen }));
     }
   }
 
