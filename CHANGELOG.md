@@ -3,7 +3,7 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
-## Unreleased
+## v1.32.13 (2026-12-11)
 
 - test(relay): live smoke test of the V6 Noise path against a deployed preview Worker (`internal/relayclient/live_test.go`, `TestLive`, skipped unless `AIAGENT_RELAY_LIVE_URL` is set, never in CI; test payloads and ephemeral keys only, about 11 connections per run) and `docs/V6_RELAY_LIVE_TEST.md` (expectation vs observed, latency, cost counters, not tested). First run against `aiagent-relay-v0` (main d69fbc3): all checks held, no product change.
 - fix(relay): the web no longer refuses a send with "Claude Code is asking whether to trust <folder>" when no trust question is on screen (Mac admin session, 2026-12-11: the agent had talked about the dialog, so its own text above the prompt held "Accessing workspace:", "Yes, I trust this folder" and the footer, and the check looked for the phrase anywhere on the screen). The question is now recognised by its structure at the bottom of the screen (`onTrustDialog`: key-hint footer in the last lines, "Accessing workspace:" block, the two rows "No, exit" and "Yes, I trust this folder" each alone on a line); the agent-view placeholder is anchored the same way (`onAgentView`), and `onDialog` counts a footer only on a short row of key hints (an agent sentence mentioning "Esc to cancel" no longer makes a menu). Fixture `testdata/menus/trust-quoted-idle.ansi`.
