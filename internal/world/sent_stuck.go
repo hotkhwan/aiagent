@@ -78,7 +78,7 @@ func viewScreen(screen string, ok bool) paneView {
 // record changed and whether the service should type the text again (the
 // record is already marked for it, before the keys are pressed).
 func stuckTyped(r *sentRecord, v transcriptView, all []sentRecord, peek func() paneView, timeout time.Duration, now time.Time) (changed, retry bool) {
-	if r.Status != SentSending || r.TypedAt == nil || now.Sub(*r.TypedAt) < timeout {
+	if r.Status != SentSending || r.TypedAt == nil {
 		return false, false
 	}
 	if v.resolved && !logsQueue(v.runtime) {
@@ -88,8 +88,12 @@ func stuckTyped(r *sentRecord, v transcriptView, all []sentRecord, peek func() p
 		r.Status, r.Error, r.StatusAt = st, why, now
 		return true, false
 	}
+	// the twin of a delivered message needs no waiting
 	if shadowOfStarted(*r, all) {
 		return set(SentStarted, "")
+	}
+	if now.Sub(*r.TypedAt) < timeout {
+		return false, false
 	}
 	pv := peek()
 	switch {
