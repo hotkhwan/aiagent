@@ -1927,6 +1927,11 @@ button.rtChip:hover { background: #1D2440 }
 .promptBox button { text-align: left; display: flex; flex-direction: column; gap: 2px; white-space: normal }
 .promptBox button small { color: var(--muted); font-weight: 400 }
 .promptBox button[disabled] { opacity: .5; cursor: not-allowed }
+.promptBox .trustFolder { display: block; overflow-wrap: anywhere; padding: 6px 10px; border-radius: 8px; background: var(--sky2); border: 1px solid var(--line); font-size: 13px }
+.promptBox .trustWarn { color: var(--muted); font-size: 13px }
+.promptBox .trustHome { color: var(--amber); font-weight: 600 }
+.promptBox .trustBtns { display: flex; flex-wrap: wrap; gap: 8px }
+.promptBox .trustBtns button { flex: 1 1 160px; align-items: center; text-align: center; min-height: 44px }
 /* a menu driven with keys: the whole screen scrolls, so a phone window keeps the chat in view */
 .promptScreen { margin: 0; padding: 10px 12px; background: var(--sky2); border: 1px solid var(--line); border-radius: 8px; color: var(--ink); font: 13px/1.45 ui-monospace, Menlo, monospace; white-space: pre; max-height: 22em; overflow: auto }
 .promptScreen:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px }
