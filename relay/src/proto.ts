@@ -16,14 +16,72 @@ const isUint32 = (n: unknown): n is number => typeof n === 'number' && Number.is
 
 export type Route = { kind: 'server'; serverId: string } | { kind: 'device'; serverId: string; device: string };
 
-export function routeRequest(method: string, url: URL): Route | null {
+/**
+ * deviceHash transport (ADR 0003). A device offers two WebSocket subprotocols: the fixed marker and
+ * `aiagent.device.<64 hex>`. The URL carries nothing. The answer selects the marker only, so the hash is
+ * never echoed. Anything else in the offer, a repeated marker or a second device entry is refused: one
+ * request must never mean two devices.
+ */
+/** Internal Worker to Durable Object header carrying the device the Worker admitted. Not a client input. */
+export const DEVICE_HEADER = 'X-Relay-Device';
+export const DEVICE_MARKER = 'aiagent.relay.v1';
+const DEVICE_PREFIX = 'aiagent.device.';
+
+export function parseDeviceOffer(protocols: string | null | undefined): string | null {
+  if (typeof protocols !== 'string' || protocols.length > 512) return null;
+  let marker = 0;
+  let device: string | null = null;
+  for (const raw of protocols.split(',')) {
+    const p = raw.trim();
+    if (p === DEVICE_MARKER) marker++;
+    else if (p.startsWith(DEVICE_PREFIX) && device === null && isHash(p.slice(DEVICE_PREFIX.length))) device = p.slice(DEVICE_PREFIX.length);
+    else return null;
+  }
+  return marker === 1 ? device : null;
+}
+
+export interface RouteOptions {
+  /** Value of the Sec-WebSocket-Protocol request header. */
+  protocols?: string | null;
+  /** Accept the old `?device=` query as well. Only for the echo/preview tests; never the default. */
+  legacyQuery?: boolean;
+}
+
+/** The path part of a route: which kind and which serverId. The device is decided separately. */
+export function routePath(method: string, url: URL): { kind: 'server' | 'device'; serverId: string } | null {
   if (method !== 'GET') return null;
   const m = /^\/v0\/(server|device)\/([^/]+)$/.exec(url.pathname);
   if (!m || !SERVER_ID_RE.test(m[2])) return null;
-  if (m[1] === 'server') return { kind: 'server', serverId: m[2] };
-  const device = url.searchParams.get('device');
-  if (!isHash(device)) return null;
-  return { kind: 'device', serverId: m[2], device };
+  return { kind: m[1] as 'server' | 'device', serverId: m[2] };
+}
+
+export function routeRequest(method: string, url: URL, opts: RouteOptions = {}): Route | null {
+  const r = routePath(method, url);
+  if (!r) return null;
+  if (r.kind === 'server') return { kind: 'server', serverId: r.serverId };
+  const q = url.searchParams.get('device');
+  if (opts.legacyQuery && url.searchParams.has('device')) {
+    return isHash(q) ? { kind: 'device', serverId: r.serverId, device: q } : null;
+  }
+  // A hash in the URL is refused even when a valid offer is also present: it would end up in logs.
+  if (url.searchParams.has('device')) return null;
+  const device = parseDeviceOffer(opts.protocols);
+  return device ? { kind: 'device', serverId: r.serverId, device } : null;
+}
+
+/** Equal-length lowercase hex strings, compared without stopping at the first difference. */
+export function ctEqualHex(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+/** Whether `list` holds `x`; every entry is compared, so the time does not say where (or whether) it matched. */
+export function ctIncludes(list: readonly string[], x: string): boolean {
+  let found = 0;
+  for (const e of list) found |= ctEqualHex(e, x) ? 1 : 0;
+  return found === 1;
 }
 
 /** connId (uint32 big endian) + payload, for device to server frames. */

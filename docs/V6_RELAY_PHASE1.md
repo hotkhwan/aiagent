@@ -120,7 +120,7 @@ bytes 2..  Noise message (handshake) or Noise transport ciphertext (DATA)
 |---|---|---|
 | 0 | server | `OpenPairing()` makes the ticket. **[proposal]** reuse the existing `pairState` ticket (32 bytes, `pair.go`) as the psk so the same code can be consumed only once by either path (HTTP redeem or relay), with one atomic `take`. Sends `{"op":"pair","until":now+600}` to the relay (no secret). |
 | 1 | web/app | reads the link `https://www.joinanny.com/pair#...` (fragment never leaves the browser; layout owned by phase 0), builds `serverId`, server X25519 + Ed25519 public keys, ticket, relay URL. Device refuses a link whose `serverId` is not `ServerID(x25519, ed25519)` (`TestDeviceRejectsServerIDMismatch`). |
-| 2 | device | connects `GET /v0/device/<serverId>?device=<hash>`, sends `PAIR_M1`. |
+| 2 | device | connects `GET /v0/device/<serverId>` offering subprotocol `aiagent.device.<hash>` (ADR 0003), sends `PAIR_M1`. |
 | 3 | server | `AcceptPairing` consumes the ticket on this call, win or lose (`TestPairingSecretReusedFails`), answers `PAIR_M2`. |
 | 4 | device | `Finish` returns the 6-digit SAS (derived from the handshake hash, so the relay cannot compute it) and a key-confirmation frame, sent as the first DATA frame. |
 | 5 | owner | types the SAS shown on the phone into aiagent (`Confirm`; one attempt, `TestSASMismatchNeverAddsDevice`). |
@@ -190,10 +190,9 @@ bytes 6..  body
 ### 4.6 Metadata the relay sees (to state in the privacy text, not hide)
 
 `serverId`, `deviceHash`, connect/disconnect times, frame sizes and timing, IP of
-each side. Open item for agy: `deviceHash` rides in the URL query (doc 43 Q3);
-browsers cannot set headers on WebSocket, so options are query (never log it,
-test that the Worker does not) or first-frame after upgrade (relay then cannot
-filter before accept). Decision in slice R1.
+each side. Decided in slice R1 (`docs/adr/0003-relay-devicehash-transport.md`): `deviceHash`
+travels as a `Sec-WebSocket-Protocol` entry, not in the URL; the relay can still
+refuse before accepting a socket.
 
 ## 5. Per-platform client plan
 

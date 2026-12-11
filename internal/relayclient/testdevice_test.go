@@ -130,11 +130,10 @@ const deviceTimeout = 10 * time.Second
 func dialDevice(base, sid string, dev *relaycrypto.Device, rec *recorder) (*testDevice, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), deviceTimeout)
 	defer cancel()
-	url := fmt.Sprintf("%s/v0/device/%s?device=%s", base, sid, dev.Hash())
 	if rec != nil {
-		rec.noteMeta("dial " + url)
+		rec.noteMeta("dial " + base + "/v0/device/" + sid)
 	}
-	c, err := dialWebSocket(ctx, url, nil)
+	c, err := DialDevice(ctx, base, sid, dev.Hash())
 	if err != nil {
 		if rec != nil {
 			rec.noteMeta("dial error: " + err.Error())

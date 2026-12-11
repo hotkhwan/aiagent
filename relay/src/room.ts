@@ -5,6 +5,8 @@ import { DurableObject } from 'cloudflare:workers';
 import {
   BUDGET_BYTES,
   BUDGET_FRAMES,
+  DEVICE_HEADER,
+  DEVICE_MARKER,
   CLOSE_OVER_BUDGET,
   MAX_CONTROL,
   MAX_DEVICES,
@@ -16,12 +18,14 @@ import {
   SERVER_MAX_QUEUED,
   type Attachment,
   charge,
+  ctEqualHex,
+  ctIncludes,
   isHash,
   parseAttachment,
   parseControl,
   parseServerFrame,
   prefixFrame,
-  routeRequest,
+  routePath,
 } from './proto';
 
 async function sha256Hex(s: string): Promise<string> {
@@ -89,12 +93,14 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
   }
 
   async fetch(request: Request): Promise<Response> {
-    const route = routeRequest(request.method, new URL(request.url));
-    if (!route) return new Response('not found', { status: 404 });
+    // Only the Worker reaches this object; it sets DEVICE_HEADER from the offer it validated.
+    const route = routePath(request.method, new URL(request.url));
+    const device = request.headers.get(DEVICE_HEADER);
+    if (!route || (route.kind === 'device' && !isHash(device))) return new Response('not found', { status: 404 });
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
       return new Response('websocket upgrade required', { status: 426 });
     }
-    return route.kind === 'server' ? this.acceptServer(request) : this.acceptDevice(route.device);
+    return route.kind === 'server' ? this.acceptServer(request) : this.acceptDevice(device as string);
   }
 
   /** Generation of the current server socket (0 = never connected). Kept in storage so it survives hibernation. */
@@ -114,11 +120,13 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
     const hash = await sha256Hex(key);
     const stored = await this.ctx.storage.get<string>('serverKeyHash');
     if (stored === undefined) await this.ctx.storage.put('serverKeyHash', hash);
-    else if (stored !== hash) return new Response('unauthorized', { status: 401 });
+    else if (!ctEqualHex(stored, hash)) return new Response('unauthorized', { status: 401 });
 
     // Bump the generation before closing the old socket: from here on nothing it sends has any effect.
     const gen = (await this.serverGen()) + 1;
     await this.ctx.storage.put('serverGen', gen);
+    // A pair window belongs to one server connection: a new one must say again that a ticket is open.
+    await this.ctx.storage.delete('pairUntil');
     for (const old of this.ctx.getWebSockets('server')) safeClose(old, 4000, 'replaced');
 
     const pair = new WebSocketPair();
@@ -137,7 +145,7 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
   private async acceptDevice(device: string): Promise<Response> {
     const allow = (await this.ctx.storage.get<string[]>('allow')) ?? [];
     const pairUntil = (await this.ctx.storage.get<number>('pairUntil')) ?? 0;
-    if (!allow.includes(device) && !(Date.now() < pairUntil * 1000)) {
+    if (!ctIncludes(allow, device) && !(Date.now() < pairUntil * 1000)) {
       return new Response('forbidden', { status: 403 });
     }
     if (this.ctx.getWebSockets('device').length >= MAX_DEVICES) {
@@ -164,7 +172,8 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
     const server = await this.server();
     if (server) safeSend(server, JSON.stringify({ op: 'open', conn: connId, device, gen }));
     else safeSend(ws, NOSERVER);
-    return new Response(null, { status: 101, webSocket: client });
+    // Selects the marker only: the offer's device entry (the hash) is never echoed.
+    return new Response(null, { status: 101, webSocket: client, headers: { 'Sec-WebSocket-Protocol': DEVICE_MARKER } });
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
@@ -221,6 +230,9 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
     if (a?.role === 'device') {
       const server = await this.server();
       if (server) safeSend(server, JSON.stringify({ op: 'closed', conn: a.connId, gen: a.gen }));
+    } else if (a?.role === 'server' && a.gen === (await this.serverGen())) {
+      // The server that said a ticket was open is gone; nobody can complete a pairing now.
+      await this.ctx.storage.delete('pairUntil');
     }
   }
 
