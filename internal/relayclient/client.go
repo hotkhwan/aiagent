@@ -7,6 +7,7 @@
 package relayclient
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -414,16 +415,77 @@ func (s *session) readLoop() error {
 	}
 }
 
+// controlMsg is the part of a relay control message the client reads.
+type controlMsg struct {
+	Op   string
+	Conn *uint32
+	Gen  json.RawMessage
+}
+
+// decodeControl reads one control message strictly (R5-2). encoding/json is
+// case-insensitive and last-key-wins, the Worker's JSON.parse is case-sensitive
+// and last-wins, so the same text could mean different things to the two. It is
+// refused outright (ok false) when a known key (op, conn, gen) appears twice or
+// in another case ("GEN", "Gen"); unknown keys and anything nested are ignored.
+func decodeControl(b []byte) (m controlMsg, ok bool) {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return m, false
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		kt, err := dec.Token()
+		if err != nil {
+			return m, false
+		}
+		k, _ := kt.(string)
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return m, false
+		}
+		var field string
+		for _, known := range [...]string{"op", "conn", "gen"} {
+			if strings.EqualFold(k, known) {
+				if k != known || seen[k] {
+					return m, false
+				}
+				field = k
+			}
+		}
+		if field == "" {
+			continue
+		}
+		seen[field] = true
+		switch field {
+		case "op":
+			if json.Unmarshal(raw, &m.Op) != nil {
+				return m, false
+			}
+		case "conn":
+			var c uint32
+			if string(raw) == "null" || json.Unmarshal(raw, &c) != nil {
+				return m, false
+			}
+			m.Conn = &c
+		case "gen":
+			m.Gen = raw
+		}
+	}
+	if _, err := dec.Token(); err != nil {
+		return m, false
+	}
+	if dec.More() { // trailing data after the object
+		return m, false
+	}
+	return m, true
+}
+
 func (s *session) control(b []byte) {
 	if string(b) == "pong" || len(b) > 1024 {
 		return
 	}
-	var m struct {
-		Op   string          `json:"op"`
-		Conn *uint32         `json:"conn"`
-		Gen  json.RawMessage `json:"gen"` // unknown fields are ignored
-	}
-	if json.Unmarshal(b, &m) != nil || m.Conn == nil {
+	m, ok := decodeControl(b)
+	if !ok || m.Conn == nil {
 		return
 	}
 	// A missing gen is 0 ("the relay sent none"). One that is present must be

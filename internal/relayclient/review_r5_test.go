@@ -152,3 +152,104 @@ func TestLegacyIDReuseAfterClosedStillServes(t *testing.T) {
 		t.Fatalf("expected the reused id to hold 1 session, have %d", n)
 	}
 }
+
+// ---- R5-3: the worker must call ServeGen with the relay's generation ----
+
+// The assertion looks at the handler's own state, not at a session made on the
+// device side (a device Seal can never show which key the handler used).
+func TestWorkerHandsTheGenerationToTheHandler(t *testing.T) {
+	r := newHandlerRig(t)
+	s := newR4Session(t, r.h)
+	s.control([]byte(`{"op":"open","conn":7,"gen":3}`))
+	_, m1, err := r.dev.StartReconnect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.dispatch(7, m1)
+	deadline := time.After(5 * time.Second)
+	for r.h.connCount() == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("handler never created a session")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	r.h.mu.Lock()
+	_, atGen := r.h.conns[connRef{7, 3}]
+	_, atZero := r.h.conns[connRef{7, 0}]
+	r.h.mu.Unlock()
+	if !atGen || atZero {
+		t.Fatalf("session stored at (7,3)=%v, at (7,0)=%v; the worker did not call ServeGen with the generation", atGen, atZero)
+	}
+}
+
+// ---- R5-2: strict control messages (no duplicate keys, no case variants) ----
+
+func TestControlRejectsAmbiguousKeys(t *testing.T) {
+	bad := []struct{ name, raw string }{
+		{"duplicate gen valid then invalid", `{"op":"closed","conn":7,"gen":2,"gen":null}`},
+		{"duplicate gen invalid then valid", `{"op":"closed","conn":7,"gen":null,"gen":2}`},
+		{"duplicate gen both valid", `{"op":"closed","conn":7,"gen":2,"gen":3}`},
+		{"upper GEN", `{"op":"closed","conn":7,"GEN":2}`},
+		{"mixed Gen", `{"op":"closed","conn":7,"Gen":2}`},
+		{"gen and GEN", `{"op":"closed","conn":7,"gen":2,"GEN":3}`},
+		{"GEN then gen", `{"op":"closed","conn":7,"GEN":3,"gen":2}`},
+		{"duplicate conn", `{"op":"closed","conn":7,"conn":8,"gen":2}`},
+		{"upper CONN", `{"op":"closed","CONN":7,"gen":2}`},
+		{"duplicate op", `{"op":"closed","op":"open","conn":7,"gen":2}`},
+		{"upper OP", `{"OP":"closed","conn":7,"gen":2}`},
+		{"conn null", `{"op":"closed","conn":null,"gen":2}`},
+		{"trailing data", `{"op":"closed","conn":7,"gen":2} {"x":1}`},
+		{"escaped key spells gen", `{"op":"closed","conn":7,"\u0067en":3,"gen":2}`},
+	}
+	for _, tc := range bad {
+		for _, h := range []struct {
+			name string
+			h    Handler
+		}{{"echo", EchoHandler{}}, {"noise", &NoiseHandler{}}} {
+			t.Run(h.name+"/"+tc.name, func(t *testing.T) {
+				s := newR4Session(t, h.h)
+				s.control([]byte(`{"op":"open","conn":7,"gen":2}`))
+				before := s.connStateFor(7)
+				if before == nil {
+					t.Fatal("setup: connection 7 not open")
+				}
+				s.control([]byte(tc.raw))
+				if got := s.connStateFor(7); got != before {
+					t.Fatalf("ambiguous message %s changed the connection", tc.raw)
+				}
+				// an open with the same shape must not open a connection either
+				s.control([]byte(`{"op":"open","conn":9,"gen":2,"gen":3}`))
+				if s.connStateFor(9) != nil {
+					t.Fatal("open with a duplicate gen was accepted")
+				}
+			})
+		}
+	}
+}
+
+func TestControlStrictDecoderKeepsValidMessages(t *testing.T) {
+	good := []string{
+		`{"op":"closed","conn":7,"gen":2}`,
+		`{"gen":2,"conn":7,"op":"closed"}`,
+		` {"op":"closed", "conn":7, "gen":2, "extra":{"gen":1,"gen":5,"GEN":9}} `, // nested keys belong to an ignored value
+		`{"op":"closed","conn":7,"gen":2,"unknown":[1,{"gen":3}],"Other":true}`,
+		`{"op":"closed","conn":7,"gen":2,"genx":1,"gen2":4,"xgen":5}`, // other names, not variants
+	}
+	for _, raw := range good {
+		s := newR4Session(t, EchoHandler{})
+		s.control([]byte(`{"op":"open","conn":7,"gen":2}`))
+		if s.connStateFor(7) == nil {
+			t.Fatal("setup: connection 7 not open")
+		}
+		s.control([]byte(raw))
+		if s.connStateFor(7) != nil {
+			t.Errorf("valid message not applied: %s", raw)
+		}
+	}
+	s := newR4Session(t, EchoHandler{})
+	s.control([]byte(`{"gen":4,"extra":{"gen":1,"gen":2},"op":"open","conn":3}`))
+	if cs := s.connStateFor(3); cs == nil || cs.gen != 4 {
+		t.Fatalf("valid open not applied with its own gen: %+v", cs)
+	}
+}
