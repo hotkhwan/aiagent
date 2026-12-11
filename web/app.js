@@ -3229,7 +3229,7 @@ function sentChip (m) {
     queued: '🕓 ' + tr('อยู่ในคิว') + (m.position ? ' (' + tr('ลำดับที่ ') + m.position + ')' : ''),
     sending: '🕓 ' + tr('กำลังส่ง'),
     delivered: '✓ ' + tr('ถึง agent แล้ว'),
-    started: '✓✓ ' + tr('agent เริ่มทำแล้ว'),
+    started: '✓ ' + tr('agent เริ่มทำแล้ว'),
     failed: m.cliError ? '⚠️ ' + tr('agent ตอบไม่ได้: ') + cliErrReason(m.cliError.kind) : '⚠️ ' + tr('ส่งไม่สำเร็จ'),
     unknown: '❔ ' + tr('ไม่ทราบสถานะ — ข้อความอาจถึงแล้ว'),
     cancelled: tr('ยกเลิกแล้ว')
@@ -3248,7 +3248,7 @@ function sentFrom (m) {
   }[m.source] || tr('ผู้ใช้')
 }
 // drawOutgoing shows, at the foot of the chat, each message not yet picked up
-// with its status, and marks the conversation's own copy of a started one ✓✓.
+// with its status, and marks the conversation's own copy of a started one ✓.
 function drawOutgoing () {
   const log = $('insp').querySelector('.chatLog')
   if (!log || !st.sel) return

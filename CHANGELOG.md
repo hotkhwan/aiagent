@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## Unreleased
+
+- feat(web): a started message shows one check mark ("✓ agent started it") instead of two; the app keeps its text until the next app build
+
 ## v1.32.13 (2026-12-11)
 
 - test(relay): live smoke test of the V6 Noise path against a deployed preview Worker (`internal/relayclient/live_test.go`, `TestLive`, skipped unless `AIAGENT_RELAY_LIVE_URL` is set, never in CI; test payloads and ephemeral keys only, about 11 connections per run) and `docs/V6_RELAY_LIVE_TEST.md` (expectation vs observed, latency, cost counters, not tested). First run against `aiagent-relay-v0` (main d69fbc3): all checks held, no product change.
