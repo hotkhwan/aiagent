@@ -121,7 +121,8 @@ Raise the numbers only with a measurement from a real relay.
 1. In the relay branch: `cd relay && npx wrangler dev` (default `http://127.0.0.1:8787`).
 2. `aiagent serve --relay-url ws://127.0.0.1:8787 --relay-server-id abcdefghijklmnopqrstuvwxyz --relay-echo`
 3. Connect a test device socket to
-   `ws://127.0.0.1:8787/v0/device/<serverId>?device=<64 hex>` while a pairing
+   `ws://127.0.0.1:8787/v0/device/<serverId>` offering the subprotocols
+   `aiagent.relay.v1, aiagent.device.<64 hex>` (ADR 0003; `internal/relayclient.DialDevice`) while a pairing
    window is open (or after the hash is in the allow list), send a binary
    frame, and expect the same bytes back.
 

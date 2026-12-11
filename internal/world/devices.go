@@ -225,12 +225,45 @@ func (s *Store) addDevice(id Identity, info DeviceInfo) (DeviceToken, string, er
 // phones paired under those. Their rows stay, with a hash no one holds, so the
 // admin can reissue them from the web; the rooms behind them are untouched.
 func (s *Store) RevokeDevice(by Identity, deviceID string) error {
+	removed, err := s.revokeDevice(by, deviceID)
+	if err == nil {
+		s.notifyDevicesRevoked(removed)
+	}
+	return err
+}
+
+// notifyDevicesRevoked calls OnDevicesRevoked with the ids of devices a write removed. It is a no-op for
+// none, and must run after the state is written and the tokens lock is released.
+func (s *Store) notifyDevicesRevoked(ids []string) {
+	if len(ids) > 0 && s.OnDevicesRevoked != nil {
+		s.OnDevicesRevoked(ids)
+	}
+}
+
+// devicesGone lists the ids in before that are not in after.
+func devicesGone(before, after []DeviceToken) []string {
+	left := map[string]bool{}
+	for _, d := range after {
+		left[d.ID] = true
+	}
+	gone := []string{}
+	for _, d := range before {
+		if !left[d.ID] {
+			gone = append(gone, d.ID)
+		}
+	}
+	return gone
+}
+
+// revokeDevice does the revoke under the tokens lock and returns the ids of the devices that are gone.
+func (s *Store) revokeDevice(by Identity, deviceID string) ([]string, error) {
 	tokensMu.Lock()
 	defer tokensMu.Unlock()
 	st, err := s.Load()
 	if err != nil {
-		return err
+		return nil, err
 	}
+	before := st.Devices
 	kept := []DeviceToken{}
 	found := false
 	for _, d := range st.Devices {
@@ -241,7 +274,7 @@ func (s *Store) RevokeDevice(by Identity, deviceID string) error {
 		kept = append(kept, d)
 	}
 	if !found {
-		return ErrNotFound("ไม่พบอุปกรณ์นี้")
+		return nil, ErrNotFound("ไม่พบอุปกรณ์นี้")
 	}
 	// the browsers this phone signed in go with it
 	children := kept
@@ -253,9 +286,12 @@ func (s *Store) RevokeDevice(by Identity, deviceID string) error {
 	}
 	st.Devices = kept
 	if err := endTokensOf(&st, map[string]bool{deviceID: true}); err != nil {
-		return err
+		return nil, err
 	}
-	return s.write(st)
+	if err := s.write(st); err != nil {
+		return nil, err
+	}
+	return devicesGone(before, st.Devices), nil
 }
 
 // endTokensOf ends the user tokens the given phones made or reissued, and the

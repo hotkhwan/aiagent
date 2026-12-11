@@ -23,7 +23,7 @@ const HASH = 'f'.repeat(64);
 describe('routeRequest', () => {
   it('accepts the two documented routes', () => {
     expect(routeRequest('GET', new URL(`https://x/v0/server/${SID}`))).toEqual({ kind: 'server', serverId: SID });
-    expect(routeRequest('GET', new URL(`https://x/v0/device/${SID}?device=${HASH}`))).toEqual({
+    expect(routeRequest('GET', new URL(`https://x/v0/device/${SID}?device=${HASH}`), { legacyQuery: true })).toEqual({
       kind: 'device',
       serverId: SID,
       device: HASH,
@@ -91,6 +91,48 @@ describe('parseControl', () => {
     expect(parseControl('{"op":"close","conn":5}', now)).toEqual({ op: 'close', conn: 5 });
     expect(parseControl('{"op":"close","conn":-1}', now)).toBeNull();
     expect(parseControl('{"op":"close","conn":4294967296}', now)).toBeNull();
+  });
+  it('close: gen is accepted when valid and an invalid one drops the whole message', () => {
+    expect(parseControl('{"op":"close","conn":5,"gen":2}', now)).toEqual({ op: 'close', conn: 5, gen: 2 });
+    expect(parseControl('{"op":"close","conn":5,"gen":0}', now)).toBeNull();
+    expect(parseControl('{"op":"close","conn":5,"gen":null}', now)).toBeNull();
+  });
+  // R5-2: the Go client reads control messages with its own parser; text both sides could read
+  // differently (duplicate or case-variant keys) is refused outright, on both sides.
+  describe('strict keys (R5-2)', () => {
+    const ambiguous: Array<[string, string]> = [
+      ['duplicate gen, valid then invalid', '{"op":"close","conn":5,"gen":2,"gen":null}'],
+      ['duplicate gen, invalid then valid', '{"op":"close","conn":5,"gen":null,"gen":2}'],
+      ['duplicate gen, both valid', '{"op":"close","conn":5,"gen":2,"gen":3}'],
+      ['GEN', '{"op":"close","conn":5,"GEN":2}'],
+      ['Gen', '{"op":"close","conn":5,"Gen":2}'],
+      ['gen and GEN', '{"op":"close","conn":5,"gen":2,"GEN":3}'],
+      ['GEN then gen', '{"op":"close","conn":5,"GEN":3,"gen":2}'],
+      ['duplicate conn', '{"op":"close","conn":5,"conn":6}'],
+      ['CONN', '{"op":"close","CONN":5}'],
+      ['duplicate op', '{"op":"close","op":"pair","conn":5}'],
+      ['OP', '{"OP":"close","conn":5}'],
+      ['escaped key spelling gen', '{"op":"close","conn":5,"\\u0067en":3,"gen":2}'],
+      ['duplicate devices', `{"op":"allow","devices":["${HASH}"],"devices":[]}`],
+      ['Devices', `{"op":"allow","Devices":["${HASH}"]}`],
+      ['duplicate until', '{"op":"pair","until":0,"until":1}'],
+      ['UNTIL', '{"op":"pair","UNTIL":0}'],
+    ];
+    for (const [name, raw] of ambiguous) {
+      it(`refuses ${name}`, () => expect(parseControl(raw, now)).toBeNull());
+    }
+    it('keeps valid messages unchanged, including nested and unknown keys', () => {
+      expect(parseControl('{"gen":2,"conn":5,"op":"close"}', now)).toEqual({ op: 'close', conn: 5, gen: 2 });
+      expect(parseControl('{"op":"close","conn":5,"gen":2,"extra":{"gen":1,"gen":9,"GEN":3}}', now)).toEqual({
+        op: 'close',
+        conn: 5,
+        gen: 2,
+      });
+      expect(parseControl('{"op":"close","conn":5,"genx":1,"xgen":2,"Other":[{"gen":1,"gen":2}],"s":"\\"gen\\":1"}', now)).toEqual({
+        op: 'close',
+        conn: 5,
+      });
+    });
   });
   it('junk is null', () => {
     expect(parseControl('not json', now)).toBeNull();

@@ -197,7 +197,9 @@ describe('forwarding', () => {
   it('a device that connects while no server is present gets noserver at once', async () => {
     const id = freshServerId();
     const s = (await connectServer(id)).c!;
-    s.ws.send(JSON.stringify({ op: 'pair', until: nowSec() + 60 }));
+    // An allowlisted device may connect while the server is away (a pair window may not: see r1.test.ts).
+    s.ws.send(JSON.stringify({ op: 'allow', devices: [dev(1)] }));
+    await expect.poll(async () => (await connectDevice(id, dev(1))).res.status).toBe(101);
     s.ws.close(1000, 'gone');
     await s.waitClosed();
     let d: import('./helpers').Client | undefined;

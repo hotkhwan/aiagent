@@ -1,0 +1,104 @@
+Gemini 4 Neon
+
+**AI-assisted review, not an independent cryptographic audit.**
+
+## Baseline Test Run
+
+Ran `npx vitest run --root relay` from `/tmp/r6rev` before any edits:
+
+```text
+ RUN  v4.1.11 /private/tmp/r6rev/relay
+
+ Test Files  6 passed (6)
+      Tests  119 passed (119)
+   Start at  14:35:10
+   Duration  3.51s (transform 176ms, setup 0ms, import 340ms, tests 6.72s, environment 0ms)
+```
+
+Files read: [0003-relay-devicehash-transport.md](file:///tmp/r6rev/docs/adr/0003-relay-devicehash-transport.md), [index.ts](file:///tmp/r6rev/relay/src/index.ts), [proto.ts](file:///tmp/r6rev/relay/src/proto.ts), [room.ts](file:///tmp/r6rev/relay/src/room.ts), [wrangler.toml](file:///tmp/r6rev/relay/wrangler.toml), [wrangler.test.toml](file:///tmp/r6rev/relay/wrangler.test.toml), [vitest.config.ts](file:///tmp/r6rev/relay/vitest.config.ts), [a4.test.ts](file:///tmp/r6rev/relay/test/a4.test.ts), [backpressure.test.ts](file:///tmp/r6rev/relay/test/backpressure.test.ts), [hardening.test.ts](file:///tmp/r6rev/relay/test/hardening.test.ts), [helpers.ts](file:///tmp/r6rev/relay/test/helpers.ts), [proto.test.ts](file:///tmp/r6rev/relay/test/proto.test.ts), [r1.test.ts](file:///tmp/r6rev/relay/test/r1.test.ts), [relay.test.ts](file:///tmp/r6rev/relay/test/relay.test.ts), [env.d.ts](file:///tmp/r6rev/relay/test/env.d.ts), [revoke.go](file:///tmp/r6rev/internal/relayclient/revoke.go), [client.go](file:///tmp/r6rev/internal/relayclient/client.go), and [transport.go](file:///tmp/r6rev/internal/relayclient/transport.go).
+
+---
+
+## Findings
+
+All TS failing tests below are in [review_r6.test.ts](file:///tmp/r6rev/relay/test/review_r6.test.ts) and were **ran** with `npx vitest run --root relay` (6 original files: 119 passed; `review_r6.test.ts`: 9 failed).
+
+- **id**: `R6-1`
+  - **severity**: Medium
+  - **file:line**: [room.ts:64](file:///tmp/r6rev/relay/src/room.ts#L64), [room.ts:74](file:///tmp/r6rev/relay/src/room.ts#L74), [room.ts:147-150](file:///tmp/r6rev/relay/src/room.ts#L147-L150), [room.ts:202](file:///tmp/r6rev/relay/src/room.ts#L202), [room.ts:217](file:///tmp/r6rev/relay/src/room.ts#L217)
+  - **claim** (read + ran): DO-initiated closes of the current server socket (`withinBudget` 1013, `relayTo` 1013 `peer too slow`, oversize control 1009, oversize binary frame 1009) call `safeClose` without deleting `pairUntil` from storage, and `acceptDevice` does not verify that a live `OPEN` server socket exists before honoring `pairUntil`. When the server peer is stalled or unresponsive and does not complete the WebSocket close handshake (the exact failure mode of `relayTo` `peer too slow` or a half-open drop), `webSocketClose` does not run, so `pairUntil` remains active in storage and `acceptDevice` continues admitting arbitrary unallowlisted devices with `101` (up to `pairUntil` expiry, 10 minutes).
+  - **failing test**: `R6-1` in [review_r6.test.ts:18-40](file:///tmp/r6rev/relay/test/review_r6.test.ts#L18-L40) via `npx vitest run --root relay test/review_r6.test.ts` (received `101`, expected `403`).
+
+- **id**: `R6-2`
+  - **severity**: Medium
+  - **file:line**: [room.ts:138-141](file:///tmp/r6rev/relay/src/room.ts#L138-L141), [room.ts:182-185](file:///tmp/r6rev/relay/src/room.ts#L182-L185), [room.ts:229-236](file:///tmp/r6rev/relay/src/room.ts#L229-L236)
+  - **claim** (read + ran): Unlike replaced server sockets (which are fenced by `serverGen`), `deny` only calls `safeClose(d, 1008, 'revoked')` without marking the device socket's attachment as revoked/closed. While the revoked socket has not finished its close handshake (e.g., a stalled/non-cooperative device that ignores Close) or has runtime-delivered in-flight events: (a) `webSocketMessage` still forwards binary frames from the denied socket to the server after `{"op":"denied"}` has been sent; (b) on server reconnect (`acceptServer`), `this.ctx.getWebSockets('device')` still lists the closing socket and re-announces `{"op":"open","conn":...,"device":<revoked>,"gen":...}` to the new server (and it continues occupying one of the 8 `MAX_DEVICES` slots).
+  - **failing tests**: `R6-2a` and `R6-2b` in [review_r6.test.ts:45-94](file:///tmp/r6rev/relay/test/review_r6.test.ts#L45-L94) via `npx vitest run --root relay test/review_r6.test.ts` (`R6-2a` forwarded 1 binary frame after `deny`; `R6-2b` re-sent `open` for the denied device to `s2`).
+
+- **id**: `R6-3`
+  - **severity**: Low
+  - **file:line**: [room.ts:176](file:///tmp/r6rev/relay/src/room.ts#L176)
+  - **claim** (read + ran): `acceptDevice` unconditionally responds with `Sec-WebSocket-Protocol: aiagent.relay.v1` even when `LEGACY_DEVICE_QUERY="1"` admitted the device via `?device=` and the client offered no `Sec-WebSocket-Protocol` header. Per RFC 6455 §4.1, a compliant WebSocket client must fail the connection when the server selects a subprotocol the client did not offer. (Production is unaffected because `LEGACY_DEVICE_QUERY` is unset in [wrangler.toml](file:///tmp/r6rev/relay/wrangler.toml).)
+  - **failing test**: `R6-3` in [review_r6.test.ts:98-107](file:///tmp/r6rev/relay/test/review_r6.test.ts#L98-L107) via `npx vitest run --root relay test/review_r6.test.ts` (received `"aiagent.relay.v1"`, expected `null`).
+
+- **id**: `R6-4`
+  - **severity**: Low
+  - **file:line**: [proto.ts:62-65](file:///tmp/r6rev/relay/src/proto.ts#L62-L65)
+  - **claim** (read + ran): In `LEGACY_DEVICE_QUERY="1"` mode, `routeRequest` calls `url.searchParams.get('device')`, silently picking the first `?device=` value when multiple `?device=` parameters are present (and ignoring any conflicting `Sec-WebSocket-Protocol` device entry), violating the invariant in [proto.ts:22-23](file:///tmp/r6rev/relay/src/proto.ts#L22-L23) ("one request must never mean two devices"). (Unreachable in production config.)
+  - **failing test**: `R6-4` in [review_r6.test.ts:111-115](file:///tmp/r6rev/relay/test/review_r6.test.ts#L111-L115) via `npx vitest run --root relay test/review_r6.test.ts` (accepted first hash instead of returning `null`).
+
+- **id**: `R6-5`
+  - **severity**: Low
+  - **file:line**: [proto.ts:31](file:///tmp/r6rev/relay/src/proto.ts#L31), [proto.ts:35](file:///tmp/r6rev/relay/src/proto.ts#L35)
+  - **claim** (read + ran): `parseDeviceOffer` trims tokens with JavaScript `raw.trim()`, which strips non-OWS control and Unicode whitespace (`\x0b` VT, `\x0c` FF, `\u00a0` NBSP, `\ufeff`) rather than HTTP OWS (`SP`/`HTAB`) only. In `workerd`, Fetch `Headers` passes `\x0b` and `\u00a0` through to the Worker and admits the request with `101` instead of `404`. Additionally, `protocols.length > 512` checks UTF-16 code units rather than UTF-8 bytes, and when a non-ASCII header value like `\u00a0` is constructed in `workerd`, the runtime itself emits a stderr warning containing the raw `Sec-WebSocket-Protocol` value (including the `deviceHash`).
+  - **failing test**: `R6-5` in [review_r6.test.ts:119-134](file:///tmp/r6rev/relay/test/review_r6.test.ts#L119-L134) via `npx vitest run --root relay test/review_r6.test.ts` (`resVt.status` was `101`, expected `404`; stderr also logged the header with `\u00a0`).
+
+- **id**: `R6-6`
+  - **severity**: Low
+  - **file:line**: [proto.ts:67](file:///tmp/r6rev/relay/src/proto.ts#L67)
+  - **claim** (read + ran): The query-string refusal `if (url.searchParams.has('device')) return null;` is case-sensitive. A request to `/v0/device/<serverId>?DEVICE=<hash>` carrying a valid `Sec-WebSocket-Protocol` offer is admitted with `101` instead of refused with `404`, allowing a device hash in the URL to reach request logs contrary to [0003-relay-devicehash-transport.md](file:///tmp/r6rev/docs/adr/0003-relay-devicehash-transport.md) ("The URL is the bare route"). Rejecting any non-empty `url.search` on `/v0/device/` when `!opts.legacyQuery` closes this.
+  - **failing test**: `R6-6` in [review_r6.test.ts:138-149](file:///tmp/r6rev/relay/test/review_r6.test.ts#L138-L149) via `npx vitest run --root relay test/review_r6.test.ts` (received `101`, expected `404`).
+
+- **id**: `R6-7`
+  - **severity**: Low
+  - **file:line**: [proto.ts:145](file:///tmp/r6rev/relay/src/proto.ts#L145), [proto.ts:179-182](file:///tmp/r6rev/relay/src/proto.ts#L179-L182), [client.go:458-495](file:///tmp/r6rev/internal/relayclient/client.go#L458-L495), [client.go:515](file:///tmp/r6rev/internal/relayclient/client.go#L515)
+  - **claim** (read + ran): Residual parser divergences between TS `hasAmbiguousKeys`/`parseControl` and Go `decodeControl`/`control`:
+    1. (read + ran) `hasAmbiguousKeys` uses `k.toLowerCase()`, which leaves Unicode long-s `\u017f` unchanged, so TS accepts `{"op":"allow","devices":[...],"device\u017f":[]}`, whereas Go `strings.EqualFold("device\u017f", "devices")` is `true` (note: Go `decodeControl` currently checks only `op, conn, gen, device` — none of which contain `s` or `k` — so the 4 Go-decoded keys agree on case folding today, while TS checks 6 keys including `devices` and `until`).
+    2. (read + ran) TS `parseControl` accepts non-canonical JSON integer forms (`1e0`, `2.0`) via `JSON.parse` + `Number.isInteger`, whereas Go `decodeControl` (`json.Unmarshal` into `uint32` for `conn`) and `control` (`strconv.ParseUint` for `gen`) reject them.
+    3. (read only) Go `decodeControl` ([client.go:492](file:///tmp/r6rev/internal/relayclient/client.go#L492)) uses `if dec.More()` to reject trailing data, but in Go's `encoding/json`, `(*Decoder).More()` returns `false` on `}` or `]` as well as EOF — so Go accepts trailing-delimiter input like `{"op":"denied","device":"<h>"}}` or `{"op":"open","conn":1,"gen":1}]` that TS `JSON.parse` rejects.
+  - **failing tests**: `R6-7a` and `R6-7b` in [review_r6.test.ts:153-161](file:///tmp/r6rev/relay/test/review_r6.test.ts#L153-L161) via `npx vitest run --root relay test/review_r6.test.ts` (both returned parsed control objects instead of `null`).
+
+- **id**: `R6-8`
+  - **severity**: Info
+  - **file:line**: [proto.ts:73-78](file:///tmp/r6rev/relay/src/proto.ts#L73-L78), [room.ts:123](file:///tmp/r6rev/relay/src/room.ts#L123)
+  - **claim** (read + ran): `acceptServer` authenticates `X-Relay-Server-Key` by comparing `SHA-256` hex digests using hand-rolled JS `ctEqualHex` rather than Cloudflare Workers' native `crypto.subtle.timingSafeEqual` (verified available via `typeof crypto.subtle.timingSafeEqual === 'function'` in `workerd` during probing). Because SHA-256 preimage resistance protects the underlying key and `ctEqualHex` has no early exit in JS source, practical timing risk is negligible, but native `crypto.subtle.timingSafeEqual` on the 32-byte digests avoids V8 JIT assumptions.
+  - **evidence**: Read [room.ts:120-123](file:///tmp/r6rev/relay/src/room.ts#L120-L123) and [proto.ts:73-78](file:///tmp/r6rev/relay/src/proto.ts#L73-L78); ran `typeof crypto.subtle.timingSafeEqual === 'function'` in `workerd` (passed).
+
+---
+
+## Checks That Produced NO Finding
+
+- **Core `Sec-WebSocket-Protocol` parsing and echo** (read [proto.ts:27-41](file:///tmp/r6rev/relay/src/proto.ts#L27-L41), [room.ts:176](file:///tmp/r6rev/relay/src/room.ts#L176); ran [r1.test.ts:25-93](file:///tmp/r6rev/relay/test/r1.test.ts#L25-L93)): Missing header (production), missing marker, missing device, repeated marker, two device entries, uppercase hex/marker/prefix, bad length/chars inside tokens, extra unknown protocols, and empty tokens (trailing/double commas) are all refused with `404` before touching the Durable Object. Multiple `Sec-WebSocket-Protocol` headers are joined by Fetch `Headers.get` with `", "` and validated consistently. In normal subprotocol mode, `acceptDevice` echoes only `aiagent.relay.v1` and never echoes `deviceHash`.
+- **No Worker `console.*` / log leakage** (read [index.ts](file:///tmp/r6rev/relay/src/index.ts), [proto.ts](file:///tmp/r6rev/relay/src/proto.ts), [room.ts](file:///tmp/r6rev/relay/src/room.ts), [wrangler.toml:23-24](file:///tmp/r6rev/relay/wrangler.toml#L23-L24); ran `grep -rn console relay/src` → exit 1 / no matches; ran [r1.test.ts:96-120](file:///tmp/r6rev/relay/test/r1.test.ts#L96-L120)): Zero `console.*` calls exist in `relay/src/*.ts`, and `[observability] enabled = false` is set in [wrangler.toml](file:///tmp/r6rev/relay/wrangler.toml).
+- **Production unreachability of legacy `?device=` path** (read [wrangler.toml](file:///tmp/r6rev/relay/wrangler.toml), [wrangler.test.toml:14-16](file:///tmp/r6rev/relay/wrangler.test.toml#L14-L16), [index.ts:25](file:///tmp/r6rev/relay/src/index.ts#L25), [room.ts:97-99](file:///tmp/r6rev/relay/src/room.ts#L97-L99); ran [r1.test.ts:37-58](file:///tmp/r6rev/relay/test/r1.test.ts#L37-L58)): `LEGACY_DEVICE_QUERY` is absent from `wrangler.toml` (only set in `wrangler.test.toml`), gated by strict `env.LEGACY_DEVICE_QUERY === '1'` in `index.ts`, and `RelayRoom.fetch` never reads `url.searchParams`. (Note under test quality: no test inspects `wrangler.toml` directly.)
+- **External spoofing of `X-Relay-Device`** (read [index.ts:44-47](file:///tmp/r6rev/relay/src/index.ts#L44-L47), [room.ts:98-99](file:///tmp/r6rev/relay/src/room.ts#L98-L99); ran [r1.test.ts:73-85](file:///tmp/r6rev/relay/test/r1.test.ts#L73-L85)): `index.ts` clones the request into a mutable `Request`, unconditionally deletes `X-Relay-Device` (case-insensitive in Fetch `Headers`), and sets it solely from the validated `route.device` on device routes. Durable Objects cannot be invoked directly from outside the Worker.
+- **Pair window close on clean client close and server replacement** (read [room.ts:126-130](file:///tmp/r6rev/relay/src/room.ts#L126-L130), [room.ts:245-248](file:///tmp/r6rev/relay/src/room.ts#L245-L248); ran [r1.test.ts:123-176](file:///tmp/r6rev/relay/test/r1.test.ts#L123-L176)): Clean server close (`webSocketClose`) deletes `pairUntil` only when `a.gen === await this.serverGen()`, server replacement (`acceptServer`) bumps `serverGen` and deletes `pairUntil` before accepting the new socket, and `until > now + 600` is rejected.
+- **`serverGen` fencing of replaced server sockets & `deny`/`denied` allowlist semantics** (read [room.ts:112-115](file:///tmp/r6rev/relay/src/room.ts#L112-L115), [room.ts:187](file:///tmp/r6rev/relay/src/room.ts#L187), [room.ts:205-207](file:///tmp/r6rev/relay/src/room.ts#L205-L207), [room.ts:229-237](file:///tmp/r6rev/relay/src/room.ts#L229-L237); ran [hardening.test.ts:80-154](file:///tmp/r6rev/relay/test/hardening.test.ts#L80-L154), [a4.test.ts:17-86](file:///tmp/r6rev/relay/test/a4.test.ts#L17-L86)): A replaced server socket cannot execute `allow`, `pair`, `deny`, `close`, or binary forwarding once `serverGen` advances; `deny` is idempotent, removes the device from `allow`, and returns `{"op":"denied","device":...}`. (A subsequent `allow` from the *current* server socket intentionally re-adds a re-paired device, and an open `pairUntil` window intentionally admits arbitrary hashes at the relay layer while the Go Noise handler enforces pairing-ticket / `DeviceStore` checks.)
+- **Allowlist lookup loop structure (`ctIncludes`)** (read [proto.ts:80-85](file:///tmp/r6rev/relay/src/proto.ts#L80-L85); ran [r1.test.ts:208-222](file:///tmp/r6rev/relay/test/r1.test.ts#L208-L222)): `ctIncludes` compares every entry in `list` via `ctEqualHex` without short-circuiting on a match (note: list length 0..100 still scales linearly, and `deviceHash` is public-key derived metadata per ADR 0003).
+- **ASCII duplicate and case-variant control keys** (read [proto.ts:106-151](file:///tmp/r6rev/relay/src/proto.ts#L106-L151), [client.go:441-496](file:///tmp/r6rev/internal/relayclient/client.go#L441-L496); ran [proto.test.ts:102-136](file:///tmp/r6rev/relay/test/proto.test.ts#L102-L136), [a4.test.ts:67-76](file:///tmp/r6rev/relay/test/a4.test.ts#L67-L76)): `topLevelKeys` accurately scans valid JSON objects (including escaped quotes, `\uXXXX` escapes, and nested objects/arrays), and both TS and Go refuse ASCII duplicate or case-variant known keys.
+
+---
+
+## (g) Test Quality — Mutation Results
+
+Each mutation was applied in the scratch copy, tested by running the 6 existing test files (`npx vitest run --root relay test/a4.test.ts test/backpressure.test.ts test/hardening.test.ts test/proto.test.ts test/r1.test.ts test/relay.test.ts`), and immediately restored (verified 6/6 files, 119/119 tests passing after restoration).
+
+| Feature | Mutation (file:line) | Result (ran) | Test Quality Assessment |
+| --- | --- | --- | --- |
+| **Subprotocol transport** | [proto.ts:31](file:///tmp/r6rev/relay/src/proto.ts#L31): removed `\|\| protocols.length > 512` from `parseDeviceOffer` | **SURVIVED** (`6 passed, 119/119`) | Gap: no existing test enforces the ADR 0003 512-byte cap on `Sec-WebSocket-Protocol`. |
+| **Pair window close** | [room.ts:245](file:///tmp/r6rev/relay/src/room.ts#L245): dropped `&& a.gen === (await this.serverGen())` from `webSocketClose` | **SURVIVED** (`6 passed, 119/119`) | Gap: no existing test verifies that a delayed `webSocketClose` from a replaced server socket (`s1`) cannot wipe out a newly opened `pairUntil` on the replacement socket (`s2`). |
+| **Legacy query refusal** | [index.ts:25](file:///tmp/r6rev/relay/src/index.ts#L25): changed `env.LEGACY_DEVICE_QUERY === '1'` to `Boolean(env.LEGACY_DEVICE_QUERY)` | **KILLED** (`1 failed, 118/119`: [r1.test.ts:57](file:///tmp/r6rev/relay/test/r1.test.ts#L57) failed — `'true'` returned `101` instead of `404`) | Good coverage of strict `'1'` check; note separately that no test parses `relay/wrangler.toml` to guard against accidentally committing `LEGACY_DEVICE_QUERY = "1"` to production config. |
+| **Deny / denied** | [room.ts:234](file:///tmp/r6rev/relay/src/room.ts#L234): added `break;` after `safeClose(d, 1008, 'revoked')` so only one live socket of a denied device is closed | **KILLED** (`1 failed, 118/119`: [a4.test.ts:35](file:///tmp/r6rev/relay/test/a4.test.ts#L35) timed out waiting for `d1` close) | Caught incidentally because the `allowed()` helper ([a4.test.ts:12](file:///tmp/r6rev/relay/test/a4.test.ts#L12)) leaves an unclosed probe socket for `dev(1)`, making `d1` the second socket; an explicit multi-socket test per device would make this intentional and clearer. |
+
+AI-assisted review, not an independent cryptographic audit
+done 0

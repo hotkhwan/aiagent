@@ -22,8 +22,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/coder/websocket"
 )
 
 func randomServerID(t *testing.T) string {
@@ -71,11 +69,11 @@ func TestE2EEchoThroughRelay(t *testing.T) {
 	}
 
 	// the server connects and sends the allow list; retry the device until admitted
-	var ws *websocket.Conn
+	var ws Conn
 	var err error
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
-		ws, _, err = websocket.Dial(ctx, fmt.Sprintf("%s/v0/device/%s?device=%s", base, sid, device), nil)
+		ws, err = DialDevice(ctx, base, sid, device)
 		if err == nil {
 			break
 		}
@@ -84,14 +82,14 @@ func TestE2EEchoThroughRelay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("device was never admitted: %v", err)
 	}
-	defer ws.Close(websocket.StatusNormalClosure, "done")
+	defer ws.Close()
 
 	const n = 100
 	var rtts []time.Duration
 	for i := 0; i < n; i++ {
 		payload := []byte(fmt.Sprintf("probe-%03d-%s", i, strings.Repeat("x", 200)))
 		start := time.Now()
-		if err := ws.Write(ctx, websocket.MessageBinary, payload); err != nil {
+		if err := ws.Write(ctx, Binary, payload); err != nil {
 			t.Fatalf("write %d: %v", i, err)
 		}
 		for {
@@ -99,7 +97,7 @@ func TestE2EEchoThroughRelay(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read %d: %v", i, err)
 			}
-			if typ != websocket.MessageBinary {
+			if typ != Binary {
 				continue // control notices such as {"op":"noserver"} while the server attaches
 			}
 			if string(got) != string(payload) {

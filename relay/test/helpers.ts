@@ -13,9 +13,12 @@ export function freshServerId(): string {
   return [...r].map((b) => alphabet[b % 32]).join('');
 }
 
-export async function http(path: string, init: RequestInit = {}): Promise<Response> {
-  return worker.fetch(new Request('https://relay.test' + path, init), env as never);
+export async function http(path: string, init: RequestInit = {}, envOverride: Record<string, unknown> = {}): Promise<Response> {
+  return worker.fetch(new Request('https://relay.test' + path, init), { ...env, ...envOverride } as never);
 }
+
+/** The subprotocol offer a device makes (R1, ADR 0003): a fixed marker plus one device entry. */
+export const deviceProtocols = (device: string) => `aiagent.relay.v1, aiagent.device.${device}`;
 
 export class Client {
   ws: WebSocket;
@@ -79,8 +82,22 @@ export async function connectServer(serverId: string, key: string | null = KEY_A
   return { res, c: new Client(res.webSocket!) };
 }
 
+/** A device connecting the way the clients do: hash in the Sec-WebSocket-Protocol offer, nothing in the URL. */
 export async function connectDevice(serverId: string, device: string): Promise<{ res: Response; c?: Client }> {
-  const res = await http(`/v0/device/${serverId}?device=${device}`, { headers: { Upgrade: 'websocket' } });
+  const res = await http(`/v0/device/${serverId}`, {
+    headers: { Upgrade: 'websocket', 'Sec-WebSocket-Protocol': deviceProtocols(device) },
+  });
+  if (res.status !== 101) return { res };
+  return { res, c: new Client(res.webSocket!) };
+}
+
+/** The legacy transport (hash in the query). Only works while the Worker has LEGACY_DEVICE_QUERY=1. */
+export async function connectDeviceQuery(
+  serverId: string,
+  device: string,
+  envOverride: Record<string, unknown> = {},
+): Promise<{ res: Response; c?: Client }> {
+  const res = await http(`/v0/device/${serverId}?device=${device}`, { headers: { Upgrade: 'websocket' } }, envOverride);
   if (res.status !== 101) return { res };
   return { res, c: new Client(res.webSocket!) };
 }

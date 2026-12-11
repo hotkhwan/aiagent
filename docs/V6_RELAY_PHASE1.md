@@ -120,7 +120,7 @@ bytes 2..  Noise message (handshake) or Noise transport ciphertext (DATA)
 |---|---|---|
 | 0 | server | `OpenPairing()` makes the ticket. **[proposal]** reuse the existing `pairState` ticket (32 bytes, `pair.go`) as the psk so the same code can be consumed only once by either path (HTTP redeem or relay), with one atomic `take`. Sends `{"op":"pair","until":now+600}` to the relay (no secret). |
 | 1 | web/app | reads the link `https://www.joinanny.com/pair#...` (fragment never leaves the browser; layout owned by phase 0), builds `serverId`, server X25519 + Ed25519 public keys, ticket, relay URL. Device refuses a link whose `serverId` is not `ServerID(x25519, ed25519)` (`TestDeviceRejectsServerIDMismatch`). |
-| 2 | device | connects `GET /v0/device/<serverId>?device=<hash>`, sends `PAIR_M1`. |
+| 2 | device | connects `GET /v0/device/<serverId>` offering subprotocol `aiagent.device.<hash>` (ADR 0003), sends `PAIR_M1`. |
 | 3 | server | `AcceptPairing` consumes the ticket on this call, win or lose (`TestPairingSecretReusedFails`), answers `PAIR_M2`. |
 | 4 | device | `Finish` returns the 6-digit SAS (derived from the handshake hash, so the relay cannot compute it) and a key-confirmation frame, sent as the first DATA frame. |
 | 5 | owner | types the SAS shown on the phone into aiagent (`Confirm`; one attempt, `TestSASMismatchNeverAddsDevice`). |
@@ -180,7 +180,7 @@ bytes 6..  body
 | Topic | Rule | Evidence or test to write |
 |---|---|---|
 | Revoke at the server | `Server.Revoke(deviceHash)` closes live sessions and removes the device; the same action revokes the device token (`RevokeDevice`), then tells the relay `allow` (new list) and `close conn`. The server refuses the next IK even if the relay ignores the update. | exists: `TestRevokedDeviceCannotIK`, `TestConcurrentTrafficAndRevoke`; new: end-to-end revoke over the real Worker (A4) |
-| Allowlist persistence | persisted to the state dir (0600, atomic), bound to the device token record. Today in memory only. | new test: restart server, IK still works for a paired device, fails for a revoked one |
+| Allowlist persistence | persisted to the state dir (`relay-devices.json`, 0600, atomic), bound to the device token record (its hash, never the token). Done in A4 (`relaycrypto.DeviceStore`); pairing over the relay (A3) will fill it. | new test: restart server, IK still works for a paired device, fails for a revoked one |
 | Replay inside a session | nonce is a counter; replayed, reordered, reflected or tampered frames fail and close the session | exists: `TestReplayedFrameRejected`, `TestReorderedFrameRejected`, `TestReflectedFrameRejected`, `TestTamperedFrameRejected` |
 | Replay of IK message 1 | 0-RTT message can be replayed by the relay; the replayer cannot read message 2, so the cost is server work and a connection slot. Bound by handshake caps in 4.2. | exists: `TestReplayedFirstIKMessage`; new: flood of replayed M1 against the real DO (R2) |
 | Rekey | no in-session `Rekey` in phase 1 (fewer state-machine paths). A session ends after **24 h, 2^20 frames per direction or 512 MiB**, then the client reconnects with a fresh IK (new ephemeral keys) **[proposal; numbers are ours, not from a standard]**. Nonce limit 2^64-1 is far away; the library errors at the limit (CVE-2021-4239 fix in flynn/noise 1.0.0+). | new test with the limits lowered |
@@ -190,10 +190,9 @@ bytes 6..  body
 ### 4.6 Metadata the relay sees (to state in the privacy text, not hide)
 
 `serverId`, `deviceHash`, connect/disconnect times, frame sizes and timing, IP of
-each side. Open item for agy: `deviceHash` rides in the URL query (doc 43 Q3);
-browsers cannot set headers on WebSocket, so options are query (never log it,
-test that the Worker does not) or first-frame after upgrade (relay then cannot
-filter before accept). Decision in slice R1.
+each side. Decided in slice R1 (`docs/adr/0003-relay-devicehash-transport.md`): `deviceHash`
+travels as a `Sec-WebSocket-Protocol` entry, not in the URL; the relay can still
+refuse before accepting a socket.
 
 ## 5. Per-platform client plan
 
