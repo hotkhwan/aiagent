@@ -41,7 +41,15 @@ type NoiseHandler struct {
 	gen     uint64 // last handshake generation issued
 	seen    map[[32]byte]struct{}
 	order   [][32]byte
+	// closedGen remembers recently closed (id, gen) pairs, gen >= 1 only (R5-1);
+	// closedRing is its FIFO order and closedNext the slot to overwrite next.
+	closedGen  map[connRef]struct{}
+	closedRing []connRef
+	closedNext int
 }
+
+// maxClosedGens bounds the closed-pair memory (FIFO eviction).
+const maxClosedGens = 1024
 
 // nextGenLocked issues a handshake generation. It is a counter, not a pointer
 // to a zero-size value: those may compare equal in Go, which would let an old
@@ -121,9 +129,36 @@ func (h *NoiseHandler) ServeGen(connID, gen uint32, payload []byte) ([]byte, err
 	return frame, nil
 }
 
+// markClosedLocked remembers that (id, gen) is closed. Generation 0 is the
+// id-only legacy path, where an id is legitimately reused, so it is never kept.
+// Memory is bounded: past maxClosedGens the oldest pair is evicted (FIFO).
+func (h *NoiseHandler) markClosedLocked(k connRef) {
+	if k.gen == 0 {
+		return
+	}
+	if _, ok := h.closedGen[k]; ok {
+		return
+	}
+	if h.closedGen == nil {
+		h.closedGen = map[connRef]struct{}{}
+	}
+	if len(h.closedRing) < maxClosedGens {
+		h.closedRing = append(h.closedRing, k)
+	} else {
+		delete(h.closedGen, h.closedRing[h.closedNext])
+		h.closedRing[h.closedNext] = k
+		h.closedNext = (h.closedNext + 1) % maxClosedGens
+	}
+	h.closedGen[k] = struct{}{}
+}
+
 func (h *NoiseHandler) handshake(k connRef, msg1 []byte) ([]byte, error) {
 	sum := sha256.Sum256(msg1)
 	h.mu.Lock()
+	if _, closed := h.closedGen[k]; closed {
+		h.mu.Unlock()
+		return nil, errors.New("noise handler: connection already closed")
+	}
 	mark := h.nextGenLocked()
 	if _, dup := h.seen[sum]; dup {
 		h.mu.Unlock()
@@ -185,11 +220,13 @@ func (h *NoiseHandler) Closed(connID uint32) {
 		if k.id == connID {
 			gone = append(gone, sess)
 			delete(h.conns, k)
+			h.markClosedLocked(k)
 		}
 	}
 	for k := range h.pending {
 		if k.id == connID {
 			delete(h.pending, k)
+			h.markClosedLocked(k)
 		}
 	}
 	h.mu.Unlock()
@@ -206,6 +243,7 @@ func (h *NoiseHandler) ClosedGen(connID, gen uint32) {
 	sess := h.conns[k]
 	delete(h.conns, k)
 	delete(h.pending, k)
+	h.markClosedLocked(k)
 	h.mu.Unlock()
 	if sess != nil {
 		sess.Close()
