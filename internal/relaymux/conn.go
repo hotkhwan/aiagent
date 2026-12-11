@@ -150,7 +150,8 @@ type Conn struct {
 	streams     map[uint32]*Stream
 	tomb        map[uint32]struct{} // ids this side reset; late DATA is tolerated
 	tombQ       []uint32
-	nextID      uint32 // client: the id the next Open uses
+	skipped     map[uint32]struct{} // server: ids jumped over, never opened (at most MaxTombstones)
+	nextID      uint32              // client: the id the next Open uses
 	idsDone     bool
 	maxID       uint32 // client: highest id issued; server: highest id seen
 	sendWin     int64  // what the peer still lets us send, connection level
@@ -289,19 +290,33 @@ func (c *Conn) fatal(code Code, cause error) {
 	c.mu.Unlock()
 }
 
-// enqueueLocked queues a frame. A frame that a peer can provoke (PONG,
-// refusals, credits) must fit under MaxQueue, or the session fails closed.
-func (c *Conn) enqueueLocked(f Frame, peerTriggered bool) bool {
+// enqueueLocked queues a frame. Every path is held to MaxQueue (a peer can
+// provoke PONG, refusals, credits and, through a handler, ERROR/END/CANCEL):
+// past it the session fails closed. Data and new streams stop earlier (see
+// roomLocked) so a healthy session keeps room for these control frames.
+func (c *Conn) enqueueLocked(f Frame) bool {
 	if c.closed {
 		return false
 	}
-	if peerTriggered && len(c.outq) >= c.lim.MaxQueue {
+	if len(c.outq) >= c.lim.MaxQueue {
 		c.failLocked(CodeLimit, errQueueFull)
 		return false
 	}
 	c.outq = append(c.outq, outItem{f: f})
 	c.signal()
 	return true
+}
+
+// headerCapLocked is the largest HEADERS body this side may send: the header
+// limit, and never more than one frame body (a peer with the same limits
+// refuses anything larger).
+func (c *Conn) headerCapLocked() int { return min(c.lim.MaxHeaderBytes, c.lim.MaxFrameBody) }
+
+// roomLocked: may a writer (DATA, a new stream) queue another frame? It
+// leaves a reserve of the cap for the control frames that cannot wait.
+func (c *Conn) roomLocked() bool {
+	reserve := min(c.lim.MaxQueue/4, 2*c.lim.MaxStreams)
+	return len(c.outq) < max(c.lim.MaxQueue-reserve, 1)
 }
 
 func (c *Conn) addTombLocked(id uint32) {
@@ -350,7 +365,7 @@ func (c *Conn) writeLoop() {
 		it := c.outq[0]
 		c.outq[0] = outItem{}
 		c.outq = c.outq[1:]
-		if len(c.outq)+1 >= c.lim.MaxQueue { // room again for blocked writers
+		if len(c.outq)+1 >= c.lim.MaxQueue-min(c.lim.MaxQueue/4, 2*c.lim.MaxStreams) { // room again for blocked writers
 			c.broadcastLocked()
 		}
 		c.mu.Unlock()
@@ -445,7 +460,15 @@ func (c *Conn) dispatchLocked(f Frame) {
 			return
 		}
 		if s := c.streams[f.StreamID]; s != nil {
-			c.endLocked(s, ErrCanceledByPeer, false)
+			if c.role == RoleClient && s.recvEnded && !s.sendEnded {
+				// The response is complete and the peer only stops our
+				// upload (its handler answered early): keep the response.
+				s.sendEnded, s.upCanceled = true, true
+				c.finishLocked(s)
+				c.broadcastLocked()
+			} else {
+				c.endLocked(s, ErrCanceledByPeer, false)
+			}
 		}
 		c.dropTombLocked(f.StreamID)
 	case KindError:
@@ -462,7 +485,7 @@ func (c *Conn) dispatchLocked(f Frame) {
 		}
 		c.dropTombLocked(f.StreamID)
 	case KindPing:
-		c.enqueueLocked(Frame{Kind: KindPong, Body: append([]byte(nil), f.Body...)}, true)
+		c.enqueueLocked(Frame{Kind: KindPong, Body: append([]byte(nil), f.Body...)})
 	case KindPong:
 		// Nothing asked for it; harmless.
 	}
@@ -472,7 +495,7 @@ func (c *Conn) dispatchLocked(f Frame) {
 // or seen (server). A late frame for an id that is already closed is fine
 // (the caller ignores it); a frame for an id never used is a violation.
 func (c *Conn) knownIDLocked(id uint32) bool {
-	if id > c.maxID {
+	if _, skipped := c.skipped[id]; id > c.maxID || skipped {
 		c.failLocked(CodeProto, errNoStream)
 		return false
 	}
@@ -507,9 +530,12 @@ func (c *Conn) onHeadersLocked(f Frame) {
 		c.failLocked(CodeProto, errIDOrder)
 		return
 	}
+	if !c.skipIDsLocked(f.StreamID) {
+		return
+	}
 	c.maxID = f.StreamID
 	if len(f.Body) > c.lim.MaxHeaderBytes || len(c.streams) >= c.lim.MaxStreams {
-		if c.enqueueLocked(errFrame(f.StreamID, CodeLimit), true) && !end {
+		if c.enqueueLocked(errFrame(f.StreamID, CodeLimit)) && !end {
 			c.addTombLocked(f.StreamID) // its body may already be in flight
 		}
 		return
@@ -522,6 +548,32 @@ func (c *Conn) onHeadersLocked(f Frame) {
 	c.broadcastLocked()
 }
 
+// skipIDsLocked records the ids a new stream id jumps over. They were never
+// opened and never become valid, so a later frame naming one is a violation
+// (knownIDLocked). A client allocates ids one after another, so skips are rare
+// (the V1 vectors skip one); at most MaxTombstones are remembered, and a jump
+// that would exceed that fails the session, which keeps the memory bounded.
+func (c *Conn) skipIDsLocked(id uint32) bool {
+	next := uint64(c.maxID) + 2
+	if c.maxID == 0 {
+		next = 1
+	}
+	if uint64(id) <= next {
+		return true
+	}
+	if n := (uint64(id) - next + 1) / 2; uint64(len(c.skipped))+n > uint64(c.lim.MaxTombstones) {
+		c.failLocked(CodeProto, errIDOrder)
+		return false
+	}
+	if c.skipped == nil {
+		c.skipped = map[uint32]struct{}{}
+	}
+	for x := next; x < uint64(id); x += 2 {
+		c.skipped[uint32(x)] = struct{}{}
+	}
+	return true
+}
+
 func (c *Conn) onDataLocked(f Frame) {
 	n := int64(len(f.Body))
 	if n > c.recvAvail { // checked before anything is kept
@@ -532,7 +584,7 @@ func (c *Conn) onDataLocked(f Frame) {
 	c.recvPending += n
 	if c.recvPending >= half(c.lim.ConnWindow) {
 		pending := c.recvPending
-		if !c.enqueueLocked(wuFrame(0, pending), true) {
+		if !c.enqueueLocked(wuFrame(0, pending)) {
 			return
 		}
 		c.recvAvail += pending
@@ -662,10 +714,10 @@ func (c *Conn) serve(s *Stream) {
 	default:
 		if !s.sendEnded {
 			s.sendEnded = true
-			c.enqueueLocked(Frame{Kind: KindData, StreamID: s.id, Flags: FlagEndStream}, false)
+			c.enqueueLocked(Frame{Kind: KindData, StreamID: s.id, Flags: FlagEndStream})
 		}
 		if !s.recvEnded { // the request body is still coming: stop it
-			c.enqueueLocked(Frame{Kind: KindCancel, StreamID: s.id}, false)
+			c.enqueueLocked(Frame{Kind: KindCancel, StreamID: s.id})
 			c.endLocked(s, ErrStreamClosed, true)
 		} else {
 			c.finishLocked(s)
@@ -694,7 +746,7 @@ func (c *Conn) Open(ctx context.Context, header []byte, end bool) (*Stream, erro
 			c.mu.Unlock()
 			return nil, err
 		}
-		if len(header) > c.lim.MaxHeaderBytes {
+		if len(header) > c.headerCapLocked() {
 			c.mu.Unlock()
 			return nil, ErrHeaderTooLarge
 		}
@@ -706,7 +758,7 @@ func (c *Conn) Open(ctx context.Context, header []byte, end bool) (*Stream, erro
 			c.mu.Unlock()
 			return nil, ErrStreamIDsExhausted
 		}
-		if len(c.outq) < c.lim.MaxQueue {
+		if c.roomLocked() {
 			break
 		}
 		ch := c.bcast
@@ -728,7 +780,7 @@ func (c *Conn) Open(ctx context.Context, header []byte, end bool) (*Stream, erro
 	if end {
 		f.Flags = FlagEndStream
 	}
-	c.enqueueLocked(f, false)
+	c.enqueueLocked(f)
 	s.stopAfter = context.AfterFunc(ctx, func() { _ = s.Cancel() })
 	c.mu.Unlock()
 	return s, nil
