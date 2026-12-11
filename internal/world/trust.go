@@ -237,6 +237,16 @@ func (c *Collector) trustFolder(dir string) (trusted, changed bool) {
 		return false, false
 	}
 	roots := c.TrustedRoots()
+	if c.isHomeFolder(dir) {
+		// a home folder is written only when a root IS it (see coveringRoot)
+		var own []string
+		for _, r := range roots {
+			if sameFolder(dir, r) {
+				own = append(own, r)
+			}
+		}
+		roots = own
+	}
 	if len(roots) == 0 {
 		return false, false
 	}

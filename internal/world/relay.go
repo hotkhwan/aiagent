@@ -29,9 +29,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // relayName is the private tmux session used to reach a background session.
@@ -611,12 +613,12 @@ func (c *Collector) relayWait(ctx context.Context, name, dir string) (bool, stri
 			screen, _ := c.tmux(ctx, "capture-pane", "-p", "-t", "="+name+":")
 			// The folder-trust dialog draws its own ❯ beside "No, exit": typed
 			// text and Enter there would close the session, not message it.
-			if strings.Contains(screen, trustDialog) {
+			if onTrustDialog(screen) {
 				return false, c.relayTrustReason(ctx, name, dir)
 			}
 			// Any other question or menu draws a ❯ beside its highlighted
 			// option too, and Enter there picks that option.
-			if onDialog(screen) || strings.Contains(screen, agentViewBox) {
+			if onDialog(screen) || onAgentView(screen) {
 				return false, dialogReason()
 			}
 			if strings.Contains(screen, "❯") {
@@ -646,7 +648,7 @@ var askSubmitRE = regexp.MustCompile(`^(❯\s*)?1\.\s+Submit answers$`)
 // onDialog reports a dialog on screen, judged by the last few lines only, so a
 // footer quoted in the conversation above the prompt does not count.
 func onDialog(screen string) bool {
-	lines := strings.Split(screen, "\n")
+	lines := strings.Split(sgrRE.ReplaceAllString(screen, ""), "\n")
 	seen := 0
 	for i := len(lines) - 1; i >= 0 && seen < 3; i-- {
 		l := strings.TrimSpace(lines[i])
@@ -658,14 +660,32 @@ func onDialog(screen string) bool {
 		if askSubmitRE.MatchString(l) {
 			return true
 		}
+		if footerLine(l) {
+			return true
+		}
+	}
+	return false
+}
+
+// footerLine reports a row of key hints: short, and one of the " · " (or wide
+// gap) separated hints starts with a footer phrase. A sentence of the agent's
+// that mentions "Esc to cancel" is neither short nor starts with it.
+func footerLine(l string) bool {
+	if utf8.RuneCountInString(l) > 160 || strings.HasSuffix(l, ".") {
+		return false
+	}
+	for _, seg := range footerSegRE.Split(l, -1) {
+		seg = strings.TrimSpace(seg)
 		for _, f := range dialogFooters {
-			if strings.Contains(l, f) {
+			if strings.HasPrefix(seg, f) && utf8.RuneCountInString(seg) <= 60 {
 				return true
 			}
 		}
 	}
 	return false
 }
+
+var footerSegRE = regexp.MustCompile(`\s·\s|\s{3,}`)
 
 // OnDialog is onDialog for agcmd: text typed into a question answers it, and
 // on an agent CLI that can mean approving a command.
@@ -773,23 +793,83 @@ func trustReason(dir, root string) string {
 // trusted root covers it.
 func (c *Collector) relayTrustReason(ctx context.Context, name, dir string) string {
 	screen, _ := c.tmux(ctx, "capture-pane", "-p", "-t", "="+name+":")
-	if f := trustDialogFolder(sgrRE.ReplaceAllString(screen, "")); f != "" {
-		dir = f
+	plain := sgrRE.ReplaceAllString(screen, "")
+	if onTrustDialog(plain) {
+		f := trustDialogFolder(plain)
+		if f == "" {
+			// aiagent answers only a folder it can read from the question
+			return trustUnreadableReason()
+		}
+		return trustReasonHome(f, c.trustRootOf(f), c.isHomeFolder(f) || strings.Contains(plain, "This is your home folder"))
 	}
 	return trustReason(dir, c.trustRootOf(dir))
 }
 
+// trustReasonHome is trustReason for a home folder that no root names: the
+// words say why aiagent will not answer it.
+func trustReasonHome(dir, root string, home bool) string {
+	if home && root == "" {
+		return trustReasonPrefix + ": " + dir + " เป็นโฟลเดอร์หลัก (home) ที่ Claude Code จำคำตอบ Yes ไว้แค่ session เดียว aiagent จึงไม่ตอบให้ ให้ตอบคำถามนี้ในเว็บหรือแอป (เลือก \"Yes, I trust this folder\" ถ้าเชื่อถือ) ข้อความที่ส่งไว้จะรอจนตอบแล้วจึงส่ง หรือให้เจ้าของเครื่องเพิ่มโฟลเดอร์นี้เองด้วย `aiagent trust-roots add " + dir + "`"
+	}
+	return trustReason(dir, root)
+}
+
+// trustUnreadableReason: the question is on screen but the folder it names
+// cannot be read from it (a path wider than the pane wraps).
+func trustUnreadableReason() string {
+	return trustReasonPrefix + " แต่อ่านชื่อโฟลเดอร์จากคำถามนี้ไม่ได้ aiagent จึงไม่ตอบให้ ให้ตอบคำถามนี้ในเว็บหรือแอป (เลือก \"Yes, I trust this folder\" ถ้าเชื่อถือ) ข้อความที่ส่งไว้จะรอจนตอบแล้วจึงส่ง"
+}
+
 // trustRootOf is the configured trusted root that covers dir, or "".
 func (c *Collector) trustRootOf(dir string) string {
+	return c.coveringRoot(dir, c.isHomeFolder(dir))
+}
+
+// coveringRoot is the configured trusted root that covers dir, or "". A home
+// folder is covered only by a root that IS that folder: Claude Code keeps a
+// Yes there for one session, so a root that merely contains it (/home, /) is
+// not the owner's choice to trust it.
+func (c *Collector) coveringRoot(dir string, home bool) string {
 	if c.TrustedRoots == nil || dir == "" {
 		return ""
 	}
 	for _, r := range c.TrustedRoots() {
+		if home && !sameFolder(dir, r) {
+			continue
+		}
 		if _, ok := trustForms(dir, []string{r}); ok {
 			return r
 		}
 	}
 	return ""
+}
+
+// isHomeFolder reports a user's home folder: the service's, or one of the
+// configured homes.
+func (c *Collector) isHomeFolder(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	for _, h := range append([]string{c.serviceHome()}, c.Homes...) {
+		if h != "" && sameFolder(dir, h) {
+			return true
+		}
+	}
+	return false
+}
+
+// sameFolder: a and b are one folder, symlinks resolved.
+func sameFolder(a, b string) bool {
+	if !filepath.IsAbs(a) || !filepath.IsAbs(b) {
+		return false
+	}
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if a == b {
+		return true
+	}
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	return errA == nil && errB == nil && ra == rb
 }
 
 // trustDialogFolder is the folder Claude Code's trust question names: the
@@ -817,6 +897,15 @@ func trustDialogFolder(plain string) string {
 	return ""
 }
 
+// trustAsk is the TrustAsk of a menu that is the folder-trust question, else
+// nil. The home folder is the one Claude Code itself says it is.
+func trustAsk(plain string, p *Prompt) *TrustAsk {
+	if !promptIsTrust(p) {
+		return nil
+	}
+	return &TrustAsk{Folder: trustDialogFolder(plain), Home: strings.Contains(plain, "This is your home folder")}
+}
+
 // answerTrustUnderRoot says Yes to the trust question on the relay pane when
 // the folder it names is under a trusted root: the owner trusted every folder
 // there in advance (docs/INSTALL.md, "Trusted roots"). Claude Code can ask
@@ -833,8 +922,10 @@ func (c *Collector) answerTrustUnderRoot(ctx context.Context, name string) bool 
 	}
 	plain := sgrRE.ReplaceAllString(screen, "")
 	folder := trustDialogFolder(plain)
-	root := c.trustRootOf(folder)
+	home := c.isHomeFolder(folder) || strings.Contains(plain, "This is your home folder")
+	root := c.coveringRoot(folder, home)
 	if root == "" {
+		log.Printf("trusted roots: not answering the trust question on %s: folder %q (home folder %v) is under no trusted root that may cover it", name, folder, home)
 		return false
 	}
 	p := readMenu(plain)
@@ -859,13 +950,13 @@ func (c *Collector) answerTrustUnderRoot(ctx context.Context, name string) bool 
 		log.Printf("trusted roots: could not answer Yes on %s for %s: %v", name, folder, err)
 		return false
 	}
-	log.Printf("trusted roots: answered Yes on %s for %s (under %s; Claude Code asked although it is trusted)", name, folder, root)
+	log.Printf("trusted roots: answered Yes on %s for %s (under %s; Claude Code asked although it is trusted%s)", name, folder, root, map[bool]string{true: "; home folder, the owner's root is that folder, Yes lasts one session"}[home])
 	if c.OnTrust != nil {
 		c.OnTrust(folder, []string{folder}, nil) // audited as aiagent.autoTrust
 	}
 	for i := 0; i < 20; i++ {
 		s, _ := c.tmux(ctx, "capture-pane", "-p", "-t", pane)
-		if !strings.Contains(s, trustDialog) {
+		if !onTrustDialog(s) {
 			return true
 		}
 		c.sleep(250 * time.Millisecond)
@@ -891,7 +982,7 @@ func (c *Collector) relayAwaitsTrust(ctx context.Context, name, dir string) bool
 		return false
 	}
 	screen, _ := c.tmux(ctx, "capture-pane", "-p", "-t", "="+name+":")
-	if !strings.Contains(screen, trustDialog) {
+	if !onTrustDialog(screen) {
 		return false
 	}
 	if _, changed := c.trustFolder(dir); changed {
@@ -925,7 +1016,7 @@ func (c *Collector) relayOnTrust(ctx context.Context, name string) bool {
 	}
 	screen, _ := c.tmux(ctx, "capture-pane", "-p", "-t", "="+name+":")
 	// The agent view likewise: that CLI has left the conversation.
-	return strings.Contains(screen, trustDialog) || strings.Contains(screen, agentViewBox)
+	return onTrustDialog(screen) || onAgentView(screen)
 }
 
 // relayHoldsSession reports a relay pane running the CLI itself rather than an
@@ -1134,4 +1225,63 @@ func (c *Collector) relaySend(ctx context.Context, ss *Session, message string) 
 		return &APIError{statusShown, "AIAGENT_RELAY_FAILED", "พิมพ์ข้อความเข้า agent ไม่สำเร็จ"}
 	}
 	return nil
+}
+
+var (
+	trustYesRE  = regexp.MustCompile(`^(❯\s*)?(\d+\.\s*)?Yes, I trust this folder$`)
+	trustNoRE   = regexp.MustCompile(`^(❯\s*)?(\d+\.\s*)?No, exit$`)
+	trustAccess = "Accessing workspace:"
+)
+
+// tailLines is the last n non-blank lines of a screen, trimmed, oldest first.
+// A tall pane keeps the conversation above and blank rows below the question.
+func tailLines(screen string, n int) []string {
+	lines := strings.Split(sgrRE.ReplaceAllString(screen, ""), "\n")
+	var out []string
+	for i := len(lines) - 1; i >= 0 && len(out) < n; i-- {
+		if l := strings.TrimSpace(lines[i]); l != "" {
+			out = append(out, l)
+		}
+	}
+	slices.Reverse(out)
+	return out
+}
+
+// onTrustDialog reports Claude Code's folder-trust question on screen, by its
+// structure at the bottom: the "Accessing workspace:" block, then the two rows
+// "No, exit" and "Yes, I trust this folder" (each alone on its line), then the
+// key hints. The words alone prove nothing: an agent that talks about the
+// dialog prints them in its own text and tool output, and the web then refused
+// to send to a session sitting at its normal prompt (Mac admin session,
+// 2026-12-11).
+func onTrustDialog(screen string) bool {
+	if !onDialog(screen) {
+		return false
+	}
+	tail := tailLines(screen, 14)
+	access, yes, no := -1, -1, -1
+	for i, l := range tail {
+		switch {
+		case l == trustAccess:
+			access = i
+		case trustYesRE.MatchString(l):
+			yes = i
+		case trustNoRE.MatchString(l):
+			no = i
+		}
+	}
+	// the options are the last rows before the key hints (the ❯ row may be
+	// followed by a security guide link only above them)
+	return access >= 0 && yes > access && no > access && yes >= len(tail)-3 && no >= len(tail)-4
+}
+
+// onAgentView reports the agent view's input box at the bottom of the screen
+// (agentViewBox quoted in the conversation does not count).
+func onAgentView(screen string) bool {
+	for _, l := range tailLines(screen, 6) {
+		if strings.Contains(l, agentViewBox) && (strings.HasPrefix(l, "❯") || strings.HasPrefix(l, ">") || len(l) <= len(agentViewBox)+8) {
+			return true
+		}
+	}
+	return false
 }

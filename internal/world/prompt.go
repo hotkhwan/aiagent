@@ -40,6 +40,16 @@ type Prompt struct {
 	// Partial: a menu with groups. plainMenu read only the first group, so
 	// Options is nil; the keys are the control.
 	Partial bool `json:"partial,omitempty"`
+	// Trust is set for Claude Code's folder-trust question: the web draws it
+	// as two buttons with a warning naming the folder (relay.go, trustAsk).
+	Trust *TrustAsk `json:"trust,omitempty"`
+}
+
+// TrustAsk is what the folder-trust question says: the folder, and whether
+// Claude Code calls it the home folder, where a Yes lasts one session only.
+type TrustAsk struct {
+	Folder string `json:"folder,omitempty"`
+	Home   bool   `json:"home,omitempty"`
 }
 
 // PromptOption is one numbered choice.
@@ -248,6 +258,7 @@ func readMenu(plain string) *Prompt {
 	if p == nil {
 		p = &Prompt{Question: menuTitle(lines, top), Keypad: true, Screen: menuScreen(lines, top, -1, -1)}
 	}
+	p.Trust = trustAsk(plain, p)
 	switch {
 	case p.Partial:
 		p.Options, p.ReadOnly, p.Note = nil, false, ""
