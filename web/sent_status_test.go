@@ -29,10 +29,10 @@ func TestChatShowsEachSentMessagesStatus(t *testing.T) {
 	if !strings.Contains(jsFunc(t, app, "drawOutgoing"), "resendSent(") {
 		t.Error("a failed message must offer send again")
 	}
-	if !strings.Contains(jsFunc(t, app, "drawQueueBar"), "tr('คิว ')") {
+	if !strings.Contains(jsFunc(t, app, "queueBarParts"), "tr('คิว ')") {
 		t.Error("the queue bar must say how many are queued")
 	}
-	for _, fn := range []string{"sentChip", "drawOutgoing", "drawQueueBar", "queueItem", "loadSent", "cancelSent", "resendSent"} {
+	for _, fn := range []string{"sentChip", "drawOutgoing", "drawQueueBar", "queueBarParts", "queuePreview", "queueItem", "loadSent", "cancelSent", "resendSent"} {
 		if body := jsFunc(t, app, fn); strings.Contains(body, "innerHTML") || strings.Contains(body, "mdBody(") {
 			t.Errorf("%s must put text in as text nodes", fn)
 		}
