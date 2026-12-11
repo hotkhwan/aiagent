@@ -1,6 +1,7 @@
 package relayclient
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -251,5 +252,53 @@ func TestControlStrictDecoderKeepsValidMessages(t *testing.T) {
 	s.control([]byte(`{"gen":4,"extra":{"gen":1,"gen":2},"op":"open","conn":3}`))
 	if cs := s.connStateFor(3); cs == nil || cs.gen != 4 {
 		t.Fatalf("valid open not applied with its own gen: %+v", cs)
+	}
+}
+
+// ---- R5-4: the relay re-announces the same (id, gen) after a server reconnect ----
+
+type resultHandler struct {
+	*NoiseHandler
+	res chan error
+}
+
+func (h *resultHandler) ServeGen(id, gen uint32, p []byte) ([]byte, error) {
+	out, err := h.NoiseHandler.ServeGen(id, gen, p)
+	h.res <- err
+	return out, err
+}
+
+// The end of the first session calls ClosedGen for its live connections. When
+// the Worker re-announces the same (id, gen) to the next session, the Noise
+// session of that device is gone (its keys died with the first session), so a
+// fresh handshake on it is refused: fail closed, the device reconnects with a
+// new generation. NoiseHandler.ClosedGen never blocks, so a stalled teardown
+// cannot tear down state of the re-announced connection (only custom handlers
+// can stall; see V6_RELAY_T1_NOTES.md).
+func TestReannouncedPairAfterSessionEndIsRefused(t *testing.T) {
+	r := newHandlerRig(t)
+	h := &resultHandler{NoiseHandler: r.h, res: make(chan error, 1)}
+	s1 := newR4Session(t, h)
+	s1.control([]byte(`{"op":"open","conn":7,"gen":1}`))
+	_, m1, _ := r.dev.StartReconnect()
+	s1.dispatch(7, m1)
+	if err := <-h.res; err != nil {
+		t.Fatalf("first handshake: %v", err)
+	}
+	s1.cancel()
+	s1.wg.Wait()
+	s1.c.callClosed(context.Background(), []connRef{{7, 1}}) // what the end of a session does
+	if n := r.h.connCount(); n != 0 {
+		t.Fatalf("%d session(s) survived the end of the session", n)
+	}
+	s2 := newR4Session(t, h)
+	s2.control([]byte(`{"op":"open","conn":7,"gen":1}`))
+	_, m2, _ := r.dev.StartReconnect()
+	s2.dispatch(7, m2)
+	if err := <-h.res; err == nil {
+		t.Fatal("a handshake on a re-announced closed pair was served")
+	}
+	if n := r.h.connCount(); n != 0 {
+		t.Fatalf("%d session(s) for the re-announced pair", n)
 	}
 }
