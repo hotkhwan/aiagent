@@ -225,12 +225,22 @@ func (s *Store) addDevice(id Identity, info DeviceInfo) (DeviceToken, string, er
 // phones paired under those. Their rows stay, with a hash no one holds, so the
 // admin can reissue them from the web; the rooms behind them are untouched.
 func (s *Store) RevokeDevice(by Identity, deviceID string) error {
+	removed, err := s.revokeDevice(by, deviceID)
+	if err == nil && len(removed) > 0 && s.OnDevicesRevoked != nil {
+		s.OnDevicesRevoked(removed)
+	}
+	return err
+}
+
+// revokeDevice does the revoke under the tokens lock and returns the ids of the devices that are gone.
+func (s *Store) revokeDevice(by Identity, deviceID string) ([]string, error) {
 	tokensMu.Lock()
 	defer tokensMu.Unlock()
 	st, err := s.Load()
 	if err != nil {
-		return err
+		return nil, err
 	}
+	before := st.Devices
 	kept := []DeviceToken{}
 	found := false
 	for _, d := range st.Devices {
@@ -241,7 +251,7 @@ func (s *Store) RevokeDevice(by Identity, deviceID string) error {
 		kept = append(kept, d)
 	}
 	if !found {
-		return ErrNotFound("ไม่พบอุปกรณ์นี้")
+		return nil, ErrNotFound("ไม่พบอุปกรณ์นี้")
 	}
 	// the browsers this phone signed in go with it
 	children := kept
@@ -253,9 +263,22 @@ func (s *Store) RevokeDevice(by Identity, deviceID string) error {
 	}
 	st.Devices = kept
 	if err := endTokensOf(&st, map[string]bool{deviceID: true}); err != nil {
-		return err
+		return nil, err
 	}
-	return s.write(st)
+	if err := s.write(st); err != nil {
+		return nil, err
+	}
+	left := map[string]bool{}
+	for _, d := range st.Devices {
+		left[d.ID] = true
+	}
+	removed := []string{}
+	for _, d := range before {
+		if !left[d.ID] {
+			removed = append(removed, d.ID)
+		}
+	}
+	return removed, nil
 }
 
 // endTokensOf ends the user tokens the given phones made or reissued, and the

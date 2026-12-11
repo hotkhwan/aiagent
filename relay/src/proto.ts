@@ -100,9 +100,10 @@ export function parseServerFrame(frame: ArrayBuffer): { connId: number; payload:
 export type Control =
   | { op: 'allow'; devices: string[] }
   | { op: 'pair'; until: number }
+  | { op: 'deny'; device: string }
   | { op: 'close'; conn: number; gen?: number };
 
-const CONTROL_KEYS = new Set(['op', 'devices', 'until', 'conn', 'gen']);
+const CONTROL_KEYS = new Set(['op', 'devices', 'device', 'until', 'conn', 'gen']);
 
 /**
  * Top-level keys of a JSON object text that JSON.parse already accepted, decoded (so "\u0067en" is "gen"),
@@ -169,6 +170,10 @@ export function parseControl(text: string, nowSeconds: number): Control | null {
       const u = o.until;
       if (typeof u !== 'number' || !Number.isInteger(u) || u < 0 || u > nowSeconds + MAX_PAIR_SECONDS) return null;
       return { op: 'pair', until: u };
+    }
+    case 'deny': {
+      // Takes one device out of the allow list at once (A4 revoke); an unknown hash is fine (idempotent).
+      return isHash(o.device) ? { op: 'deny', device: o.device } : null;
     }
     case 'close': {
       if (!isUint32(o.conn)) return null;

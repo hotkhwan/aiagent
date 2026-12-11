@@ -28,6 +28,9 @@ type NoiseHandler struct {
 	Server *relaycrypto.Server
 	// Token is the value X-Aiagent-Token must carry.
 	Token string
+	// CloseConn, when set, is called for every (id, gen) connection that RevokeDevice ended, so the
+	// relay closes the device's socket too (Client.CloseConn). It is called without any lock held.
+	CloseConn func(id, gen uint32)
 
 	mu sync.Mutex
 	// State is keyed by connection id AND the relay's generation, so a late
@@ -200,6 +203,13 @@ func (h *NoiseHandler) handshake(k connRef, msg1 []byte) ([]byte, error) {
 	if h.conns == nil {
 		h.conns = map[connRef]*relaycrypto.Session{}
 	}
+	// A revoke that ran before this point removed the device from the allowlist, and RevokeDevice scans
+	// conns under this same lock: either it sees this session, or this check sees the revoke.
+	if !h.Server.IsAllowed(sess.DeviceHash()) {
+		h.mu.Unlock()
+		sess.Close()
+		return fail(errors.New("noise handler: device revoked during handshake"))
+	}
 	h.conns[k] = sess
 	h.order = append(h.order, sum)
 	if len(h.order) > maxSeenM1 {
@@ -208,6 +218,31 @@ func (h *NoiseHandler) handshake(k connRef, msg1 []byte) ([]byte, error) {
 	}
 	h.mu.Unlock()
 	return msg2, nil
+}
+
+// RevokeDevice revokes a device at the server (Server.RevokeDevice: allowlist, store, live sessions), then
+// ends and forgets every connection of that device held here and, through CloseConn, at the relay. The
+// next IK of that device is refused by the server whatever the relay's allow list says. It reports whether
+// the device was known; the error, if any, is from persisting (the revoke still holds in memory).
+func (h *NoiseHandler) RevokeDevice(deviceHash string) (bool, error) {
+	known, err := h.Server.RevokeDevice(deviceHash)
+	var ended []connRef
+	h.mu.Lock()
+	for k, sess := range h.conns {
+		if sess.DeviceHash() == deviceHash {
+			ended = append(ended, k)
+			delete(h.conns, k)
+			h.markClosedLocked(k)
+			sess.Close()
+		}
+	}
+	h.mu.Unlock()
+	if h.CloseConn != nil {
+		for _, k := range ended {
+			h.CloseConn(k.id, k.gen)
+		}
+	}
+	return known, err
 }
 
 // Closed implements ConnCloser for callers that know no generation: it ends

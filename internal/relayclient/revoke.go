@@ -1,0 +1,213 @@
+package relayclient
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/hotkhwan/aiagent/internal/relaycrypto"
+)
+
+// RelayRevocations is the persisted list of revoked devices the relay has not yet confirmed removing.
+// *relaycrypto.DeviceStore implements it, so the list survives a restart.
+type RelayRevocations interface {
+	PendingRelayRemovals() []string
+	MarkRelayRemoved(deviceHash string) error
+}
+
+const (
+	retryMin = time.Second
+	retryMax = 30 * time.Second
+)
+
+// NotifyDevicesChanged makes the live relay session send the current allow list and every pending
+// removal now, instead of at the next reconnect. Safe to call at any time and from any goroutine; it
+// never blocks. With no live session the next one sends them anyway.
+func (c *Client) NotifyDevicesChanged() {
+	c.defaults()
+	select {
+	case c.wake <- struct{}{}:
+	default: // one wake-up already waits
+	}
+}
+
+// CloseConn closes one relayed connection (id, gen) at the relay and drops its state, as the handler's own
+// failure would. A generation that is not the connection's current one does nothing, so a late call can
+// never end a newer connection that reused the id. With no live relay session there is nothing to close.
+func (c *Client) CloseConn(id, gen uint32) {
+	s := c.cur.Load()
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	cs := s.conns[id]
+	s.mu.Unlock()
+	if cs == nil || cs.gen != gen {
+		return
+	}
+	s.dropConn(id, cs, true)
+}
+
+// allowList is what the relay is told it may admit: AllowFn if set (else Allow), without anything whose
+// removal is still pending, so a stale list can never put a revoked device back. At most MaxDevices valid
+// hashes, no repeats.
+func (c *Client) allowList() []string {
+	devs := c.Allow
+	if c.AllowFn != nil {
+		devs = c.AllowFn()
+	}
+	skip := map[string]bool{}
+	if c.Revocations != nil {
+		for _, h := range c.Revocations.PendingRelayRemovals() {
+			skip[h] = true
+		}
+	}
+	out := []string{}
+	for _, h := range devs {
+		if !hex64Re.MatchString(h) || skip[h] || len(out) >= MaxDevices {
+			continue
+		}
+		skip[h] = true // also drops repeats
+		out = append(out, h)
+	}
+	return out
+}
+
+func (s *session) sendAllow() error {
+	b, _ := json.Marshal(struct {
+		Op      string   `json:"op"`
+		Devices []string `json:"devices"`
+	}{"allow", s.c.allowList()})
+	return s.write(Text, b)
+}
+
+// sendDenies tells the relay to drop every device whose removal is not confirmed yet. It returns how many it sent.
+func (s *session) sendDenies() (int, error) {
+	if s.c.Revocations == nil {
+		return 0, nil
+	}
+	pend := s.c.Revocations.PendingRelayRemovals()
+	for _, h := range pend {
+		b, _ := json.Marshal(struct {
+			Op     string `json:"op"`
+			Device string `json:"device"`
+		}{"deny", h})
+		if err := s.write(Text, b); err != nil {
+			return 0, err
+		}
+	}
+	return len(pend), nil
+}
+
+// revokeLoop keeps telling the relay about revoked devices until it confirms each one: a retry with
+// exponential backoff (1 s up to 30 s) while any is pending, a wait for NotifyDevicesChanged when none is.
+// It is the only sender after the first allow, so an allow list is always followed by the denies that
+// were pending when it was built (a deny that races a stale allow is sent again, never lost).
+func (s *session) revokeLoop() {
+	defer s.wg.Done()
+	delay := retryMin
+	for {
+		n, err := s.sendDenies()
+		if err != nil {
+			s.cancel()
+			return
+		}
+		if n == 0 {
+			delay = retryMin
+			select {
+			case <-s.c.wake:
+				if s.sendAllow() != nil {
+					s.cancel()
+					return
+				}
+			case <-s.ctx.Done():
+				return
+			}
+			continue
+		}
+		tctx, tcancel := context.WithCancel(s.ctx)
+		slept := make(chan error, 1)
+		go func(d time.Duration) { slept <- s.c.RetrySleep(tctx, d) }(delay)
+		select {
+		case <-s.c.wake:
+			tcancel()
+			<-slept
+			delay = retryMin
+			if s.sendAllow() != nil {
+				s.cancel()
+				return
+			}
+		case err := <-slept:
+			tcancel()
+			if err != nil && s.ctx.Err() != nil {
+				return
+			}
+			if delay *= 2; delay > retryMax {
+				delay = retryMax
+			}
+		case <-s.ctx.Done():
+			tcancel()
+			<-slept
+			return
+		}
+	}
+}
+
+// denied handles the relay's confirmation that a device is out of its allow list.
+func (s *session) denied(device string) {
+	if s.c.Revocations == nil || !hex64Re.MatchString(device) {
+		return
+	}
+	if err := s.c.Revocations.MarkRelayRemoved(device); err != nil {
+		s.c.Logger.Printf("could not record the relay's confirmation: %v", err)
+	}
+}
+
+// Error codes of the relay path (docs/V6_RELAY_PHASE1.md 4.4 and 4.5).
+const (
+	// CodeDeviceMismatch: the request's token is not the token of the device behind the Noise session.
+	CodeDeviceMismatch = "AIAGENT_RELAY_DEVICE_MISMATCH"
+)
+
+// BindingError is what a request is answered with when its token is not the session device's own.
+type BindingError struct {
+	Status int
+	Code   string
+}
+
+// CheckTokenBinding is the token-to-device check for a request inside a Noise session: the token must be
+// the one the session's device (deviceHash, from Session.DeviceHash) was paired with. The root admin
+// token, another device's token, no token and a revoked or unknown device are all refused with the same
+// 403 AIAGENT_RELAY_DEVICE_MISMATCH. It can only deny; the normal token checks still run after it. A5 calls
+// it before the request reaches the HTTP handlers; nothing calls it yet.
+func CheckTokenBinding(st *relaycrypto.DeviceStore, deviceHash, token string) *BindingError {
+	if st == nil || st.CheckBinding(deviceHash, token) != nil {
+		return &BindingError{Status: 403, Code: CodeDeviceMismatch}
+	}
+	return nil
+}
+
+// DeviceRevoker is the target of the revoke hook of internal/world: given the ids of device tokens that
+// were just revoked, it revokes the relay devices paired with them. Not wired into cmd/aiagent yet (A5).
+type DeviceRevoker struct {
+	Store   *relaycrypto.DeviceStore
+	Handler *NoiseHandler
+	// Notify tells the relay client to push the removal now (Client.NotifyDevicesChanged). May be nil.
+	Notify func()
+	Logger interface{ Printf(string, ...any) }
+}
+
+// DevicesRevoked revokes every relay device bound to one of the world device ids. It never panics and
+// logs nothing secret (only a short hash prefix).
+func (r *DeviceRevoker) DevicesRevoked(deviceIDs []string) {
+	for _, id := range deviceIDs {
+		for _, h := range r.Store.ByDeviceID(id) {
+			if _, err := r.Handler.RevokeDevice(h); err != nil && r.Logger != nil {
+				r.Logger.Printf("relay device %.8s revoked in memory, but the store could not be written: %v", h, err)
+			}
+		}
+	}
+	if r.Notify != nil {
+		r.Notify()
+	}
+}

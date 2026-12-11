@@ -24,7 +24,8 @@ It exists to measure routing, hibernation, reconnect behaviour and cost on a rea
   binding with a high limit (`wrangler.test.toml`).
 - Frames: device side is payload only; server side is a 4-byte big-endian `connId` plus payload. At most 64 KiB
   (more closes with 1009). Control JSON from the server: `allow` (replace list, at most 100), `pair`
-  (`until` at most now+600 s), `close`; control text over 8 KiB closes the server socket with 1009 before it is
+  (`until` at most now+600 s; `0` closes the window), `deny` (`device`: drop one hash from the allow list, close its live
+  sockets with 1008, answer `{"op":"denied","device":...}`; idempotent), `close`; control text over 8 KiB closes the server socket with 1009 before it is
   parsed. To the server: `open`, `closed`. Text `ping` is answered `pong` by the runtime auto response without
   waking the object.
 - No timers, no polling, no logging of payloads, nothing about payloads is stored. Storage holds only
