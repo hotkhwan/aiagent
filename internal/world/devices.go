@@ -226,10 +226,33 @@ func (s *Store) addDevice(id Identity, info DeviceInfo) (DeviceToken, string, er
 // admin can reissue them from the web; the rooms behind them are untouched.
 func (s *Store) RevokeDevice(by Identity, deviceID string) error {
 	removed, err := s.revokeDevice(by, deviceID)
-	if err == nil && len(removed) > 0 && s.OnDevicesRevoked != nil {
-		s.OnDevicesRevoked(removed)
+	if err == nil {
+		s.notifyDevicesRevoked(removed)
 	}
 	return err
+}
+
+// notifyDevicesRevoked calls OnDevicesRevoked with the ids of devices a write removed. It is a no-op for
+// none, and must run after the state is written and the tokens lock is released.
+func (s *Store) notifyDevicesRevoked(ids []string) {
+	if len(ids) > 0 && s.OnDevicesRevoked != nil {
+		s.OnDevicesRevoked(ids)
+	}
+}
+
+// devicesGone lists the ids in before that are not in after.
+func devicesGone(before, after []DeviceToken) []string {
+	left := map[string]bool{}
+	for _, d := range after {
+		left[d.ID] = true
+	}
+	gone := []string{}
+	for _, d := range before {
+		if !left[d.ID] {
+			gone = append(gone, d.ID)
+		}
+	}
+	return gone
 }
 
 // revokeDevice does the revoke under the tokens lock and returns the ids of the devices that are gone.
@@ -268,17 +291,7 @@ func (s *Store) revokeDevice(by Identity, deviceID string) ([]string, error) {
 	if err := s.write(st); err != nil {
 		return nil, err
 	}
-	left := map[string]bool{}
-	for _, d := range st.Devices {
-		left[d.ID] = true
-	}
-	removed := []string{}
-	for _, d := range before {
-		if !left[d.ID] {
-			removed = append(removed, d.ID)
-		}
-	}
-	return removed, nil
+	return devicesGone(before, st.Devices), nil
 }
 
 // endTokensOf ends the user tokens the given phones made or reissued, and the

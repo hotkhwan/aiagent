@@ -67,12 +67,16 @@ function withinBudget(ws: WebSocket, a: Attachment, dir: 'up' | 'down', bytes: n
 
 /**
  * Sends to a peer unless more than `cap` bytes already wait for it; then the peer is closed with
- * 1013 and the frame dropped. Runtimes that do not report `bufferedAmount` rely on the window only.
+ * 1013 and the frame dropped (returns false). Runtimes that do not report `bufferedAmount` rely on the window only.
  */
-function relayTo(ws: WebSocket, data: ArrayBuffer, cap: number) {
+function relayTo(ws: WebSocket, data: ArrayBuffer, cap: number): boolean {
   const queued: unknown = ws.bufferedAmount;
-  if (typeof queued === 'number' && queued + data.byteLength > cap) return safeClose(ws, CLOSE_OVER_BUDGET, 'peer too slow');
+  if (typeof queued === 'number' && queued + data.byteLength > cap) {
+    safeClose(ws, CLOSE_OVER_BUDGET, 'peer too slow');
+    return false;
+  }
   safeSend(ws, data);
+  return true;
 }
 
 const sizeOf = (m: string | ArrayBuffer) => (typeof m === 'string' ? m.length : m.byteLength);
@@ -106,6 +110,20 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
   /** Generation of the current server socket (0 = never connected). Kept in storage so it survives hibernation. */
   private async serverGen(): Promise<number> {
     return (await this.ctx.storage.get<number>('serverGen')) ?? 0;
+  }
+
+  /**
+   * The DO closed this server socket itself (frame too big, over budget, peer too slow). A stalled peer may never
+   * answer the close, so webSocketClose is not relied on: the ticket window that socket opened ends here.
+   */
+  private async serverDropped(ws: WebSocket) {
+    const a = attachmentOf(ws);
+    if (a?.role === 'server' && a.gen === (await this.serverGen())) await this.ctx.storage.delete('pairUntil');
+  }
+
+  private async dropServer(ws: WebSocket, reason: string) {
+    safeClose(ws, 1009, reason);
+    await this.serverDropped(ws);
   }
 
   /** The socket of the current generation only; a replaced socket that is still listed is never returned. */
@@ -185,7 +203,7 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
     }
     // A replaced server socket may still deliver events; none of them may act.
     if (a.gen !== (await this.serverGen())) return safeClose(ws, 4000, 'replaced');
-    if (!withinBudget(ws, a, 'up', sizeOf(message))) return;
+    if (!withinBudget(ws, a, 'up', sizeOf(message))) return this.serverDropped(ws);
     return this.fromServer(ws, message);
   }
 
@@ -194,12 +212,12 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
     if (message.byteLength > MAX_FRAME) return safeClose(ws, 1009, 'frame too big');
     const server = await this.server();
     if (!server) return safeSend(ws, NOSERVER);
-    relayTo(server, prefixFrame(connId, message), SERVER_MAX_QUEUED);
+    if (!relayTo(server, prefixFrame(connId, message), SERVER_MAX_QUEUED)) await this.serverDropped(server);
   }
 
   private async fromServer(ws: WebSocket, message: string | ArrayBuffer) {
     if (typeof message === 'string') {
-      if (message.length > MAX_CONTROL) return safeClose(ws, 1009, 'control too big');
+      if (message.length > MAX_CONTROL) return this.dropServer(ws, 'control too big');
       const c = parseControl(message, Math.floor(Date.now() / 1000));
       if (!c) return;
       if (c.op === 'allow') await this.ctx.storage.put('allow', c.devices);
@@ -214,7 +232,7 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
       }
       return;
     }
-    if (message.byteLength > MAX_FRAME + 4) return safeClose(ws, 1009, 'frame too big');
+    if (message.byteLength > MAX_FRAME + 4) return this.dropServer(ws, 'frame too big');
     const f = parseServerFrame(message);
     if (!f) return;
     const target = this.ctx.getWebSockets(`c${f.connId}`)[0];

@@ -185,11 +185,19 @@ func (s *Store) ReissueUser(id string) (UserToken, string, error) {
 // ReissueUserBy is ReissueUser from the admin phone byDevice ("" is the web).
 // The new token belongs to whoever saw it: tied to that phone, or to none.
 func (s *Store) ReissueUserBy(id, byDevice string) (UserToken, string, error) {
+	u, token, removed, err := s.reissueUserBy(id, byDevice)
+	if err == nil {
+		s.notifyDevicesRevoked(removed)
+	}
+	return u, token, err
+}
+
+func (s *Store) reissueUserBy(id, byDevice string) (UserToken, string, []string, error) {
 	tokensMu.Lock()
 	defer tokensMu.Unlock()
 	st, err := s.Load()
 	if err != nil || !st.Enabled {
-		return UserToken{}, "", ErrConflict("บริการยังไม่เปิดใช้งาน")
+		return UserToken{}, "", nil, ErrConflict("บริการยังไม่เปิดใช้งาน")
 	}
 	users := append([]UserToken{}, st.Users...)
 	for i := range users {
@@ -197,29 +205,41 @@ func (s *Store) ReissueUserBy(id, byDevice string) (UserToken, string, error) {
 			continue
 		}
 		if users[i].Hash == "" {
-			return UserToken{}, "", ErrConflict("กำลังลบผู้ใช้นี้อยู่")
+			return UserToken{}, "", nil, ErrConflict("กำลังลบผู้ใช้นี้อยู่")
 		}
 		token, err := newToken()
 		if err != nil {
-			return UserToken{}, "", err
+			return UserToken{}, "", nil, err
 		}
 		sum := sha256.Sum256([]byte(token))
 		users[i].Hash = hex.EncodeToString(sum[:])
 		users[i].CreatedByDevice = byDevice
 		st.Users = users
+		before := st.Devices
 		st.Devices = devicesWithout(st.Devices, id)
-		return users[i], token, s.write(st)
+		if err := s.write(st); err != nil {
+			return users[i], token, nil, err
+		}
+		return users[i], token, devicesGone(before, st.Devices), nil
 	}
-	return UserToken{}, "", ErrNotFound("ไม่พบ token นี้")
+	return UserToken{}, "", nil, ErrNotFound("ไม่พบ token นี้")
 }
 
 // RevokeUser removes a user token; it stops working at once.
 func (s *Store) RevokeUser(id string) error {
+	removed, err := s.revokeUser(id)
+	if err == nil {
+		s.notifyDevicesRevoked(removed)
+	}
+	return err
+}
+
+func (s *Store) revokeUser(id string) ([]string, error) {
 	tokensMu.Lock()
 	defer tokensMu.Unlock()
 	st, err := s.Load()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	kept := []UserToken{}
 	for _, u := range st.Users {
@@ -228,11 +248,15 @@ func (s *Store) RevokeUser(id string) error {
 		}
 	}
 	if len(kept) == len(st.Users) {
-		return ErrNotFound("ไม่พบ token นี้")
+		return nil, ErrNotFound("ไม่พบ token นี้")
 	}
 	st.Users = kept
+	before := st.Devices
 	st.Devices = devicesWithout(st.Devices, id)
-	return s.write(st)
+	if err := s.write(st); err != nil {
+		return nil, err
+	}
+	return devicesGone(before, st.Devices), nil
 }
 
 // BlockUser ends a token's access while its entry stays listed, so a removal
