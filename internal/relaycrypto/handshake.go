@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -66,6 +67,9 @@ func deriveSAS(h []byte) string {
 type Options struct {
 	Now  func() time.Time // nil: time.Now
 	Rand io.Reader        // nil: crypto/rand
+	// Store persists the allowlist (A4). With it, the allowlist is loaded from the store at start, and
+	// AllowBoundDevice and Revoke write through to it. nil: in memory only, as in T1.
+	Store *DeviceStore
 }
 
 // PairingTicket is what goes into the QR code / link fragment.
@@ -101,10 +105,11 @@ type Server struct {
 	pending map[string]*pendingDevice
 	allow   map[string][]byte
 	live    map[string]map[*Session]struct{}
+	store   *DeviceStore
 }
 
-// NewServer makes a server; it is in-memory only (the prototype does not
-// persist the allowlist).
+// NewServer makes a server. Without Options.Store it is in-memory only; with one, the allowlist starts
+// as the store's active (not revoked) devices.
 func NewServer(id *ServerIdentity, o Options) *Server {
 	if o.Now == nil {
 		o.Now = time.Now
@@ -112,12 +117,19 @@ func NewServer(id *ServerIdentity, o Options) *Server {
 	if o.Rand == nil {
 		o.Rand = rand.Reader
 	}
-	return &Server{
+	s := &Server{
 		id: id, now: o.Now, rand: o.Rand,
 		pending: map[string]*pendingDevice{},
 		allow:   map[string][]byte{},
 		live:    map[string]map[*Session]struct{}{},
+		store:   o.Store,
 	}
+	if o.Store != nil {
+		for h, pub := range o.Store.activeKeys() {
+			s.allow[h] = pub
+		}
+	}
+	return s
 }
 
 // OpenPairing creates a fresh one-time P valid for PairingWindow. It
@@ -270,14 +282,47 @@ func (s *Server) Confirm(deviceHash, sas string) (*Session, error) {
 // pairing, for keys the operator or a test provisioned out of band (relay
 // slice T1). It does no key confirmation: whoever calls it vouches for the
 // key. Returns the deviceHash. Revoke undoes it.
+//
+// On a server with a store this is refused: an entry with no token binding
+// would vanish at the next start. Use AllowBoundDevice.
 func (s *Server) AllowDevice(devicePub []byte) (string, error) {
 	if len(devicePub) != keyLen {
 		return "", errors.New("relaycrypto: device key must be 32 bytes")
+	}
+	if s.store != nil {
+		return "", errors.New("relaycrypto: this server persists its allowlist; use AllowBoundDevice")
 	}
 	dh := DeviceHash(devicePub)
 	s.mu.Lock()
 	s.allow[dh] = clone(devicePub)
 	s.mu.Unlock()
+	return dh, nil
+}
+
+// DeviceBinding ties a relay device to the device token it was paired with.
+type DeviceBinding struct {
+	DeviceID  string // the id of the token record in internal/world
+	Name      string
+	TokenHash string // hex SHA-256 of the device token; never the token
+}
+
+// AllowBoundDevice persists the device (public key, binding) and puts it on the allowlist. The write
+// comes first: a device whose entry could not be stored is not allowed. Needs Options.Store.
+func (s *Server) AllowBoundDevice(devicePub []byte, b DeviceBinding) (string, error) {
+	if s.store == nil {
+		return "", errors.New("relaycrypto: AllowBoundDevice needs a device store")
+	}
+	if len(devicePub) != keyLen {
+		return "", errors.New("relaycrypto: device key must be 32 bytes")
+	}
+	dh := DeviceHash(devicePub)
+	// One lock for the write and the insert, so a Revoke cannot slip between them and be undone.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.store.Put(dh, DeviceRecord{PublicKey: hex.EncodeToString(devicePub), DeviceID: b.DeviceID, Name: b.Name, TokenHash: b.TokenHash}); err != nil {
+		return "", err
+	}
+	s.allow[dh] = clone(devicePub)
 	return dh, nil
 }
 
@@ -310,11 +355,16 @@ func (s *Server) AcceptReconnect(msg1 []byte) ([]byte, *Session, error) {
 	}
 	sess := newSession(cs2, cs1, hs.ChannelBinding(), dh)
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if _, still := s.allow[dh]; !still { // revoked while we were answering
+		s.mu.Unlock()
+		sess.Close()
 		return nil, nil, ErrNotAllowed
 	}
 	s.trackLocked(dh, sess)
+	s.mu.Unlock()
+	if s.store != nil {
+		s.store.Touch(dh)
+	}
 	return msg2, sess, nil
 }
 
@@ -345,6 +395,15 @@ func (s *Server) IsAllowed(deviceHash string) bool {
 // live sessions at once, without asking the relay. Reports whether the
 // device was known.
 func (s *Server) Revoke(deviceHash string) bool {
+	known, _ := s.RevokeDevice(deviceHash)
+	return known
+}
+
+// RevokeDevice is Revoke that also persists: the allowlist entry and the live sessions go first (so
+// the device is refused in this process whatever happens next), then the store marks it revoked and
+// pending for the relay. A non-nil error means the file could not be written; the revoke still
+// holds in memory and the caller must retry or report it. It is safe to call twice.
+func (s *Server) RevokeDevice(deviceHash string) (bool, error) {
 	s.mu.Lock()
 	_, allowed := s.allow[deviceHash]
 	p := s.pending[deviceHash]
@@ -355,6 +414,12 @@ func (s *Server) Revoke(deviceHash string) bool {
 		live = append(live, sess)
 	}
 	delete(s.live, deviceHash)
+	var storeErr error
+	var storeKnew bool
+	if s.store != nil {
+		// Under s.mu, so AllowBoundDevice cannot interleave and undo it.
+		storeKnew, storeErr = s.store.Revoke(deviceHash)
+	}
 	s.mu.Unlock()
 	if p != nil {
 		p.session.Close()
@@ -362,7 +427,7 @@ func (s *Server) Revoke(deviceHash string) bool {
 	for _, sess := range live {
 		sess.Close()
 	}
-	return allowed || p != nil
+	return allowed || p != nil || storeKnew, storeErr
 }
 
 // --- device ---------------------------------------------------------------

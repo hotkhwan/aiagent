@@ -28,6 +28,9 @@ type NoiseHandler struct {
 	Server *relaycrypto.Server
 	// Token is the value X-Aiagent-Token must carry.
 	Token string
+	// CloseConn, when set, is called for every (id, gen) connection that RevokeDevice ended, so the
+	// relay closes the device's socket too (Client.CloseConn). It is called without any lock held.
+	CloseConn func(id, gen uint32)
 
 	mu sync.Mutex
 	// State is keyed by connection id AND the relay's generation, so a late
@@ -41,7 +44,15 @@ type NoiseHandler struct {
 	gen     uint64 // last handshake generation issued
 	seen    map[[32]byte]struct{}
 	order   [][32]byte
+	// closedGen remembers recently closed (id, gen) pairs, gen >= 1 only (R5-1);
+	// closedRing is its FIFO order and closedNext the slot to overwrite next.
+	closedGen  map[connRef]struct{}
+	closedRing []connRef
+	closedNext int
 }
+
+// maxClosedGens bounds the closed-pair memory (FIFO eviction).
+const maxClosedGens = 1024
 
 // nextGenLocked issues a handshake generation. It is a counter, not a pointer
 // to a zero-size value: those may compare equal in Go, which would let an old
@@ -121,9 +132,36 @@ func (h *NoiseHandler) ServeGen(connID, gen uint32, payload []byte) ([]byte, err
 	return frame, nil
 }
 
+// markClosedLocked remembers that (id, gen) is closed. Generation 0 is the
+// id-only legacy path, where an id is legitimately reused, so it is never kept.
+// Memory is bounded: past maxClosedGens the oldest pair is evicted (FIFO).
+func (h *NoiseHandler) markClosedLocked(k connRef) {
+	if k.gen == 0 {
+		return
+	}
+	if _, ok := h.closedGen[k]; ok {
+		return
+	}
+	if h.closedGen == nil {
+		h.closedGen = map[connRef]struct{}{}
+	}
+	if len(h.closedRing) < maxClosedGens {
+		h.closedRing = append(h.closedRing, k)
+	} else {
+		delete(h.closedGen, h.closedRing[h.closedNext])
+		h.closedRing[h.closedNext] = k
+		h.closedNext = (h.closedNext + 1) % maxClosedGens
+	}
+	h.closedGen[k] = struct{}{}
+}
+
 func (h *NoiseHandler) handshake(k connRef, msg1 []byte) ([]byte, error) {
 	sum := sha256.Sum256(msg1)
 	h.mu.Lock()
+	if _, closed := h.closedGen[k]; closed {
+		h.mu.Unlock()
+		return nil, errors.New("noise handler: connection already closed")
+	}
 	mark := h.nextGenLocked()
 	if _, dup := h.seen[sum]; dup {
 		h.mu.Unlock()
@@ -165,6 +203,13 @@ func (h *NoiseHandler) handshake(k connRef, msg1 []byte) ([]byte, error) {
 	if h.conns == nil {
 		h.conns = map[connRef]*relaycrypto.Session{}
 	}
+	// A revoke that ran before this point removed the device from the allowlist, and RevokeDevice scans
+	// conns under this same lock: either it sees this session, or this check sees the revoke.
+	if !h.Server.IsAllowed(sess.DeviceHash()) {
+		h.mu.Unlock()
+		sess.Close()
+		return fail(errors.New("noise handler: device revoked during handshake"))
+	}
 	h.conns[k] = sess
 	h.order = append(h.order, sum)
 	if len(h.order) > maxSeenM1 {
@@ -173,6 +218,31 @@ func (h *NoiseHandler) handshake(k connRef, msg1 []byte) ([]byte, error) {
 	}
 	h.mu.Unlock()
 	return msg2, nil
+}
+
+// RevokeDevice revokes a device at the server (Server.RevokeDevice: allowlist, store, live sessions), then
+// ends and forgets every connection of that device held here and, through CloseConn, at the relay. The
+// next IK of that device is refused by the server whatever the relay's allow list says. It reports whether
+// the device was known; the error, if any, is from persisting (the revoke still holds in memory).
+func (h *NoiseHandler) RevokeDevice(deviceHash string) (bool, error) {
+	known, err := h.Server.RevokeDevice(deviceHash)
+	var ended []connRef
+	h.mu.Lock()
+	for k, sess := range h.conns {
+		if sess.DeviceHash() == deviceHash {
+			ended = append(ended, k)
+			delete(h.conns, k)
+			h.markClosedLocked(k)
+			sess.Close()
+		}
+	}
+	h.mu.Unlock()
+	if h.CloseConn != nil {
+		for _, k := range ended {
+			h.CloseConn(k.id, k.gen)
+		}
+	}
+	return known, err
 }
 
 // Closed implements ConnCloser for callers that know no generation: it ends
@@ -185,11 +255,13 @@ func (h *NoiseHandler) Closed(connID uint32) {
 		if k.id == connID {
 			gone = append(gone, sess)
 			delete(h.conns, k)
+			h.markClosedLocked(k)
 		}
 	}
 	for k := range h.pending {
 		if k.id == connID {
 			delete(h.pending, k)
+			h.markClosedLocked(k)
 		}
 	}
 	h.mu.Unlock()
@@ -206,6 +278,7 @@ func (h *NoiseHandler) ClosedGen(connID, gen uint32) {
 	sess := h.conns[k]
 	delete(h.conns, k)
 	delete(h.pending, k)
+	h.markClosedLocked(k)
 	h.mu.Unlock()
 	if sess != nil {
 		sess.Close()
