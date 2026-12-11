@@ -1,0 +1,235 @@
+package relayclient
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"os"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/hotkhwan/aiagent/internal/relaycrypto"
+)
+
+type genGate struct {
+	calls   atomic.Int32
+	entered [2]chan struct{}
+	release [2]chan struct{}
+}
+
+func (g *genGate) Read(p []byte) (int, error) {
+	n := int(g.calls.Add(1)) - 1
+	if n < 2 {
+		close(g.entered[n])
+		<-g.release[n]
+	}
+	return rand.Read(p)
+}
+func genWait(t *testing.T, ch <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(3 * time.Second):
+		t.Fatal("barrier timed out")
+	}
+}
+
+func TestNoiseHandlerOverlappingHandshakeGenerations(t *testing.T) {
+	r := newHandlerRig(t)
+	g := &genGate{}
+	for i := range g.entered {
+		g.entered[i] = make(chan struct{})
+		g.release[i] = make(chan struct{})
+	}
+	r.srv = relaycrypto.NewServer(r.id, relaycrypto.Options{Rand: g})
+	k, err := relaycrypto.GenerateDeviceKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.srv.AllowDevice(k.Public); err != nil {
+		t.Fatal(err)
+	}
+	r.dev, err = relaycrypto.NewDevice(k, r.id.ServerID(), r.id.StaticPublic(), r.id.SigningPublic(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.h.Server = r.srv
+	defer r.srv.Revoke(r.dev.Hash())
+	_, m1, err := r.dev.StartReconnect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, mNew, err := r.dev.StartReconnect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		b   []byte
+		err error
+	}
+	oldDone, newDone := make(chan result, 1), make(chan result, 1)
+	go func() { b, e := r.h.Serve(7, m1); oldDone <- result{b, e} }()
+	genWait(t, g.entered[0])
+	r.h.Closed(7)
+	go func() { b, e := r.h.Serve(7, mNew); newDone <- result{b, e} }()
+	genWait(t, g.entered[1])
+	close(g.release[0])
+	old := <-oldDone
+	close(g.release[1])
+	newer := <-newDone
+	if old.err == nil || len(old.b) != 0 {
+		t.Errorf("old generation returned %d bytes, err=%v", len(old.b), old.err)
+	}
+	if newer.err != nil {
+		t.Errorf("legitimate replacement rejected: %v", newer.err)
+	}
+	r.h.Closed(7)
+}
+
+type genDelayedCloser struct {
+	*NoiseHandler
+	entered, release chan struct{}
+	once             atomic.Bool
+}
+
+func (h *genDelayedCloser) Closed(id uint32) {
+	if h.once.CompareAndSwap(false, true) {
+		close(h.entered)
+		<-h.release
+	}
+	h.NoiseHandler.Closed(id)
+}
+func TestDropConnDelayedCloseCannotCloseReplacement(t *testing.T) {
+	r := newHandlerRig(t)
+	h := &genDelayedCloser{NoiseHandler: r.h, entered: make(chan struct{}), release: make(chan struct{})}
+	c := &Client{Handler: h}
+	c.defaults()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := &session{c: c, conn: newFakeConn(), ctx: ctx, cancel: cancel, conns: map[uint32]*connState{}}
+	s.open(7)
+	s.mu.Lock()
+	old := s.conns[7]
+	s.mu.Unlock()
+	done := make(chan struct{})
+	go func() { s.dropConn(7, old, true); close(done) }()
+	genWait(t, h.entered)
+	// The replacement must not come up while the old teardown is running, so
+	// open waits for it; the callback is released after a short pause.
+	opened := make(chan struct{})
+	go func() { s.open(7); close(opened) }()
+	select {
+	case <-opened:
+		t.Error("open installed a replacement while the old connection was still being torn down")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(h.release)
+	genWait(t, opened)
+	afterOpen := len(s.conn.(*fakeConn).written())
+	r.open(t, 7)
+	replacement := r.h.conns[7]
+	genWait(t, done)
+	if r.h.conns[7] != replacement {
+		t.Error("old drop callback removed replacement Noise session")
+	}
+	if _, err := replacement.Seal(nil); err != nil {
+		t.Errorf("replacement closed: %v", err)
+	}
+	for _, f := range s.conn.(*fakeConn).written()[afterOpen:] {
+		var m struct {
+			Op   string `json:"op"`
+			Conn uint32 `json:"conn"`
+		}
+		if f.t == Text && json.Unmarshal(f.b, &m) == nil && m.Op == "close" && m.Conn == 7 {
+			t.Error("old drop sent relay close after replacement was installed")
+		}
+	}
+	s.drop(7, false)
+	cancel()
+	s.wg.Wait()
+}
+
+// R2-3: the wrangler-backed e2e tests skip without wrangler, so CI must opt in
+// to AIAGENT_REQUIRE_WRANGLER=1 and install the Worker's dependencies, or a
+// broken Worker start-up turns the suite silently green.
+func TestCIRequiresWrangler(t *testing.T) {
+	b, err := os.ReadFile("../../.github/workflows/ci.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ci := string(b)
+	if !strings.Contains(ci, `AIAGENT_REQUIRE_WRANGLER: "1"`) {
+		t.Error("ci.yml never sets AIAGENT_REQUIRE_WRANGLER=1")
+	}
+	if !strings.Contains(ci, "npm ci") {
+		t.Error("ci.yml never installs the relay Worker dependencies (npm ci in relay/)")
+	}
+}
+
+// R2-1: generations must be distinct values, never zero-size pointers (which
+// Go may make equal).
+func TestHandshakeGenerationsNeverEqual(t *testing.T) {
+	h := &NoiseHandler{}
+	seen := map[uint64]bool{}
+	for i := 0; i < 1000; i++ {
+		h.mu.Lock()
+		g := h.nextGenLocked()
+		h.mu.Unlock()
+		if seen[g] {
+			t.Fatalf("generation %d issued twice", g)
+		}
+		seen[g] = true
+	}
+}
+
+// slowCloser records Closed callbacks that are still running.
+type slowCloser struct {
+	NoiseHandler
+	inflight atomic.Int32
+}
+
+func (h *slowCloser) Closed(id uint32) {
+	h.inflight.Add(1)
+	defer h.inflight.Add(-1)
+	time.Sleep(200 * time.Microsecond)
+	h.NoiseHandler.Closed(id)
+}
+
+// R2-2: with a reused id, no teardown of the old connection may still be
+// running (or send its relay close) once the replacement is installed.
+func TestDropConnReusedIDRace(t *testing.T) {
+	h := &slowCloser{}
+	c := &Client{Handler: h}
+	c.defaults()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := &session{c: c, conn: newFakeConn(), ctx: ctx, cancel: cancel, conns: map[uint32]*connState{}}
+	for i := 0; i < 250; i++ {
+		s.open(9)
+		s.mu.Lock()
+		old := s.conns[9]
+		s.mu.Unlock()
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() { defer wg.Done(); s.dropConn(9, old, true) }()
+		for h.inflight.Load() == 0 { // the old teardown is inside Closed
+			runtime.Gosched()
+		}
+		s.open(9)
+		if n := h.inflight.Load(); n != 0 {
+			t.Fatalf("iteration %d: %d teardown(s) of the old connection still running after the replacement was installed", i, n)
+		}
+		before := len(s.conn.(*fakeConn).written())
+		wg.Wait()
+		if after := len(s.conn.(*fakeConn).written()); after != before {
+			t.Fatalf("iteration %d: stale relay close sent after the replacement was installed", i)
+		}
+		s.drop(9, false)
+	}
+	cancel()
+	s.wg.Wait()
+}
