@@ -263,7 +263,11 @@ func (f *fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte
 				trusted, _ = FolderTrusted(f.trustHome, f.trustDir)
 			}
 			if f.trustPrompt && !trusted && (f.trustOnAttach || strings.Contains(f.paneStart, "--resume")) {
-				return []byte(" Claude Code'll be able to read, edit, and execute files here.\n Security guide\n ❯ No, exit\n   Yes, I trust this folder\n Enter to confirm · Esc to cancel"), nil
+				folder := f.trustDir
+				if folder == "" {
+					folder = "/root"
+				}
+				return []byte(" Accessing workspace:\n\n " + folder + "\n\n Quick safety check: Is this a project you created or one you trust?\n\n Claude Code'll be able to read, edit, and execute files here.\n Security guide\n ❯ No, exit\n   Yes, I trust this folder\n\n Enter to confirm · Esc to cancel"), nil
 			}
 			return []byte("──\n❯ \n──"), nil
 		}

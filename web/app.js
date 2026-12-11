@@ -2849,6 +2849,7 @@ function promptBox (sess) {
     if (!await confirmBox(tr('ตอบ agent'), p.question || '', o.n + '. ' + o.label + (o.detail ? '\n' + o.detail : ''), tr('เลือกข้อนี้'))) return
     await act('/sessions/' + encodeURIComponent(sess.sessionId) + '/answer', { option: o.n, sendId: newSendId() }, () => tr('ตอบแล้ว: ') + o.n + '. ' + o.label)
   })
+  if (p.trust && !p.readOnly) return trustBox(p, pick)
   return h('div', { class: 'promptBox' },
     h('b', null, tr('agent ถามและรอคำตอบ')),
     p.question ? h('p', null, p.question) : null,
@@ -2858,6 +2859,25 @@ function promptBox (sess) {
     view.keypad ? menuKeys(sess, view.screen) : null,
     ...(view.showOptions ? p.options : []).map(o => h('button', { type: 'button', class: 'ghost', disabled: !!o.needsText || !!p.readOnly, title: o.needsText ? tr('ข้อนี้ต้องพิมพ์ข้อความ ตอบใน terminal') : '', onclick: () => pick(o) },
       h('b', null, o.n + '. ' + o.label), o.detail ? h('small', null, o.detail) : null)))
+}
+
+// Claude Code's folder-trust question as two real buttons with a warning that
+// names the folder. Each button answers through the same endpoint as any other
+// menu (pick: the service moves the cursor and presses Enter on the row, never
+// a bare Enter on "No, exit").
+function trustBox (p, pick) {
+  const yes = p.options.find(o => /^Yes, I trust this folder/.test(o.label))
+  const no = p.options.find(o => /^No, exit/.test(o.label))
+  const folder = (p.trust && p.trust.folder) || ''
+  return h('div', { class: 'promptBox trustBox' },
+    h('b', null, tr('agent ถามและรอคำตอบ')),
+    h('p', null, tr('Claude Code ถามว่าเชื่อถือโฟลเดอร์นี้หรือไม่')),
+    folder ? h('code', { class: 'trustFolder' }, folder) : null,
+    h('p', { class: 'trustWarn' }, tr('เชื่อถือแล้ว Claude Code จะอ่าน แก้ไข และรันไฟล์ในโฟลเดอร์นี้ได้ เลือกเมื่อเชื่อถือโฟลเดอร์นี้จริงเท่านั้น')),
+    p.trust.home ? h('p', { class: 'trustHome' }, tr('นี่คือโฟลเดอร์หลักของผู้ใช้ (home): Yes มีผลเฉพาะ session นี้เท่านั้น')) : null,
+    h('div', { class: 'trustBtns' },
+      yes ? h('button', { type: 'button', class: 'pri trustYes', onclick: () => pick(yes) }, 'Yes, I trust this folder') : null,
+      no ? h('button', { type: 'button', class: 'trustNo', onclick: () => pick(no) }, 'No, exit') : null))
 }
 
 // What the card shows for a prompt: the menu's screen, whether it is a menu
