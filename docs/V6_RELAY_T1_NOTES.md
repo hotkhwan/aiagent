@@ -208,3 +208,11 @@ server also fails because the keys differ); it is covered at unit level by Codex
 
 G1 items still open: P1 review pack zero open High; owner signature; `--relay-noise` flag (default off)
 does not exist yet; no real customer data over the relay.
+
+## Round 6 notes (X-Relay-Device strip)
+
+`inner.headers.delete(DEVICE_HEADER)` in `relay/src/index.ts` is an equivalent mutant: on the device route the
+Worker then calls `set` with the validated hash, which overwrites any client value, and on the server route
+the Durable Object never reads the header (`acceptServer`). Removing the `delete` cannot change an answer. It
+is kept on purpose as a one-line statement of the invariant (the header is never taken from the client) and
+costs nothing; `r1.test.ts` pins the device-route behaviour.

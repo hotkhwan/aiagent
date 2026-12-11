@@ -47,8 +47,8 @@ type Store struct {
 	// AdminRoom reports whether a room has the admin duty; its user token
 	// is then identified as an admin (roles.go withDuty). Nil: no rooms.
 	AdminRoom func(osUser string) bool
-	// OnDevicesRevoked, when set, is called with the ids of the device tokens a successful RevokeDevice
-	// removed (the phone and the browsers it signed in), after the state is written and the store's lock
+	// OnDevicesRevoked, when set, is called with the ids of the device tokens a successful RevokeDevice,
+	// RevokeUser, ReissueUser, admin-token rotation (Enable) or Disable removed (the phone and the browsers it signed in), after the state is written and the store's lock
 	// is released. The relay layer (internal/relayclient DeviceRevoker) uses it to end the relay device
 	// bound to each. It must not block for long; a panic in it is the caller's.
 	OnDevicesRevoked func(deviceIDs []string)
@@ -137,12 +137,18 @@ func (s *Store) Enable(by string) (string, error) {
 	if err := s.write(st); err != nil {
 		return "", err
 	}
+	s.notifyDevicesRevoked(devicesGone(prev.Devices, st.Devices))
 	return token, nil
 }
 
 // Disable switches the feature off and forgets the token hash.
 func (s *Store) Disable(by string) error {
-	return s.write(State{Enabled: false, ChangedAt: time.Now().UTC(), ChangedBy: by})
+	prev, _ := s.Load()
+	if err := s.write(State{Enabled: false, ChangedAt: time.Now().UTC(), ChangedBy: by}); err != nil {
+		return err
+	}
+	s.notifyDevicesRevoked(devicesGone(prev.Devices, nil))
+	return nil
 }
 
 func (s *Store) write(st State) error {

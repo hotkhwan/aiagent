@@ -66,9 +66,21 @@ type deviceFile struct {
 type DeviceStore struct {
 	path string
 	now  func() time.Time
+	// writeFile replaces the file with data atomically; a seam so tests can make the disk fail.
+	writeFile func(data []byte) error
 
 	mu sync.Mutex
 	m  map[string]DeviceRecord
+	// dirty: memory is ahead of the file because a write failed. The next Revoke or MarkRelayRemoved
+	// (the documented retry) rewrites even if its own change is already in memory.
+	dirty bool
+}
+
+// flushLocked writes s.m and tracks whether the file is behind memory.
+func (s *DeviceStore) flushLocked() error {
+	err := s.writeLocked(s.m)
+	s.dirty = err != nil
+	return err
 }
 
 // OpenDeviceStore reads dir/relay-devices.json; a missing file is an empty store. A symlink, a file
@@ -79,6 +91,7 @@ func OpenDeviceStore(dir string) (*DeviceStore, error) {
 		return nil, errors.New("relaycrypto: no state dir for the device store")
 	}
 	s := &DeviceStore{path: filepath.Join(dir, DeviceStoreFile), now: time.Now, m: map[string]DeviceRecord{}}
+	s.writeFile = s.replaceFile
 	fi, err := os.Lstat(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
@@ -164,6 +177,11 @@ func (s *DeviceStore) writeLocked(m map[string]DeviceRecord) error {
 	if err != nil {
 		return err
 	}
+	return s.writeFile(data)
+}
+
+// replaceFile is the default writeFile: temp file, fsync, rename, fsync the directory.
+func (s *DeviceStore) replaceFile(data []byte) error {
 	dir := filepath.Dir(s.path)
 	tmp, err := os.CreateTemp(dir, ".relay-devices-*")
 	if err != nil {
@@ -218,6 +236,7 @@ func (s *DeviceStore) Put(deviceHash string, r DeviceRecord) error {
 		return err
 	}
 	s.m = next
+	s.dirty = false // next held all of memory and is now on disk
 	return nil
 }
 
@@ -255,18 +274,24 @@ func (s *DeviceStore) ByDeviceID(id string) []string {
 }
 
 // Revoke marks the entry revoked and pending for the relay. It is applied in memory first: if the file
-// cannot be written the device stays revoked in this process and the error says the file is stale, so
-// the caller must retry. Reports whether an active entry existed.
+// cannot be written the device stays revoked (denied) in this process and the error says the file is
+// stale; the store remembers that, so the retry rewrites the file instead of reporting "unknown". Reports whether an active entry existed.
 func (s *DeviceStore) Revoke(deviceHash string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, ok := s.m[deviceHash]
-	if !ok || !r.RevokedAt.IsZero() {
+	if !ok {
+		return false, nil
+	}
+	if !r.RevokedAt.IsZero() {
+		if s.dirty { // a retry after a failed write: the file still lists the device as active
+			return false, s.flushLocked()
+		}
 		return false, nil
 	}
 	r.RevokedAt, r.RelayPending = s.now().UTC(), true
 	s.m[deviceHash] = r
-	return true, s.writeLocked(s.m)
+	return true, s.flushLocked()
 }
 
 // PendingRelayRemovals lists revoked devices the relay has not confirmed removing, sorted.
@@ -281,12 +306,18 @@ func (s *DeviceStore) MarkRelayRemoved(deviceHash string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, ok := s.m[deviceHash]
-	if !ok || !r.RelayPending {
+	if !ok {
+		return nil
+	}
+	if !r.RelayPending {
+		if s.dirty {
+			return s.flushLocked()
+		}
 		return nil
 	}
 	r.RelayPending = false
 	s.m[deviceHash] = r
-	return s.writeLocked(s.m)
+	return s.flushLocked()
 }
 
 // Touch records that the device was seen, at most once per touchEvery. Best effort: a write error is
@@ -301,7 +332,7 @@ func (s *DeviceStore) Touch(deviceHash string) {
 	}
 	r.LastSeen = now
 	s.m[deviceHash] = r
-	_ = s.writeLocked(s.m)
+	_ = s.flushLocked()
 }
 
 // CheckBinding is the token-to-device binding: nil only if deviceHash is an active device and the SHA-256

@@ -59,12 +59,19 @@ export function routeRequest(method: string, url: URL, opts: RouteOptions = {}):
   const r = routePath(method, url);
   if (!r) return null;
   if (r.kind === 'server') return { kind: 'server', serverId: r.serverId };
-  const q = url.searchParams.get('device');
-  if (opts.legacyQuery && url.searchParams.has('device')) {
+  // Any spelling of the query key is a hash in the URL (it would end up in logs): refused with or without a
+  // valid offer. The legacy path (echo/preview tests only) takes the exact lowercase `device`, never a case variant.
+  let exact = 0;
+  for (const k of url.searchParams.keys()) {
+    if (k.toLowerCase() !== 'device') continue;
+    if (k !== 'device') return null;
+    exact++;
+  }
+  if (exact > 0) {
+    if (!opts.legacyQuery || exact !== 1) return null;
+    const q = url.searchParams.get('device');
     return isHash(q) ? { kind: 'device', serverId: r.serverId, device: q } : null;
   }
-  // A hash in the URL is refused even when a valid offer is also present: it would end up in logs.
-  if (url.searchParams.has('device')) return null;
   const device = parseDeviceOffer(opts.protocols);
   return device ? { kind: 'device', serverId: r.serverId, device } : null;
 }
