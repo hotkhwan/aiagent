@@ -173,7 +173,7 @@ func (c *Collector) relayLook(ctx context.Context, ss *Session, name string) {
 			return
 		}
 		screen, _ := c.tmux(ctx, "capture-pane", "-p", "-t", "="+name+":")
-		if strings.Contains(screen, trustDialog) || strings.Contains(screen, agentViewBox) {
+		if onTrustDialog(screen) || onAgentView(screen) {
 			// never in the conversation: its dialog is not the job's question
 			_, _ = c.tmux(ctx, "kill-session", "-t", "="+name)
 			return
@@ -222,14 +222,14 @@ func (c *Collector) relayForAnswer(ctx context.Context, ss *Session, name string
 		screen, _ := c.tmux(ctx, "capture-pane", "-e", "-p", "-t", pane)
 		plain := sgrRE.ReplaceAllString(screen, "")
 		switch {
-		case strings.Contains(plain, trustDialog):
+		case onTrustDialog(plain):
 			if promptIsTrust(ss.Prompt) {
 				// the operator answers the trust question itself
 				return pane, nil
 			}
 			// its own Enter to confirm would pass for the question
 			return "", ErrConflict(c.relayTrustReason(ctx, name, dir))
-		case strings.Contains(plain, agentViewBox):
+		case onAgentView(plain):
 			return "", ErrConflict("หน้าต่างของ agent อยู่ที่หน้ารายการ agent ไม่ใช่ในบทสนทนา ให้ลองตอบใหม่อีกครั้ง")
 		case onDialog(plain):
 			return pane, nil
