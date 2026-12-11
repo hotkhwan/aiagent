@@ -65,6 +65,30 @@ jobs:
       - name: test
         run: go test -race -count=1 ./...
 
+  # The relay Worker e2e tests (internal/relayclient, wrangler dev --local)
+  # skip when wrangler is missing; here they must run, or fail.
+  relay-e2e:
+    runs-on: ubuntu-latest
+    env:
+      AIAGENT_REQUIRE_WRANGLER: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: relay/package-lock.json
+      - name: install the relay Worker
+        run: cd relay && npm ci
+      - name: relay unit tests
+        run: cd relay && npm test
+      - name: Worker e2e through the Go client
+        run: go test -race -count=1 -run 'E2E' ./internal/relayclient
+
   # Releases are cut by packaging/release.sh on the owner's Mac, where the
   # signing key lives; nothing here signs or publishes. This only proves every
   # platform a release ships still builds, so a broken target shows up in

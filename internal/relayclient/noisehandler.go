@@ -34,9 +34,18 @@ type NoiseHandler struct {
 	// pending marks a handshake in flight on a connection id. Closed removes
 	// the mark, so a handshake that finishes after Closed (or after the id was
 	// reused) finds its mark gone and installs nothing.
-	pending map[uint32]*struct{}
+	pending map[uint32]uint64
+	gen     uint64 // last handshake generation issued
 	seen    map[[32]byte]struct{}
 	order   [][32]byte
+}
+
+// nextGenLocked issues a handshake generation. It is a counter, not a pointer
+// to a zero-size value: those may compare equal in Go, which would let an old
+// handshake pass for its replacement.
+func (h *NoiseHandler) nextGenLocked() uint64 {
+	h.gen++
+	return h.gen
 }
 
 // TestSnapshotBody is the fixed document served to a request with the right token.
@@ -94,8 +103,8 @@ func (h *NoiseHandler) Serve(connID uint32, payload []byte) ([]byte, error) {
 
 func (h *NoiseHandler) handshake(connID uint32, msg1 []byte) ([]byte, error) {
 	sum := sha256.Sum256(msg1)
-	mark := new(struct{})
 	h.mu.Lock()
+	mark := h.nextGenLocked()
 	if _, dup := h.seen[sum]; dup {
 		h.mu.Unlock()
 		return nil, errors.New("noise handler: handshake message replayed")
@@ -104,7 +113,7 @@ func (h *NoiseHandler) handshake(connID uint32, msg1 []byte) ([]byte, error) {
 		h.seen = map[[32]byte]struct{}{}
 	}
 	if h.pending == nil {
-		h.pending = map[uint32]*struct{}{}
+		h.pending = map[uint32]uint64{}
 	}
 	// Reserve the hash now so two identical messages racing cannot both pass;
 	// it joins the bounded FIFO only if the handshake authenticates, so junk

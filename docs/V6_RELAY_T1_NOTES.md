@@ -59,7 +59,9 @@ go test -race ./internal/relaycrypto ./internal/relayclient
 go test -race -run 'E2ENoise|NoiseHandler' -v ./internal/relayclient
 ```
 
-Set `AIAGENT_REQUIRE_WRANGLER=1` (CI) to turn every "no Worker" skip into a FAILURE; without it the test
+CI (`.github/workflows/ci.yml`, job `relay-e2e`) runs `cd relay && npm ci && npm test` and the e2e tests with
+`AIAGENT_REQUIRE_WRANGLER=1` (checked by `TestCIRequiresWrangler`); the plain `build`/`macos` jobs have no
+wrangler and skip those tests. Locally, set `AIAGENT_REQUIRE_WRANGLER=1` to turn every "no Worker" skip into a FAILURE; without it the test
 skips with a message so developer machines without node still run `go test ./...`.
 
 `TestE2ENoiseSnapshotThroughRelay` starts `relay/node_modules/.bin/wrangler dev --local` on a free

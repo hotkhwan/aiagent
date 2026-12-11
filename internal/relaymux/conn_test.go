@@ -586,6 +586,18 @@ func TestTombstonesAreBounded(t *testing.T) {
 	if n > 4 {
 		t.Fatalf("%d tombstones kept, cap is 4", n)
 	}
+	// Ids that are added and then dropped (their END arrived) leave stale
+	// entries in the eviction queue; it must be compacted, not grow forever.
+	c.mu.Lock()
+	for id := uint32(101); id < 4001; id += 2 {
+		c.addTombLocked(id)
+		c.dropTombLocked(id)
+	}
+	q := len(c.tombQ)
+	c.mu.Unlock()
+	if q > 2*4+16 {
+		t.Fatalf("tombstone queue grew to %d after add/drop churn (cap 4)", q)
+	}
 	rp.send(dataF(3, false, []byte("x"))) // 3 was evicted: unknown closed id => fatal
 	rp.expectFatal(CodeProto)
 }
@@ -878,5 +890,78 @@ func TestDecodeFrameDoesNotAllocate(t *testing.T) {
 		if n := testing.AllocsPerRun(100, func() { _, _ = DecodeFrame(b) }); n != 0 {
 			t.Errorf("%s: DecodeFrame allocates %v times", name, n)
 		}
+	}
+}
+
+// A2-05: ids a client skipped were never opened; the V1 vectors skip one, so a
+// skip is legal, but a later frame naming it is E_PROTO, and the memory kept
+// for skips is bounded.
+func TestSkippedIDsAreRememberedAndBounded(t *testing.T) {
+	c, rp := startServer(t, Options{Limits: Limits{MaxTombstones: 4}, Handler: func(ctx context.Context, s *Stream) { <-ctx.Done() }})
+	rp.send(hdrF(7, true, "{}")) // skips 1, 3, 5
+	rp.send(Frame{Kind: KindPing, Body: []byte("12345678")})
+	rp.until(func(f Frame) bool { return f.Kind == KindPong })
+	c.mu.Lock()
+	n := len(c.skipped)
+	c.mu.Unlock()
+	if n != 3 {
+		t.Fatalf("%d skipped ids remembered, want 3", n)
+	}
+	rp.send(hdrF(1001, true, "{}")) // would skip ~500 ids: over the cap, fatal
+	rp.expectFatal(CodeProto)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.skipped) > 4 {
+		t.Fatalf("%d skipped ids kept, cap is 4", len(c.skipped))
+	}
+}
+
+// Proposal 4 (credit on receipt): the memory a peer can make us hold is not
+// 8 x 64 KiB of payload. Streams are capped by MaxStreams x StreamWindow
+// (unread request bytes; every stream window can be full at once, the
+// connection window is credited as soon as bytes arrive), and each chunk is a
+// separate allocation, so with one-byte DATA frames the slice headers and
+// allocations dominate. This asserts the real, derived bound.
+func TestReceiveMemoryBoundDerivedFromLimits(t *testing.T) {
+	lim := DefaultLimits()
+	c, rp := startServer(t, Options{Handler: func(ctx context.Context, s *Stream) { <-ctx.Done() }})
+	// Fill every stream's window; 8 x 64 KiB is twice the connection window,
+	// which only works because the connection credit returns on receipt.
+	for id := uint32(1); id <= uint32(2*lim.MaxStreams); id += 2 {
+		rp.send(hdrF(id, false, "{}"))
+		rp.send(dataF(id, false, make([]byte, MaxBody)))
+		rp.send(dataF(id, false, make([]byte, lim.StreamWindow-MaxBody)))
+		rp.send(Frame{Kind: KindPing, Body: []byte("12345678")})
+		rp.until(func(f Frame) bool { return f.Kind == KindPong })
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		t.Fatalf("session closed: %v", c.err)
+	}
+	var held, chunks int64
+	for _, s := range c.streams {
+		for _, ch := range s.chunks {
+			held += int64(len(ch))
+			chunks++
+		}
+		if s.recvAvail < 0 || s.recvAvail > int64(lim.StreamWindow) {
+			t.Fatalf("stream window out of range: %d", s.recvAvail)
+		}
+	}
+	bound := int64(lim.MaxStreams) * int64(lim.StreamWindow) // 8 x 64 KiB of unread payload per window, never more
+	if held > bound {
+		t.Fatalf("holding %d unread bytes, derived bound %d (MaxStreams x StreamWindow)", held, bound)
+	}
+	// Chunk metadata: one chunk is at least one payload byte, so the count
+	// is bounded by the same windows (the real cost is a slice header and an
+	// allocation per chunk, not 8 x 64 KiB).
+	if chunks > bound {
+		t.Fatalf("%d chunks, derived bound %d", chunks, bound)
+	}
+	// And the real bound is the sum of the stream windows, not the 256 KiB
+	// connection window: the connection credit does not limit unread bytes.
+	if held <= int64(lim.ConnWindow) {
+		t.Fatalf("held %d bytes, expected more than the connection window %d (credit is on receipt)", held, lim.ConnWindow)
 	}
 }

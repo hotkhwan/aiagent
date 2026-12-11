@@ -255,7 +255,8 @@ type session struct {
 	wmu      sync.Mutex
 	mu       sync.Mutex
 	conns    map[uint32]*connState
-	lastRecv atomic.Int64 // unix nanos of the last frame received
+	closing  map[uint32]chan struct{} // id -> closed when its teardown is over
+	lastRecv atomic.Int64             // unix nanos of the last frame received
 	wg       sync.WaitGroup
 }
 
@@ -377,6 +378,17 @@ func (s *session) control(b []byte) {
 func (s *session) open(id uint32) {
 	s.drop(id, false) // a reused id replaces the old state
 	s.mu.Lock()
+	// The old connection's teardown (handler callback, relay close) must be
+	// over before a replacement with the same id exists, or it could close it.
+	for ch := s.closing[id]; ch != nil; ch = s.closing[id] {
+		s.mu.Unlock()
+		select {
+		case <-ch:
+		case <-s.ctx.Done():
+			return
+		}
+		s.mu.Lock()
+	}
 	if len(s.conns) >= maxOpenConns {
 		s.mu.Unlock()
 		s.sendClose(id)
@@ -407,12 +419,31 @@ func (s *session) dropConn(id uint32, own *connState, notify bool) {
 		return
 	}
 	delete(s.conns, id)
-	s.mu.Unlock()
+	var done chan struct{}
 	if ok {
-		cs.cancel()
-		s.notifyClosed(id)
+		// Teardown is announced under the same lock that decided it, so open
+		// can wait for it instead of racing it.
+		done = make(chan struct{})
+		if s.closing == nil {
+			s.closing = map[uint32]chan struct{}{}
+		}
+		s.closing[id] = done
 	}
-	if ok && notify {
+	s.mu.Unlock()
+	if !ok {
+		return
+	}
+	defer func() {
+		s.mu.Lock()
+		if s.closing[id] == done {
+			delete(s.closing, id)
+		}
+		s.mu.Unlock()
+		close(done)
+	}()
+	cs.cancel()
+	s.notifyClosed(id)
+	if notify {
 		s.sendClose(id)
 	}
 }
