@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"os"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -111,7 +112,7 @@ func TestDropConnDelayedCloseCannotCloseReplacement(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s := &session{c: c, conn: newFakeConn(), ctx: ctx, cancel: cancel, conns: map[uint32]*connState{}}
-	s.open(7)
+	s.open(7, 0)
 	s.mu.Lock()
 	old := s.conns[7]
 	s.mu.Unlock()
@@ -121,7 +122,7 @@ func TestDropConnDelayedCloseCannotCloseReplacement(t *testing.T) {
 	// The replacement must not come up while the old teardown is running, so
 	// open waits for it; the callback is released after a short pause.
 	opened := make(chan struct{})
-	go func() { s.open(7); close(opened) }()
+	go func() { s.open(7, 0); close(opened) }()
 	select {
 	case <-opened:
 		t.Error("open installed a replacement while the old connection was still being torn down")
@@ -153,20 +154,74 @@ func TestDropConnDelayedCloseCannotCloseReplacement(t *testing.T) {
 	s.wg.Wait()
 }
 
-// R2-3: the wrangler-backed e2e tests skip without wrangler, so CI must opt in
-// to AIAGENT_REQUIRE_WRANGLER=1 and install the Worker's dependencies, or a
-// broken Worker start-up turns the suite silently green.
+// R2-3 / R3-5: the wrangler-backed e2e tests skip without wrangler, so CI must
+// opt in to AIAGENT_REQUIRE_WRANGLER=1, install the Worker's dependencies and
+// really run the Worker unit tests and the Go e2e tests inside the relay-e2e
+// job, or a broken Worker start-up turns the suite silently green.
 func TestCIRequiresWrangler(t *testing.T) {
 	b, err := os.ReadFile("../../.github/workflows/ci.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	ci := string(b)
-	if !strings.Contains(ci, `AIAGENT_REQUIRE_WRANGLER: "1"`) {
-		t.Error("ci.yml never sets AIAGENT_REQUIRE_WRANGLER=1")
+	i := strings.Index(ci, "\n  relay-e2e:")
+	if i < 0 {
+		t.Fatal("ci.yml has no relay-e2e job")
 	}
-	if !strings.Contains(ci, "npm ci") {
-		t.Error("ci.yml never installs the relay Worker dependencies (npm ci in relay/)")
+	job := ci[i+1:]
+	if j := strings.Index(job[1:], "\n  # "); j >= 0 { // the next job's comment
+		job = job[:j+1]
+	}
+	for _, want := range []string{
+		`AIAGENT_REQUIRE_WRANGLER: "1"`,
+		"npm ci",
+		"run: cd relay && npm test",
+		"run: go test -race -count=1 -run 'E2E' ./internal/relayclient",
+	} {
+		if !strings.Contains(job, want) {
+			t.Errorf("relay-e2e job lacks %q", want)
+		}
+	}
+}
+
+// R3-4: every action is pinned to a full commit SHA (version as a trailing
+// comment, or an explicit TODO when it could not be resolved), checkout never
+// persists the token, and the workflow stays read-only.
+func TestCIActionsPinnedAndCheckoutKeepsNoToken(t *testing.T) {
+	b, err := os.ReadFile("../../.github/workflows/ci.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(b), "\n")
+	pinned := regexp.MustCompile(`^\s*(- )?uses: [A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40} # v\d+(\.\d+)*\s*$`)
+	uses, checkouts := 0, 0
+	for i, l := range lines {
+		if !strings.Contains(l, "uses:") || strings.HasPrefix(strings.TrimSpace(l), "#") {
+			continue
+		}
+		uses++
+		if !pinned.MatchString(l) {
+			t.Errorf("ci.yml:%d not pinned to a full SHA with a version comment: %s", i+1, strings.TrimSpace(l))
+		}
+		if strings.Contains(l, "actions/checkout@") {
+			checkouts++
+			end := len(lines)
+			for k := i + 1; k < len(lines); k++ { // this step's own keys, up to the next step
+				if strings.HasPrefix(strings.TrimSpace(lines[k]), "- ") {
+					end = k
+					break
+				}
+			}
+			if !strings.Contains(strings.Join(lines[i:end], "\n"), "persist-credentials: false") {
+				t.Errorf("ci.yml:%d checkout without persist-credentials: false", i+1)
+			}
+		}
+	}
+	if uses == 0 || checkouts == 0 {
+		t.Fatalf("found %d uses and %d checkouts: the test lost track of the workflow", uses, checkouts)
+	}
+	if !regexp.MustCompile(`(?m)^permissions:\n  contents: read$`).MatchString(string(b)) {
+		t.Error("ci.yml lost top-level permissions: contents: read")
 	}
 }
 
@@ -209,17 +264,21 @@ func TestDropConnReusedIDRace(t *testing.T) {
 	defer cancel()
 	s := &session{c: c, conn: newFakeConn(), ctx: ctx, cancel: cancel, conns: map[uint32]*connState{}}
 	for i := 0; i < 250; i++ {
-		s.open(9)
+		s.open(9, 0)
 		s.mu.Lock()
 		old := s.conns[9]
 		s.mu.Unlock()
 		var wg sync.WaitGroup
 		wg.Add(1)
 		go func() { defer wg.Done(); s.dropConn(9, old, true) }()
+		deadline := time.Now().Add(3 * time.Second)
 		for h.inflight.Load() == 0 { // the old teardown is inside Closed
+			if time.Now().After(deadline) {
+				t.Fatalf("iteration %d: the old teardown never reached Closed", i)
+			}
 			runtime.Gosched()
 		}
-		s.open(9)
+		s.open(9, 0)
 		if n := h.inflight.Load(); n != 0 {
 			t.Fatalf("iteration %d: %d teardown(s) of the old connection still running after the replacement was installed", i, n)
 		}

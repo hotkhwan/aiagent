@@ -166,3 +166,16 @@ describe('charge (per-socket flood window)', () => {
     expect([SERVER_BUDGET_FRAMES, SERVER_BUDGET_BYTES]).toEqual([256 * MAX_DEVICES, 4 * 1024 * 1024 * MAX_DEVICES]);
   });
 });
+
+describe('close generation (review R3-1)', () => {
+  const now = 1_000_000;
+  it('parses an optional uint32 gen >= 1 and ignores unknown fields', () => {
+    expect(parseControl('{"op":"close","conn":5,"gen":3,"x":1}', now)).toEqual({ op: 'close', conn: 5, gen: 3 });
+    expect(parseControl('{"op":"close","conn":5}', now)).toEqual({ op: 'close', conn: 5 });
+  });
+  it('a present but invalid gen makes the whole message malformed', () => {
+    for (const g of ['0', '-1', '1.5', '"1"', 'null', '4294967296', 'true']) {
+      expect(parseControl(`{"op":"close","conn":5,"gen":${g}}`, now)).toBeNull();
+    }
+  });
+});
