@@ -122,6 +122,41 @@ replacement connection may be installed while the old `Closed(id)` is still runn
 `Closed` must be quick and must not assume it runs before the next `Serve` for a reused id (NoiseHandler's
 does not block). Session end runs all remaining callbacks concurrently under one shared timeout.
 
+### Closed pairs and strict control messages (review R5)
+
+**R5-1, a `ServeGen` that runs after `ClosedGen` of the same pair.** The worker can already be inside
+`ServeGen(id, g)` when `closed` arrives; `ClosedGen(id, g)` then finds nothing, and the handshake that ran
+afterwards installed a session nobody would ever close (permanent leak, and a live session for a closed
+connection). `NoiseHandler` now remembers recently closed `(id, gen)` pairs and `ServeGen` refuses them
+(an error, no session, message 1 not marked as replayed).
+
+- The set holds at most `maxClosedGens` = 1024 pairs, FIFO eviction (a fixed ring plus a map), so memory is
+  bounded whatever the relay sends. Only `gen >= 1` is stored.
+- Why a closed pair may stay refused: the relay issues `gen` from a counter, never reuses one within the
+  lifetime of a relay connection and never issues 0. A pair that is closed therefore never legitimately
+  comes back, so refusing it costs nothing. Eviction is the only way a pair is forgotten: it needs 1024 more
+  closes of other pairs first, and an evicted pair replayed by a late message is just a handshake again,
+  still subject to the allowlist and the replay memory. A relay whose counter wrapped past 2^32 connections
+  could reuse a gen; that is not a case worth more than this note.
+- `Closed(id)` (id only) also marks every generation it ends, live or handshaking.
+- Decision, differently from the brief: the plain `Serve`/`Closed` (generation 0) path is NOT made
+  symmetric. There an id is legitimately reused (the old guarantee, tested by round 2 and review tests), so
+  `Closed(id)` before `Serve(id)` is indistinguishable from a new connection on the same id and must serve.
+  The client never uses that path with `NoiseHandler` (`RequiresGeneration`).
+- Consequence (R5-4): after a server reconnect the Worker re-announces the same `(id, gen)` of live devices.
+  The old session ended with `ClosedGen` for them, and their Noise keys are gone, so a handshake on the
+  re-announced pair is refused and the device must reconnect (new gen). Before, a stray handshake there
+  would have been served. `NoiseHandler.ClosedGen` never blocks, so a stalled teardown cannot remove state
+  of the new session; a custom handler whose `ClosedGen` can exceed `TeardownTimeout` must handle that
+  itself (documented, tested only through `NoiseHandler`).
+
+**R5-2, parser differential on control messages.** Go's `encoding/json` is case-insensitive and
+last-key-wins; the Worker's `JSON.parse` is case-sensitive and last-key-wins, so `{"gen":null,"gen":2}` or
+`{"GEN":2}` could read differently on each side. Both now drop the whole message when a known key repeats
+(also through an escape such as `"\u0067en"`) or appears in another case. Go checks `op`, `conn`, `gen`;
+the Worker checks `op`, `devices`, `until`, `conn`, `gen`. Unknown keys and nested objects are ignored as
+before. The Worker change needs a redeploy by the owner (not done here).
+
 The relay sees: serverId, deviceHash, sizes, timing, the allow list, M1/M2 (public keys and ciphertext) and
 opaque frames. It must not see the token, the path, the method or the body (the test greps for them).
 

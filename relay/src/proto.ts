@@ -44,6 +44,53 @@ export type Control =
   | { op: 'pair'; until: number }
   | { op: 'close'; conn: number; gen?: number };
 
+const CONTROL_KEYS = new Set(['op', 'devices', 'until', 'conn', 'gen']);
+
+/**
+ * Top-level keys of a JSON object text that JSON.parse already accepted, decoded (so "\u0067en" is "gen"),
+ * in order. Only depth 1 is read: nested objects belong to ignored values. Valid JSON is assumed, so a
+ * string starts at a quote and ends at the next unescaped quote.
+ */
+function topLevelKeys(text: string): string[] {
+  const keys: string[] = [];
+  let depth = 0;
+  let expectKey = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      let j = i + 1;
+      while (text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+      if (depth === 1 && expectKey) keys.push(JSON.parse(text.slice(i, j + 1)) as string);
+      expectKey = false;
+      i = j;
+    } else if (ch === '{' || ch === '[') {
+      depth++;
+      expectKey = ch === '{' && depth === 1;
+    } else if (ch === '}' || ch === ']') {
+      depth--;
+    } else if (ch === ',') {
+      expectKey = depth === 1;
+    }
+  }
+  return keys;
+}
+
+/**
+ * R5-2: JSON.parse is case-sensitive and last-key-wins, the Go client's reader is not the same, so a
+ * message with a repeated known key, or a known key in another case ("GEN"), could mean two things.
+ * Such text is refused whole.
+ */
+function hasAmbiguousKeys(text: string): boolean {
+  const seen = new Set<string>();
+  for (const k of topLevelKeys(text)) {
+    const lower = k.toLowerCase();
+    if (!CONTROL_KEYS.has(lower)) continue;
+    if (k !== lower || seen.has(k)) return true;
+    seen.add(k);
+  }
+  return false;
+}
+
 /** Server to relay control message. Anything malformed is null (ignored by the caller). */
 export function parseControl(text: string, nowSeconds: number): Control | null {
   let v: unknown;
@@ -52,6 +99,7 @@ export function parseControl(text: string, nowSeconds: number): Control | null {
   } catch {
     return null;
   }
+  if (hasAmbiguousKeys(text)) return null;
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;
   const o = v as Record<string, unknown>;
   switch (o.op) {
