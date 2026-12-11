@@ -146,8 +146,17 @@ func (c *Collector) workspaceSession(ctx context.Context, workspace string) stri
 // deliveryKey puts sent text in the form a transcript turn is read back in —
 // redacted, whitespace collapsed — so the two can be compared.
 func deliveryKey(s string) string {
-	return strings.Join(strings.Fields(Redact(s)), " ")
+	s = Redact(s)
+	// Claude Code adds blocks of its own to a turn that carries a picture
+	// ("[Image: source: /path]", "[Image: original 1170x2532, …]", "[Image #1]");
+	// without them the turn equals what was sent. Not when nothing else is left.
+	if bare := imageBlockRE.ReplaceAllString(s, " "); strings.TrimSpace(bare) != "" {
+		s = bare
+	}
+	return strings.Join(strings.Fields(s), " ")
 }
+
+var imageBlockRE = regexp.MustCompile(`\[Image[^\]\n]*\]`)
 
 // sameMessage allows for a transcript turn that was truncated for display.
 func sameMessage(got, want string) bool {

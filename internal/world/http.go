@@ -113,6 +113,9 @@ type Service struct {
 	// sentUnknownAt is when unknown sent messages were last read (sent.go),
 	// under sentMu.
 	sentUnknownAt time.Time
+	// SentSendingTimeout is how long a typed message may show no sign of
+	// arriving before it is resolved (sent_stuck.go); 0 is sentSendingTimeout.
+	SentSendingTimeout time.Duration
 	// cliPane reads the screen of a session's pane (clierror_track.go); nil is
 	// tmux. Tests set it.
 	cliPane func(ctx context.Context, sid string) (string, bool)
@@ -1214,6 +1217,8 @@ func (s *Service) handleSessionModel(c fiber.Ctx) error {
 func (s *Service) handleSessionMessage(c fiber.Ctx) error {
 	var body struct {
 		Message string `json:"message"`
+		// ResendOf is the failed message this one sends again (sent.go).
+		ResendOf string `json:"resendOf"`
 	}
 	if err := c.Bind().Body(&body); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(failEnv("AIAGENT_BAD_REQUEST", "ข้อมูลที่ส่งมาไม่ใช่ JSON ที่ถูกต้อง"))
@@ -1241,6 +1246,9 @@ func (s *Service) handleSessionMessage(c fiber.Ctx) error {
 		out := res.fields(fiber.Map{"sessionId": id, "woken": woken})
 		if !res.Queued {
 			out["via"], out["delivery"] = res.Via, res.Delivery
+		}
+		if body.ResendOf != "" {
+			s.markResent(id, body.ResendOf, res.MessageID, identity(c))
 		}
 		// optional: other text cleared from the agent's input box first
 		if d := note.ClearedDraft(); d != "" && !res.Queued {
