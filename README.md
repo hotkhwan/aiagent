@@ -20,7 +20,7 @@ real work, your accounts, your hardware.
 [![Stars](https://img.shields.io/github/stars/hotkhwan/aiagent)](https://github.com/hotkhwan/aiagent)
 
 <p align="center">
-  <img src="docs/assets/marketing/demo.gif" alt="Capture of the real web app with demo data: the village, the agent house, a room, and an agent waiting for an answer" width="800">
+  <img src="docs/assets/marketing/demo.gif" alt="Capture of the real web app (v1.32) with demo data: the village, the agent house, a room, the agent list, an agent waiting for an answer, the token dashboard and the review pages" width="800">
   <br><sub>Captured from a real aiagent instance running demo sessions.</sub>
 </p>
 
