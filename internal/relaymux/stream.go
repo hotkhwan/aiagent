@@ -37,6 +37,7 @@ type Stream struct {
 	sendEnded   bool
 	err         error // set once: the stream is over (reset, canceled, conn closed)
 	finished    bool  // both directions ended
+	upCanceled  bool  // the peer canceled our upload after its response was complete
 	idle, resp  *time.Timer
 	stopAfter   func() bool
 }
@@ -51,8 +52,10 @@ func (c *Conn) newStreamLocked(id uint32) *Stream {
 
 func (s *Stream) alive() bool { return s.err == nil && !s.finished }
 
+// touchLocked restarts the idle timer of a live stream; a finished or ended
+// stream must not arm it again (it would pin the Stream and Conn for minutes).
 func (s *Stream) touchLocked(c *Conn) {
-	if s.idle != nil {
+	if s.idle != nil && s.alive() {
 		s.idle.Reset(c.lim.IdleTimeout)
 	}
 }
@@ -104,7 +107,7 @@ func (c *Conn) resetLocked(s *Stream, code Code, cause error) {
 	if !s.alive() {
 		return
 	}
-	c.enqueueLocked(errFrame(s.id, code), false)
+	c.enqueueLocked(errFrame(s.id, code))
 	c.endLocked(s, &LocalError{Code: code, Err: cause}, true)
 }
 
@@ -179,7 +182,7 @@ func (s *Stream) Read(p []byte) (int, error) {
 			}
 			s.recvPending += int64(n)
 			if !s.recvEnded && s.recvPending >= half(c.lim.StreamWindow) {
-				c.enqueueLocked(wuFrame(s.id, s.recvPending), false)
+				c.enqueueLocked(wuFrame(s.id, s.recvPending))
 				s.recvAvail += s.recvPending
 				s.recvPending = 0
 			}
@@ -212,14 +215,14 @@ func (s *Stream) WriteHeaders(h []byte, end bool) error {
 	if len(h) == 0 {
 		return ErrBadLength
 	}
-	if len(h) > c.lim.MaxHeaderBytes {
+	if len(h) > c.headerCapLocked() {
 		return ErrHeaderTooLarge
 	}
 	f := Frame{Kind: KindHeaders, StreamID: s.id, Body: append([]byte(nil), h...)}
 	if end {
 		f.Flags = FlagEndStream
 	}
-	if !c.enqueueLocked(f, false) {
+	if !c.enqueueLocked(f) {
 		return c.closedErrLocked()
 	}
 	s.sentHdr, s.sendEnded = true, end
@@ -251,6 +254,10 @@ func (s *Stream) Write(p []byte) (int, error) {
 				c.mu.Unlock()
 				return n, ErrHeadersNotSent
 			}
+			if s.upCanceled {
+				c.mu.Unlock()
+				return n, ErrCanceledByPeer
+			}
 			if s.sendEnded {
 				c.mu.Unlock()
 				return n, ErrWriteAfterEnd
@@ -261,7 +268,7 @@ func (s *Stream) Write(p []byte) (int, error) {
 			}
 			k = min(len(p), c.lim.MaxFrameBody)
 			k = int(min(int64(k), s.sendWin, c.sendWin))
-			if k > 0 && len(c.outq) < c.lim.MaxQueue {
+			if k > 0 && c.roomLocked() {
 				break
 			}
 			ch := c.bcast
@@ -271,7 +278,7 @@ func (s *Stream) Write(p []byte) (int, error) {
 		}
 		s.sendWin -= int64(k)
 		c.sendWin -= int64(k)
-		c.enqueueLocked(Frame{Kind: KindData, StreamID: s.id, Body: append([]byte(nil), p[:k]...)}, false)
+		c.enqueueLocked(Frame{Kind: KindData, StreamID: s.id, Body: append([]byte(nil), p[:k]...)})
 		s.touchLocked(c)
 		c.mu.Unlock()
 		n += k
@@ -295,7 +302,7 @@ func (s *Stream) CloseWrite() error {
 	if s.sendEnded {
 		return nil
 	}
-	if !c.enqueueLocked(Frame{Kind: KindData, StreamID: s.id, Flags: FlagEndStream}, false) {
+	if !c.enqueueLocked(Frame{Kind: KindData, StreamID: s.id, Flags: FlagEndStream}) {
 		return c.closedErrLocked()
 	}
 	s.sendEnded = true
@@ -312,7 +319,7 @@ func (s *Stream) Cancel() error {
 	if !s.alive() {
 		return nil
 	}
-	c.enqueueLocked(Frame{Kind: KindCancel, StreamID: s.id}, false)
+	c.enqueueLocked(Frame{Kind: KindCancel, StreamID: s.id})
 	c.endLocked(s, ErrCanceled, true)
 	return nil
 }

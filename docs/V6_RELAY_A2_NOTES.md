@@ -86,9 +86,23 @@ A received connection-level ERROR closes the session without an echo.
 - One mutex guards all state; a `closed` flag is checked on every path; handlers get a context that is
   canceled when the stream ends in any way (reset, cancel, timeout, session end).
 
+## Round 2 review fixes (R2_FINDINGS.md)
+
+- A2-01: every enqueue path is held to `MaxQueue` (handler ERROR/END/CANCEL included); past it the session
+  fails closed (E_LIMIT). DATA and new streams stop earlier (`roomLocked`, a reserve of min(MaxQueue/4,
+  2 x MaxStreams) frames) so a healthy session keeps room for control frames.
+- A2-02: on a client, CANCEL after a complete response (END received) only stops the upload (Write returns
+  `ErrCanceledByPeer`); the buffered response is kept and readable. A CANCEL before the response ended, and
+  any CANCEL on a server, still aborts the stream.
+- A2-03: reading a finished or ended stream no longer re-arms its idle timer.
+- A2-04: HEADERS larger than `min(MaxHeaderBytes, MaxFrameBody)` are refused locally (`ErrHeaderTooLarge`).
+- A2-05: a server remembers the ids a new stream jumped over (the V1 vectors skip one, so skipping is
+  legal); CANCEL/ERROR/WINDOW_UPDATE/DATA naming one is E_PROTO. At most `MaxTombstones` (256) skipped ids
+  are kept; a jump that would exceed that is E_PROTO (a client allocates ids sequentially).
+
 ## [proposal] items (my smallest safe choice where the plan is open or inconsistent; veto any)
 
-1. **Header is 6 bytes**, not the plan's "7-byte mux header" sentence: the layout table in 4.3 has 6.
+1. **Header is 6 bytes**, not the plan's former "7-byte mux header" sentence (the layout table in 4.3 has 6; the plan prose was corrected in round 2, A2-06).
    Max body stays 65000 (fits in a 65535-byte Noise message with room).
 2. **AD of DATA = the outer header bytes `01 10`** (plan 4.1 proposal), implemented and in the vectors.
    Version 1 frames (empty AD) are refused by a v2 receiver.
@@ -98,8 +112,12 @@ A received connection-level ERROR closes the session without an echo.
 4. **Connection window is credited on receipt, the stream window on consumption.** Plan 4.3 says both
    after consumption. With 8 streams of 64 KiB and a 256 KiB connection window, four stalled readers would
    use up the connection window and stop everyone; the brief asks that a slow reader stalls only its own
-   stream. The per-stream buffer is already bounded by the stream window, so memory stays at most
-   8 x 64 KiB. The connection window remains an exact in-flight cap, and overrunning it is E_FLOW.
+   stream. Unread request payload is bounded by `MaxStreams x StreamWindow` = 8 x 64 KiB = 512 KiB (twice
+   the connection window, which is why credit on receipt matters), NOT by 64 KiB. That is payload only:
+   every chunk also costs a slice header and an allocation, and a peer can send one-byte DATA frames, so the
+   chunk count is bounded by the same 512 K bytes (`TestReceiveMemoryBoundDerivedFromLimits`); queues and
+   retired streams add to it (bounded by `MaxQueue` and the 5 min idle timer). The connection window remains
+   an exact in-flight cap, and overrunning it is E_FLOW.
 5. **Credits are sent in batches of at least half a window** (32 KiB stream, 128 KiB connection), because
    the relay budget is 256 frames per 10 s. The sender can always use at least half a window.
 6. **Windows are protocol constants, not negotiated** (no SETTINGS frame): both ends must run the same
