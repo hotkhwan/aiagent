@@ -3,7 +3,7 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
-## Unreleased
+## v1.32.14 (2026-12-11)
 
 - feat(web): a started message shows one check mark ("✓ agent started it") instead of two; the app keeps its text until the next app build
 
