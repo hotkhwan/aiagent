@@ -231,3 +231,82 @@ describe('concurrent device admission', () => {
     expect([...attached].sort((x, y) => x - y)).toEqual([...opens].sort((x, y) => x - y));
   });
 });
+
+describe('per-connection generation (review R3-1, R3-3)', () => {
+  async function paired(id: string) {
+    const s = (await connectServer(id)).c!;
+    s.ws.send(JSON.stringify({ op: 'pair', until: nowSec() + 60 }));
+    const stub = env.RELAY.get(env.RELAY.idFromName(id));
+    await expect.poll(async () => (await runInDurableObject(stub, async (_r, st) => st.storage.get('pairUntil'))) !== undefined).toBe(true);
+    return { s, stub };
+  }
+
+  it('open and closed carry a generation, distinct per connection and never 0', async () => {
+    const id = freshServerId();
+    const { s } = await paired(id);
+    const a = (await connectDevice(id, dev(1))).c!;
+    const b = (await connectDevice(id, dev(2))).c!;
+    const oa = await s.nextJson();
+    const ob = await s.nextJson();
+    for (const o of [oa, ob]) expect(Number.isInteger(o.gen) && (o.gen as number) >= 1).toBe(true);
+    expect(oa.gen).not.toBe(ob.gen);
+    a.ws.close(1000, 'bye');
+    expect(await s.nextJson()).toEqual({ op: 'closed', conn: oa.conn, gen: oa.gen });
+    b.ws.close(1000, 'bye');
+  });
+
+  it('a close for an older generation of the same conn id leaves the replacement alive', async () => {
+    const id = freshServerId();
+    const { s, stub } = await paired(id);
+    const seed = (n: number) => runInDurableObject(stub, async (_r, st) => st.storage.put('nextConnId', n));
+    await seed(5);
+    const d1 = (await connectDevice(id, dev(1))).c!;
+    const o1 = await s.nextJson();
+    d1.ws.close(1000, 'bye');
+    await s.nextJson(); // closed
+    await seed(5); // the id is reused by the replacement
+    const d2 = (await connectDevice(id, dev(2))).c!;
+    const o2 = await s.nextJson();
+    expect(o2.conn).toBe(o1.conn);
+    expect(o2.gen).not.toBe(o1.gen);
+
+    s.ws.send(JSON.stringify({ op: 'close', conn: o1.conn, gen: o1.gen })); // stale
+    s.ws.send(frameToServer(o2.conn as number, new Uint8Array([4]))); // ordered after the close
+    expect([...new Uint8Array((await d2.next()) as ArrayBuffer)]).toEqual([4]);
+    expect(d2.closed).toBeNull();
+
+    s.ws.send(JSON.stringify({ op: 'close', conn: o2.conn, gen: o2.gen, future: 'ignored' }));
+    expect((await d2.waitClosed()).code).toBe(1000);
+  });
+
+  it('a close without a generation still closes (echo path), a malformed or zero one is ignored', async () => {
+    const id = freshServerId();
+    const { s } = await paired(id);
+    const d = (await connectDevice(id, dev(1))).c!;
+    const o = await s.nextJson();
+    for (const gen of [0, -1, 1.5, '1', null]) s.ws.send(JSON.stringify({ op: 'close', conn: o.conn, gen }));
+    s.ws.send(frameToServer(o.conn as number, new Uint8Array([8])));
+    expect([...new Uint8Array((await d.next()) as ArrayBuffer)]).toEqual([8]);
+    s.ws.send(JSON.stringify({ op: 'close', conn: o.conn }));
+    await d.waitClosed();
+  });
+
+  it('the generation counter wraps past 0 (0 means absent and is never issued)', async () => {
+    const id = freshServerId();
+    const { s, stub } = await paired(id);
+    await runInDurableObject(stub, async (_r, st) => st.storage.put('nextGen', 4294967295));
+    await connectDevice(id, dev(1));
+    await connectDevice(id, dev(2));
+    expect([(await s.nextJson()).gen, (await s.nextJson()).gen]).toEqual([4294967295, 1]);
+  });
+
+  it('a server reconnect re-announces each device with the same generation', async () => {
+    const id = freshServerId();
+    const { s } = await paired(id);
+    await connectDevice(id, dev(1));
+    const o = await s.nextJson();
+    expect(o.gen).toBeGreaterThan(0);
+    const s2 = (await connectServer(id)).c!;
+    expect(await s2.nextJson()).toEqual({ op: 'open', conn: o.conn, device: dev(1), gen: o.gen });
+  });
+});

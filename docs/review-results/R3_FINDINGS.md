@@ -24,4 +24,17 @@ Full mux and crypto suites passed with -race inside Codex.
 - Codex's 17 mutation results are its own word (I re-ran only the three TestR3 failures).
 - Not a cryptographic audit.
 
+## Fix round (branch fix/relay-review-round3)
+
+R3-1..R3-4 fixed test-first (see the review filed with `aiagent review`). R3-5, mutants that survived Codex's run, and the test that now kills each (mutant re-run here, red, then restored):
+
+| surviving mutant | now killed by |
+|---|---|
+| CI e2e step replaced by `echo skipped` | `TestCIRequiresWrangler` checks the `relay-e2e` job for `npm ci`, `npm test` and the E2E `go test` line |
+| `upCanceled` never set (A2-02) | `TestA202WriteAfterEarlyResponseReportsCancellation` |
+| WriteHeaders cap removed (A2-04) | `TestA204LoweredFrameBodyRejectsHandlerHeaders` |
+| stream receive bound removed | `TestReceiveMemoryBoundDerivedFromLimits` now sends one byte past a full window (E_FLOW) |
+| stream admission bound removed | same test now opens one stream too many (E_LIMIT); other tests already killed both |
+| `TestDropConnReusedIDRace` polled forever | now has a 3 s deadline |
+
 AI-assisted review, not an independent cryptographic audit

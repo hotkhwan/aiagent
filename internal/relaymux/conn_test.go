@@ -964,4 +964,14 @@ func TestReceiveMemoryBoundDerivedFromLimits(t *testing.T) {
 	if held <= int64(lim.ConnWindow) {
 		t.Fatalf("held %d bytes, expected more than the connection window %d (credit is on receipt)", held, lim.ConnWindow)
 	}
+	c.mu.Unlock()
+	// R3-5: both bounds are enforced, not merely observed. A further stream is
+	// refused (admission) and one byte past a full stream window ends the
+	// session (receive bound).
+	next := uint32(2*lim.MaxStreams) + 1
+	rp.send(hdrF(next, false, "{}"))
+	rp.expectError(next, CodeLimit)
+	rp.send(dataF(1, false, []byte{1}))
+	rp.expectFatal(CodeFlow)
+	c.mu.Lock()
 }

@@ -2,10 +2,12 @@ package relaymux
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // All peers and transports in this file are local test harness objects.
@@ -84,6 +86,45 @@ func TestA202EarlyResponseSurvivesRequestCancellation(t *testing.T) {
 	body, err := io.ReadAll(s)
 	if err != nil || string(body) != "request refused" {
 		t.Fatalf("completed response lost when handler cancels unfinished upload: body=%q err=%v", body, err)
+	}
+}
+
+// R3-5: the early response is kept and the upload, not the response, reports
+// the cancellation: a Write after END+CANCEL must say ErrCanceledByPeer (not
+// "write after end"), and the response must still be readable.
+func TestA202WriteAfterEarlyResponseReportsCancellation(t *testing.T) {
+	c, rp := startClient(t, Options{})
+	s, err := c.Open(ctx2s(t), []byte("{}"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rp.send(hdrF(s.ID(), false, "{}"))
+	rp.send(dataF(s.ID(), true, []byte("refused")))
+	rp.send(cancelF(s.ID()))
+	waitFor(t, "upload canceled", func() bool { c.mu.Lock(); defer c.mu.Unlock(); return s.upCanceled })
+	if _, err := s.Write([]byte("more body")); !errors.Is(err, ErrCanceledByPeer) {
+		t.Fatalf("Write after the peer stopped the upload = %v, want ErrCanceledByPeer", err)
+	}
+	if body, err := io.ReadAll(s); err != nil || string(body) != "refused" {
+		t.Fatalf("early response lost: %q, %v", body, err)
+	}
+}
+
+// R3-5: the sending side must cap its own HEADERS by the frame body limit too,
+// not only by MaxHeaderBytes (a peer with the same limit rejects the frame).
+func TestA204LoweredFrameBodyRejectsHandlerHeaders(t *testing.T) {
+	got := make(chan error, 1)
+	_, rp := startServer(t, Options{Limits: Limits{MaxFrameBody: 8}, Handler: func(ctx context.Context, s *Stream) {
+		got <- s.WriteHeaders([]byte("123456789"), true)
+	}})
+	rp.send(hdrF(1, true, "{}"))
+	select {
+	case err := <-got:
+		if !errors.Is(err, ErrHeaderTooLarge) {
+			t.Fatalf("WriteHeaders with 9 bytes under MaxFrameBody=8 = %v, want ErrHeaderTooLarge", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("handler never ran")
 	}
 }
 

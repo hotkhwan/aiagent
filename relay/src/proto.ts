@@ -42,7 +42,7 @@ export function parseServerFrame(frame: ArrayBuffer): { connId: number; payload:
 export type Control =
   | { op: 'allow'; devices: string[] }
   | { op: 'pair'; until: number }
-  | { op: 'close'; conn: number };
+  | { op: 'close'; conn: number; gen?: number };
 
 /** Server to relay control message. Anything malformed is null (ignored by the caller). */
 export function parseControl(text: string, nowSeconds: number): Control | null {
@@ -64,8 +64,12 @@ export function parseControl(text: string, nowSeconds: number): Control | null {
       if (typeof u !== 'number' || !Number.isInteger(u) || u < 0 || u > nowSeconds + MAX_PAIR_SECONDS) return null;
       return { op: 'pair', until: u };
     }
-    case 'close':
-      return isUint32(o.conn) ? { op: 'close', conn: o.conn } : null;
+    case 'close': {
+      if (!isUint32(o.conn)) return null;
+      if (o.gen === undefined) return { op: 'close', conn: o.conn };
+      // 0 is reserved for "absent"; a present but invalid gen must never widen into an id-only close.
+      return isUint32(o.gen) && o.gen >= 1 ? { op: 'close', conn: o.conn, gen: o.gen } : null;
+    }
     default:
       return null;
   }
@@ -119,13 +123,17 @@ function parseWindow(raw: unknown): Window | undefined {
 }
 
 /**
- * `gen` is the server generation: only the socket whose gen matches storage `serverGen` may act.
+ * Device `gen` is a per-connection generation (uint32, 1..2^32-1, 0 is reserved for "absent"): the relay
+ * puts it in `open`/`closed`, the server echoes it in `close`, so a close for connection g never closes
+ * a later connection that reused the same connId.
+ *
+ * Server `gen` is the server generation: only the socket whose gen matches storage `serverGen` may act.
  * `up` counts frames this socket sent to the relay; `down` (devices only) counts frames the relay
  * forwarded to it from the server.
  */
 export type Attachment =
   | { role: 'server'; gen: number; up?: Window }
-  | { role: 'device'; connId: number; device: string; up?: Window; down?: Window };
+  | { role: 'device'; connId: number; gen?: number; device: string; up?: Window; down?: Window };
 
 /** Validates what deserializeAttachment() returned after hibernation. A malformed window is dropped (restarts). */
 export function parseAttachment(raw: unknown): Attachment | null {
@@ -138,7 +146,9 @@ export function parseAttachment(raw: unknown): Attachment | null {
   }
   if (o.role === 'device' && isUint32(o.connId) && isHash(o.device)) {
     const down = parseWindow(o.down);
-    return { role: 'device', connId: o.connId, device: o.device, ...(up && { up }), ...(down && { down }) };
+    // gen is absent only on a socket accepted before this field existed (hibernated across a deploy).
+    const gen = isUint32(o.gen) && o.gen >= 1 ? { gen: o.gen } : {};
+    return { role: 'device', connId: o.connId, ...gen, device: o.device, ...(up && { up }), ...(down && { down }) };
   }
   return null;
 }
