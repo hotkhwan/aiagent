@@ -1,0 +1,187 @@
+# agy attempt 1 (denied): jetski: no output produced — a tool required the "command" permission that headless mode cannot prompt for, so it was auto-denied. Add an allow-rule under permissions.allow in settings.json (e.g. command(<target>)). Alternatively, re-run with --dangerously-skip-permissions to auto-approve all tools.
+exit=0
+# agy attempt 2 (the review) follows
+Gemini 4 Neon (High)
+
+### Verification Run (Real Output)
+
+- **Ran**: `go test -race -count=1 ./internal/relaymux ./internal/relaycrypto ./internal/relayclient` — **PASS** (0 failures, 0 races):
+  - `ok github.com/hotkhwan/aiagent/internal/relaymux 3.832s`
+  - `ok github.com/hotkhwan/aiagent/internal/relaycrypto 2.124s`
+  - `ok github.com/hotkhwan/aiagent/internal/relayclient 5.892s`
+- **Ran**: `go test -v -race -count=1 ./internal/relayclient` — **PASS** (5.988s). No tests skipped; localhost-socket tests (`TestDialSendsHeaderPathAndAllow`, `TestEchoEndToEndOverRealWebSocket`, `TestReconnectsAfterServerDrop`, `TestCancelStopsWithoutLeakedGoroutines`, `TestRelayDownDoesNotAffectLocalServing`) and all 8 wrangler-backed subtests of `TestE2ENoiseSnapshotThroughRelay` (3.24s) ran and passed.
+- **Ran**: `go vet` and `go build` on `./internal/relaymux ./internal/relaycrypto ./internal/relayclient` — both exited 0 with no output.
+- **Not run (read-only)**: `relay/` TypeScript tests (`npm test` not in allowed command set), and all mutation checks below (no files edited; traced by reading code only).
+
+---
+
+### Findings
+
+#### R5-1
+- **Severity**: Medium
+- **Location**: [client.go:541-542](file:///tmp/r5rev/internal/relayclient/client.go#L541-L542), [client.go:624-645](file:///tmp/r5rev/internal/relayclient/client.go#L624-L645), [noisehandler.go:36](file:///tmp/r5rev/internal/relayclient/noisehandler.go#L36), [noisehandler.go:168](file:///tmp/r5rev/internal/relayclient/noisehandler.go#L168)
+- **Claim**: `dropConn` cancels `cs.cancel()` and runs `ClosedGen(id, gen)` without waiting for `s.worker` to exit or preventing it from calling `ServeGen`. When `open -> M1 -> closed` arrives closely, `worker`'s `select` (`client.go:624-627`) picks `<-cs.q` ~50% of the time (or a worker already past `<-cs.q` is preempted before `handshake` locks `h.mu`), so `ClosedGen(id, gen)` runs first as a no-op; `handshake` then installs `h.conns[{id, gen}] = sess`, and `worker` exits at `ctx.Err() != nil` (`client.go:643`) without calling `dropConn`. Neither subsequent `ClosedGen(id, gen+k)` nor session end (`client.go:341-347`, `s.conns[id]` is already deleted) ever calls `ClosedGen(id, gen)` again. R4-1 amplifies this: previously `Closed(id)` swept `conns[id]` on later reuse; now `conns[{id, gen}]` is orphaned and unclosed for the process lifetime across reconnects (`NoiseHandler.conns` has no cap).
+- **Failing test** (Go, `package relayclient`; not executed — read-only review):
+```go
+func TestLateServeGenAfterClosedGenLeaksSession(t *testing.T) {
+	r := newHandlerRig(t)
+	s := newR4Session(t, r.h)
+	for g := uint32(1); g <= 100; g++ {
+		_, m1, err := r.dev.StartReconnect()
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.control([]byte(fmt.Sprintf(`{"op":"open","conn":7,"gen":%d}`, g)))
+		s.dispatch(7, m1)
+		s.control([]byte(fmt.Sprintf(`{"op":"closed","conn":7,"gen":%d}`, g)))
+	}
+	s.cancel()
+	s.wg.Wait()
+	r.h.mu.Lock()
+	leaked := len(r.h.conns)
+	r.h.mu.Unlock()
+	if leaked != 0 {
+		t.Fatalf("leaked %d unclosed Noise sessions after all connections closed", leaked)
+	}
+}
+```
+
+#### R5-2
+- **Severity**: Low
+- **Location**: [client.go:421-439](file:///tmp/r5rev/internal/relayclient/client.go#L421-L439), [proto.ts:51](file:///tmp/r5rev/relay/src/proto.ts#L51), [proto.ts:69-71](file:///tmp/r5rev/relay/src/proto.ts#L69-L71)
+- **Claim**: `session.control` uses `json.Unmarshal` into a struct, which applies last-key-wins on duplicate keys and case-insensitive (`strings.EqualFold`) struct tag matching. Thus `{"op":"open","conn":7,"gen":null,"gen":2}`, `{"op":"open","conn":7,"gen":0,"gen":2}`, `{"op":"open","conn":7,"gen":1,"gen":2}`, `{"op":"open","conn":7,"GEN":2}`, and `{"op":"open","conn":7,"gen":0,"GEN":2}` are all accepted with `gen=2` instead of dropped (contrast with `headerPairs` in [noisehandler.go:219-249](file:///tmp/r5rev/internal/relayclient/noisehandler.go#L219-L249), which uses `json.NewDecoder` to detect duplicates). In TypeScript, `JSON.parse` also accepts duplicate `"gen"` (last-key-wins) as well as `1.0`/`1e0` (JS has no int/float distinction). Low severity because only the authenticated Worker sends `open`/`closed`.
+- **Failing test** (Go, `package relayclient`; not executed):
+```go
+func TestControlDuplicateAndCaseFoldedGenRejected(t *testing.T) {
+	cases := []string{
+		`{"op":"open","conn":7,"gen":null,"gen":2}`,
+		`{"op":"open","conn":7,"gen":0,"gen":2}`,
+		`{"op":"open","conn":7,"gen":1,"gen":2}`,
+		`{"op":"open","conn":7,"GEN":2}`,
+		`{"op":"open","conn":7,"gen":0,"GEN":2}`,
+	}
+	for _, raw := range cases {
+		s := newR4Session(t, &NoiseHandler{})
+		s.control([]byte(raw))
+		if s.connStateFor(7) != nil {
+			t.Errorf("accepted malformed control message %s", raw)
+		}
+	}
+}
+```
+
+#### R5-3
+- **Severity**: Low (test quality)
+- **Location**: [review_r4_test.go:113-167](file:///tmp/r5rev/internal/relayclient/review_r4_test.go#L113-L167), [review_r4_test.go:243-253](file:///tmp/r5rev/internal/relayclient/review_r4_test.go#L243-L253)
+- **Claim**: Two gaps in the R4-1 tests:
+  1. Mutating [client.go:630](file:///tmp/r5rev/internal/relayclient/client.go#L630) so `worker` always calls `Handler.Serve(id, p)` (storing sessions under `connRef{id, 0}` while `callClosed` deletes `connRef{id, gen}`) survives the entire suite: `TestLateClosedOfOldGenerationKeepsReplacementSession` never handshakes gen 1 and never closes gen 2 or checks `r.h.conns`, so gen 2 lives at `{7, 0}`, `ClosedGen(7, 1)` misses it, and the test still passes.
+  2. `TestNoiseHandlerClosedGenEndsOnlyThatGeneration` line 252 calls `s2.Seal(nil)` on `s2`, which is the **device-side** `*relaycrypto.Session` from `rc.Finish(m2)` — `r.h.ClosedGen` never touches `s2`, making that assertion tautological (it should check `r.h.conns[connRef{7, 2}].Seal(nil)` or serve an encrypted frame).
+- **Failing test** (catches the `client.go:630` mutant; Go, `package relayclient`; not executed):
+```go
+func TestWorkerUsesServeGenAndClosedGenRemovesSession(t *testing.T) {
+	r := newHandlerRig(t)
+	s := newR4Session(t, r.h)
+	fc := s.conn.(*fakeConn)
+	s.control([]byte(`{"op":"open","conn":7,"gen":5}`))
+	_, m1, err := r.dev.StartReconnect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.dispatch(7, m1)
+	fc.waitWritten(t, func(f frame) bool { return f.t == Binary && binary.BigEndian.Uint32(f.b) == 7 })
+	r.h.mu.Lock()
+	_, atGen5 := r.h.conns[connRef{7, 5}]
+	_, atGen0 := r.h.conns[connRef{7, 0}]
+	r.h.mu.Unlock()
+	if !atGen5 || atGen0 {
+		t.Fatalf("expected session at {7,5} only: atGen5=%v atGen0=%v", atGen5, atGen0)
+	}
+	s.control([]byte(`{"op":"closed","conn":7,"gen":5}`))
+	r.h.mu.Lock()
+	left := len(r.h.conns)
+	r.h.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("ClosedGen(7,5) left %d session(s)", left)
+	}
+}
+```
+
+#### R5-4
+- **Severity**: Info (conditional)
+- **Location**: [client.go:307](file:///tmp/r5rev/internal/relayclient/client.go#L307), [client.go:338-347](file:///tmp/r5rev/internal/relayclient/client.go#L338-L347), [room.ts:130-133](file:///tmp/r5rev/relay/src/room.ts#L130-L133)
+- **Claim**: On server WebSocket reconnect, `RelayRoom.acceptServer` (`room.ts:132`) re-announces still-connected devices with their **same** `(connId, gen)`. Because `connRef{id, gen}` has no server-session epoch, if a `GenerationHandler`'s `ClosedGen(id, g)` from session 1 hangs past `TeardownTimeout` and unblocks after session 2 reconnects and handles `(id, g)`, it tears down session 2's `(id, g)` state. (`NoiseHandler.ClosedGen` itself does not block, so this only affects custom/wrapped `GenerationHandler`s that can stall.)
+- **Failing test** (Go, `package relayclient`; not executed):
+```go
+func TestReconnectSameGenNotTornDownByPrevSessionLateClosedGen(t *testing.T) {
+	r := newHandlerRig(t)
+	gd := &genDelayedCloser{NoiseHandler: r.h, entered: make(chan struct{}), release: make(chan struct{})}
+	s1 := newR4Session(t, gd)
+	s1.control([]byte(`{"op":"open","conn":7,"gen":1}`))
+	done := make(chan struct{})
+	go func() { s1.drop(7, false); close(done) }()
+	genWait(t, gd.entered)
+	genWait(t, done) // session 1 timed out waiting on ClosedGen(7, 1)
+
+	// Reconnected session receives the same (conn=7, gen=1) from room.ts:132
+	s2 := newR4Session(t, gd)
+	s2.control([]byte(`{"op":"open","conn":7,"gen":1}`))
+	_, m1, err := r.dev.StartReconnect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2.dispatch(7, m1)
+	s2.conn.(*fakeConn).waitWritten(t, func(f frame) bool { return f.t == Binary && binary.BigEndian.Uint32(f.b) == 7 })
+
+	close(gd.release)
+	waitFor(t, func() bool { return s1.c.running.Load() == 0 })
+	r.h.mu.Lock()
+	_, alive := r.h.conns[connRef{7, 1}]
+	r.h.mu.Unlock()
+	if !alive {
+		t.Fatal("session 1 late ClosedGen(7,1) deleted session 2 state for re-announced (7,1)")
+	}
+}
+```
+
+---
+
+### Answers to Specific Questions
+
+1. **R4-1 (`ClosedGen` / `Closed` / leaks)**:
+   - *Can a late `ClosedGen` of generation `g` tear down `g+1`?* No for distinct generations `g != g+1`: `NoiseHandler` keys `conns` and `pending` by `connRef{id, gen}`, and `ClosedGen(id, g)` deletes only `{id, g}`. Caveats: (a) across server reconnect, `room.ts:132` re-sends the **same** `(id, g)` (see **R5-4**); (b) a duplicate/replayed `open` with the same `(id, g)` or uint32 wrap after `2^32-1` accepts collides on `{id, g}`.
+   - *Path where `Closed(id)` (all-gens fallback) runs while a newer generation is live?* Inside `Client`, **no** for any `GenerationHandler` (`NoiseHandler`): `worker` (`client.go:630`) always calls `ServeGen`, `callClosed` (`client.go:573`) takes `if isGen { gh.ClosedGen(...); return }` and never falls through to `Closed`, and `NoiseHandler.ServeGen` error paths (`noisehandler.go:107,113,118`) all call `ClosedGen`. `Closed(id)` is only used by `Client` for non-`GenerationHandler` `ConnCloser`s (documented at `client.go:100-103`) or direct external callers invoking `NoiseHandler.Closed`.
+   - *Map growth/leak if `ClosedGen` never arrives (or arrives early)?* **Yes — see R5-1** (`ServeGen` vs `ClosedGen` race permanently leaks `NoiseHandler.conns[{id, gen}]`). Additionally, `NoiseHandler.conns` has no local cap (T1 notes A7), and if 16 callbacks are stuck in `callClosed`, further `ClosedGen` calls are permanently skipped (`client.go:562-566`, though `NoiseHandler.ClosedGen` itself doesn't block).
+
+2. **R4-2 Invalid-`gen` table** (`client.go:421-458` vs `relay/src/proto.ts:48-76`):
+
+| Value / shape | Go (`session.control`) | TS (`parseControl` on `close`) | Should drop? |
+|---|---|---|---|
+| `4294967296` | Dropped (`ParseUint` `ErrRange`) | Dropped (`isUint32` fails) | Yes |
+| `-0` | Dropped (`ParseUint` `ErrSyntax`) | Dropped (`-0 >= 1` is false) | Yes |
+| `1.0` | Dropped (`ParseUint` `ErrSyntax`) | **Accepted** as `1` (JS `JSON.parse` / `Number.isInteger`) | Go drops; TS accepts (asymmetry) |
+| `1e0` | Dropped (`ParseUint` `ErrSyntax`) | **Accepted** as `1` (same) | Go drops; TS accepts (asymmetry) |
+| Whitespace string (`" 1 "`, `" "`) | Dropped (quotes fail `ParseUint`) | Dropped (`typeof !== 'number'`) | Yes |
+| Duplicate keys (`"gen":null,"gen":2`, `"gen":1,"gen":2`, Go `"GEN":2`) | **Accepted** (last-key-wins + case-insensitive tag match — **R5-2**) | **Accepted** (last-key-wins on `"gen"`; `"GEN"` ignored -> widens to id-only close!) | Yes (**R5-2**) |
+| `gen` as nested object (`{}`, `{"gen":2}`) | Dropped (`ParseUint` `ErrSyntax`) | Dropped (`typeof !== 'number'`) | Yes |
+| `gen` in wrong message type | Ignored (`switch m.Op` only handles `"open"`/`"closed"`; invalid `gen` also returns at `:436`) | **Accepted** on `allow`/`pair` (ignored as unknown field per forward-compat) | No-op in Go; unknown-field ignore in TS |
+
+3. **R4-3 (`HungCallbacks` races / overflow)**:
+   - **No data race**: `c.hung` and `left` are `atomic.Int64`, `c.running` is `atomic.Int32`; `-race` clean.
+   - **No overflow**: `left` is bounded in `[0, maxHungCallbacks]` (`0..16`), `defer left.Add(-1)` executes before `wg.Done()` and `c.running.Add(-1)` (LIFO), so `c.hung` increments by at most 16 per abandoned `callClosed` and cannot realistically overflow `int64`. Waiter goroutines (`client.go:580`) are also bounded by 16 stuck callbacks (skipped batches have `wg==0` and exit immediately).
+   - **Minor observations (Info)**: if all callbacks were skipped (`left==0`) while `ctx` is already cancelled, `select` can pick `<-ctx.Done()`, adding `0` (accurate) while still logging `"session ended while a Closed callback was running"`. Also `case <-ctx.Done()` (`client.go:589`) with >1 callback is untested (and unreachable via `Client`, which passes `context.Background()` for multi-id session teardown and 1 id for `dropConn`).
+
+4. **Mutation analysis (not run — code inspection only; no files edited)**:
+   - **R4-1**: In [client.go:573](file:///tmp/r5rev/internal/relayclient/client.go#L573), remove `if isGen { gh.ClosedGen(id.id, id.gen); return }` so `callClosed` always calls `cc.Closed(id.id)` (or make `NoiseHandler.ClosedGen` call `h.Closed(connID)`). **Should fail**: `TestLateClosedOfOldGenerationKeepsReplacementSession` (late `Closed(7)` wipes `{7, 2}`, causing the replacement request to close/fail; for the `ClosedGen` mutant, `TestNoiseHandlerClosedGenEndsOnlyThatGeneration` also fails on `g2 == false`). *(Surviving mutant noted in **R5-3**: removing `gh.ServeGen` in `worker` at `client.go:630`.)*
+   - **R4-2**: In [client.go:435](file:///tmp/r5rev/internal/relayclient/client.go#L435), remove `|| g == 0` (or revert `Gen` to `uint32` without `RawMessage` validation). **Should fail**: `TestControlGenerationValidation` (`echo/{open,closed}/gen_zero` and `noise/open/gen_zero`; if reverted to `uint32`, also `gen_null`).
+   - **R4-3**: In [client.go:586](file:///tmp/r5rev/internal/relayclient/client.go#L586), change `c.hung.Add(left.Load())` back to `c.hung.Add(1)` (or remove `defer left.Add(-1)` at `:572`). **Should fail**: `TestHungCallbacksCountsEachCallback` (reports 1 instead of 3; removing `:572` fails `TestHungCallbacksIgnoresCallbacksThatReturned`, reporting 3 instead of 1).
+   - **R4-4**: In [conn_test.go:944-957](file:///tmp/r5rev/internal/relaymux/conn_test.go#L944-L957), restore the pre-fix `c.mu.Lock(); defer c.mu.Unlock(); ... c.mu.Unlock(); ... c.mu.Lock()` AND disable a mux bound in `internal/relaymux/conn.go` (e.g., stream admission `MaxStreams` check). **Should fail**: `TestReceiveMemoryBoundDerivedFromLimits` panics with `fatal error: sync: unlock of unlocked mutex` instead of a clean `t.Fatalf`.
+
+---
+
+### Verdicts on R4-1..R4-4
+
+- **R4-1**: **fixed (with residual leak amplification R5-1 & test gap R5-3)** — Per-`(id, gen)` keying in `NoiseHandler` + `GenerationHandler` (`ServeGen`/`ClosedGen`) prevents a late `ClosedGen(id, g)` from tearing down `g+1` (verified by reading `client.go`/`noisehandler.go` and running `TestLateClosedOfOldGenerationKeepsReplacementSession`, `TestNoiseHandlerClosedGenEndsOnlyThatGeneration`). However, keying by `(id, gen)` without synchronizing `worker` vs `dropConn` turns the `ServeGen`/`ClosedGen` race into a permanent `NoiseHandler.conns` leak (**R5-1**), and `worker`'s `ServeGen` dispatch is not mutation-covered (**R5-3**).
+- **R4-2**: **fixed (single-key values; duplicate/case-folded keys remain — R5-2)** — Present `null`, `0`, negative, float (`1.5`, `2.0`), exponent (`2e0`), string, bool, object, and `>MaxUint32` are all dropped on both `open` and `closed` for both echo and Noise handlers (`TestControlGenerationValidation` and `TestControlGenerationAbsentAndValid` pass under `-race`). Duplicate `"gen"` keys and case-folded `"GEN"` still pass `json.Unmarshal` (**R5-2**).
+- **R4-3**: **fixed** — `callClosed` tracks `left atomic.Int64` and adds `left.Load()` to `c.hung`, with no data race or overflow (`TestHungCallbacksCountsEachCallback`, `TestHungCallbacksIgnoresCallbacksThatReturned`, `TestCallClosedSeventeenthSkippedAndSlotRecovers` pass under `-race`).
+- **R4-4**: **fixed** — `TestReceiveMemoryBoundDerivedFromLimits` now snapshots state inside an anonymous `func()` with `c.mu.Lock(); defer c.mu.Unlock()` and runs all `t.Fatalf` assertions and subsequent `rp.send`/`rp.expect*` calls unlocked (`internal/relaymux/conn_test.go:944-987`; passes under `-race`, no other test in `relaymux` has the double-unlock pattern).
+exit=0
