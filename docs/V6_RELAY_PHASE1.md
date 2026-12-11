@@ -136,7 +136,7 @@ unfinished handshakes capped at 8 (the relay's device cap).
 
 Plaintext inside one DATA frame, after decrypt. Maximum Noise message 65535
 bytes, so plaintext at most 65519 (`MaxFrameLen` in the prototype), minus 2
-outer bytes and a 7-byte mux header: **payload <= 65 000 bytes** **[proposal]**.
+outer bytes and a 6-byte mux header: **payload <= 65 000 bytes** **[proposal]**.
 
 ```
 byte 0     kind   1 HEADERS | 2 DATA | 3 WINDOW_UPDATE | 4 CANCEL | 5 ERROR | 6 PING | 7 PONG
