@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -255,3 +256,28 @@ func TestBridgeHeaderAndBodyRules(t *testing.T) {
 }
 
 func jsonUnmarshal(b []byte, v any) error { return json.Unmarshal(b, v) }
+
+// Logging: a refusal is logged with a short device hash prefix only, never the token, the path or a body.
+func TestBridgeLogsNeverContainSecrets(t *testing.T) {
+	b, _, _, hA, _ := bridgeEnv(t)
+	var buf strings.Builder
+	b.Logger = logSink{&buf}
+	b.Do(context.Background(), hA, req("GET", "/me", tokRoot), false)
+	b.Do(context.Background(), hA, req("GET", "/me", tokB), false)
+	b.Do(context.Background(), hA, req("GET", "/secret-path-xyz", tokA), false)
+	b.App = func(context.Context, Request) (Response, error) { return Response{}, io.ErrUnexpectedEOF }
+	b.Do(context.Background(), hA, req("GET", "/snapshot", tokA), false)
+	out := buf.String()
+	if out == "" {
+		t.Fatal("refusals are not logged at all")
+	}
+	for _, bad := range []string{tokRoot, tokB, tokA, "secret-path-xyz", "/me", "/snapshot", hA} {
+		if strings.Contains(out, bad) {
+			t.Fatalf("log contains %q:\n%s", bad, out)
+		}
+	}
+}
+
+type logSink struct{ b *strings.Builder }
+
+func (l logSink) Printf(f string, a ...any) { l.b.WriteString(fmt.Sprintf(f, a...) + "\n") }

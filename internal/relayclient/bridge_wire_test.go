@@ -3,6 +3,8 @@ package relayclient
 import (
 	"context"
 	"io"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -23,6 +25,7 @@ type wireRig struct {
 	mu     sync.Mutex
 	closed [][2]uint32
 	id, gn uint32
+	tr     *devTransport
 }
 
 // devTransport is the device's end: Send goes to the handler, Recv comes from what the handler sent.
@@ -66,8 +69,14 @@ func newWireRig(t *testing.T) *wireRig {
 	}
 	r := &wireRig{app: app, srv: srv, hash: hash, id: 5, gn: 9}
 	r.h = &NoiseHandler{Server: srv, Bridge: b}
-	r.h.CloseConn = func(id, gen uint32) { r.mu.Lock(); r.closed = append(r.closed, [2]uint32{id, gen}); r.mu.Unlock() }
+	r.h.CloseConn = func(id, gen uint32) {
+		r.mu.Lock()
+		r.closed = append(r.closed, [2]uint32{id, gen})
+		r.mu.Unlock()
+		r.tr.Close()
+	} // the relay closes the device socket
 	tr := &devTransport{rig: r, in: make(chan []byte, 256), done: make(chan struct{})}
+	r.tr = tr
 	r.h.OpenGen(r.id, r.gn, func(p []byte) error {
 		select {
 		case tr.in <- append([]byte(nil), p...):
@@ -146,5 +155,32 @@ func TestNoiseHandlerWithBridgeServesMuxAndRevokeEndsIt(t *testing.T) {
 	defer r.mu.Unlock()
 	if len(r.closed) == 0 || r.closed[0] != [2]uint32{5, 9} {
 		t.Fatalf("CloseConn calls: %v", r.closed)
+	}
+}
+
+// A revoke that lands while the app is still answering: the answer is never delivered, because the session
+// it would be sealed with is already closed (binding TOCTOU: the check ran before the revoke, the send after).
+func TestRevokeWhileRequestInFlightDeliversNothing(t *testing.T) {
+	r := newWireRig(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	r.app.resp = func(Request) Response {
+		close(entered)
+		<-release
+		return Response{Status: 200, Header: nil, Body: io.NopCloser(strings.NewReader(`{"secret":"snapshot"}`))}
+	}
+	res := make(chan string, 1)
+	go func() { s, b := r.get(t, "/snapshot", tokA); res <- strconv.Itoa(s) + b }()
+	<-entered
+	if _, err := r.h.RevokeDevice(r.hash); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	select {
+	case got := <-res:
+		if strings.Contains(got, "secret") || strings.HasPrefix(got, "200") {
+			t.Fatalf("revoked device received %q", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("request never ended")
 	}
 }
