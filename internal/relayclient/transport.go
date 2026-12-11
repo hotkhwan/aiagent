@@ -101,6 +101,38 @@ func (w wsConn) Write(ctx context.Context, t MsgType, b []byte) error {
 
 func (w wsConn) Close() error { return w.c.CloseNow() }
 
+// DeviceMarker is the fixed subprotocol every device offers and the relay
+// selects (ADR 0003). The relay never echoes the device entry.
+const DeviceMarker = "aiagent.relay.v1"
+
+// DialDevice opens the device side of the relay the way ADR 0003 says: the
+// deviceHash travels as a Sec-WebSocket-Protocol entry, so the URL is the bare
+// route and nothing identifying reaches request logs. It refuses a relay that
+// answers with anything but the marker. Used by Go devices and tests; the
+// server side never dials this route.
+func DialDevice(ctx context.Context, base, serverID, deviceHash string) (Conn, error) {
+	if err := ValidateServerID(serverID); err != nil {
+		return nil, err
+	}
+	if !hex64Re.MatchString(deviceHash) {
+		return nil, errors.New("relay: device hash is not 64 lowercase hex characters")
+	}
+	hc := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	c, _, err := websocket.Dial(ctx, strings.TrimRight(base, "/")+"/v0/device/"+serverID, &websocket.DialOptions{
+		HTTPClient:   hc,
+		Subprotocols: []string{DeviceMarker, "aiagent.device." + deviceHash},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if c.Subprotocol() != DeviceMarker {
+		c.CloseNow()
+		return nil, errors.New("relay: unexpected subprotocol selected")
+	}
+	c.SetReadLimit(MaxFrame + 4)
+	return wsConn{c}, nil
+}
+
 // dialWebSocket is the real DialFunc. The read limit makes the library itself
 // close a connection that sends more than a 64 KiB payload plus its id.
 func dialWebSocket(ctx context.Context, url string, h http.Header) (Conn, error) {

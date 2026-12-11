@@ -23,7 +23,7 @@ const HASH = 'f'.repeat(64);
 describe('routeRequest', () => {
   it('accepts the two documented routes', () => {
     expect(routeRequest('GET', new URL(`https://x/v0/server/${SID}`))).toEqual({ kind: 'server', serverId: SID });
-    expect(routeRequest('GET', new URL(`https://x/v0/device/${SID}?device=${HASH}`))).toEqual({
+    expect(routeRequest('GET', new URL(`https://x/v0/device/${SID}?device=${HASH}`), { legacyQuery: true })).toEqual({
       kind: 'device',
       serverId: SID,
       device: HASH,
