@@ -164,7 +164,7 @@ func TestNoiseHandlerOversizeFrameCloses(t *testing.T) {
 	if out, err := r.h.Serve(1, over); !errors.Is(err, relaycrypto.ErrFrameTooLarge) || out != nil {
 		t.Fatalf("a 64 KiB frame is over the Noise limit: got %v", err)
 	}
-	if r.h.conns[1] != nil {
+	if r.h.conns[connRef{1, 0}] != nil {
 		t.Fatal("the session must be gone after an oversize frame")
 	}
 }
