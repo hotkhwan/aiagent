@@ -576,6 +576,9 @@ func (s *session) open(id, gen uint32) {
 	cs := &connState{q: make(chan []byte, s.c.QueueLen), cancel: cancel, gen: gen}
 	s.conns[id] = cs
 	s.mu.Unlock()
+	if ao, ok := s.c.Handler.(AsyncOpener); ok {
+		ao.OpenGen(id, gen, func(p []byte) error { return s.sendTo(id, cs, p) })
+	}
 	s.wg.Add(1)
 	go s.worker(cctx, id, cs)
 }
@@ -681,6 +684,25 @@ func (s *session) sendClose(id, gen uint32) {
 	if err := s.write(Text, b); err != nil {
 		s.cancel()
 	}
+}
+
+var errConnGone = errors.New("relay: connection is gone")
+
+// sendTo writes one payload to connection id, only while cs is still that connection: a sender kept past the
+// close (or past a reuse of the id) can never write into another device's connection.
+func (s *session) sendTo(id uint32, cs *connState, payload []byte) error {
+	s.mu.Lock()
+	cur := s.conns[id] == cs
+	s.mu.Unlock()
+	if !cur {
+		return errConnGone
+	}
+	if len(payload) > MaxFrame {
+		return errors.New("relay: payload too large")
+	}
+	frame := make([]byte, 4, 4+len(payload))
+	binary.BigEndian.PutUint32(frame, id)
+	return s.write(Binary, append(frame, payload...))
 }
 
 // dispatch never blocks the read loop: a full queue drops that connection.
