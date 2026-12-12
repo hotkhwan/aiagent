@@ -3252,12 +3252,15 @@ function sentFrom (m) {
 function drawOutgoing () {
   const log = $('insp').querySelector('.chatLog')
   if (!log || !st.sel) return
-  log.querySelectorAll('.msg.outgoing, .msg .sentRow').forEach(el => el.remove())
+  log.querySelectorAll('.msg.outgoing, .msg .sentRow, .msg .who2 .sentChip').forEach(el => el.remove())
   const list = sentOf(st.sel.id)
   const users = [...log.querySelectorAll('.msg.user')].filter(el => el._k)
   for (const m of list.filter(x => x.status === 'started' || (x.status === 'failed' && x.cliError))) {
     const el = [...users].reverse().find(u => sentKey(u._text) === sentKey(m.text))
-    if (el) el.append(h('div', { class: 'sentRow' }, sentChip(m)))
+    // on the first line, beside "You · time"
+    const head = el && el.querySelector('.who2')
+    if (head) head.append(sentChip(m))
+    else if (el) el.append(h('div', { class: 'sentRow' }, sentChip(m)))
   }
   const sess = allSessions().find(x => x.sessionId === st.sel.id)
   // failed and unknown both offer send again and clear

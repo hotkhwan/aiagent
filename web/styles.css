@@ -304,6 +304,7 @@ dialog::backdrop { background: rgba(5,8,18,.7) }
 .msg { max-width: 92%; padding: 9px 12px; border-radius: 14px; background: var(--sky3); border: 1px solid var(--line) }
 .msg.user { align-self: flex-end; background: rgba(0,220,130,.12); border-color: rgba(0,220,130,.3) }
 .msg .who2 { font-size: 11px; color: var(--muted); margin-bottom: 3px }
+.msg .who2 .sentChip { margin-left: 8px; padding: 0; border: 0; font-size: 11px }
 /* drawn by the page while the send is in flight; the transcript's copy replaces it */
 .msg.sending { opacity: .6; border-style: dashed }
 .msg.sending.sent { opacity: .85 }
