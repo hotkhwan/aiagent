@@ -58,6 +58,11 @@ type Store struct {
 	modTime time.Time
 	size    int64
 	loaded  bool
+	// known is the device list this process last saw (read from the file or written by it); knownOK says it
+	// is set. A reload that finds a device gone which this process did not itself remove was a write by
+	// another process (the CLI: rotate-token, disable), and tells OnDevicesRevoked (R7-L1).
+	known   []DeviceToken
+	knownOK bool
 }
 
 // NewStore returns a store rooted at dir (DefaultStateDir() when empty).
@@ -72,31 +77,51 @@ func (s *Store) path() string { return filepath.Join(s.dir, stateFileName) }
 
 // Load returns the current switch state. A missing file means disabled.
 func (s *Store) Load() (State, error) {
+	st, gone, err := s.load()
+	// outside s.mu, as for every other notification
+	s.notifyDevicesRevoked(gone)
+	return st, err
+}
+
+// load is Load's body; gone are the device ids a reload found removed by another process.
+func (s *Store) load() (State, []string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	fi, err := os.Stat(s.path())
 	if errors.Is(err, os.ErrNotExist) {
+		gone := s.goneLocked(nil)
 		s.cached, s.loaded = State{}, true
 		s.modTime, s.size = time.Time{}, 0
-		return State{}, nil
+		return State{}, gone, nil
 	}
 	if err != nil {
-		return State{}, err
+		return State{}, nil, err
 	}
 	if s.loaded && fi.ModTime().Equal(s.modTime) && fi.Size() == s.size {
-		return s.cached, nil
+		return s.cached, nil, nil
 	}
 	b, err := os.ReadFile(s.path())
 	if err != nil {
-		return State{}, err
+		return State{}, nil, err
 	}
 	var st State
 	if err := json.Unmarshal(b, &st); err != nil {
 		// A corrupt switch file fails CLOSED (feature off), never open.
-		return State{}, fmt.Errorf("aiagent state: %w", err)
+		return State{}, nil, fmt.Errorf("aiagent state: %w", err)
 	}
+	gone := s.goneLocked(st.Devices)
 	s.cached, s.loaded, s.modTime, s.size = st, true, fi.ModTime(), fi.Size()
-	return st, nil
+	return st, gone, nil
+}
+
+// goneLocked records now as the known device list and returns the ids that were known and are not in now.
+func (s *Store) goneLocked(now []DeviceToken) []string {
+	var gone []string
+	if s.knownOK {
+		gone = devicesGone(s.known, now)
+	}
+	s.known, s.knownOK = append([]DeviceToken(nil), now...), true
+	return gone
 }
 
 // Enabled reports whether the feature is on; any read error counts as off.
@@ -184,6 +209,8 @@ func (s *Store) write(st State) error {
 	}
 	s.mu.Lock()
 	s.loaded = false
+	// This process wrote the list and tells the hook itself; a reload must not announce it again.
+	s.known, s.knownOK = append([]DeviceToken(nil), st.Devices...), true
 	s.mu.Unlock()
 	return nil
 }
