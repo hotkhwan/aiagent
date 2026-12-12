@@ -2232,3 +2232,8 @@ dialog.screenPop.devicesDlg { width: min(460px, calc(100vw - 32px)); max-width: 
   .qSum .qName { display: none }
   .tokChip { display: none }
 }
+
+.apiCfg { align-items: flex-end }
+.apiField { display: flex; flex-direction: column; gap: 4px; font-size: 13px; min-width: 120px; flex: 1 1 120px }
+.apiField input, .apiField select { min-width: 0; width: 100%; box-sizing: border-box; background: var(--sky); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; color: inherit; font: inherit }
+.apiSpend { overflow-wrap: anywhere }

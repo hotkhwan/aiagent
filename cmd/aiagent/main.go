@@ -59,6 +59,10 @@ const usage = `aiagent — a village view of the AI coding agents running on thi
                             the task and evidence records shown on the
                             Dashboard, written on this machine (no token, no network;
                             JSON on stdin; audited). "aiagent records" for help
+  aiagent research --dir DIR --prompt-file FILE [--model opus] [--budget N] [--no-web]
+                            a one-shot read-only research or review job (claude -p) in a
+                            workspace folder; uses the API key the admin set, else the login.
+                            Waits and prints the result path and cost (docs/API_KEY_JOBS.md)
   aiagent review --title "..." [--summary "..."] [--session ID] [--repo DIR] [--replaces ID | --new] page.html
                             file an HTML page for the operator to review (aiagent adds
                             the verdict buttons and saves the verdicts itself: do not add
@@ -148,6 +152,8 @@ func main() {
 		adoptCmd(os.Args[2:])
 	case "records":
 		recordsCmd(os.Args[2:])
+	case "research":
+		researchCmd(os.Args[2:])
 	case "trust-roots":
 		trustRootsCmd(os.Args[2:])
 	case "self-update":
