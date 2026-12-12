@@ -39,9 +39,26 @@ func TestAPIJobsCardInBrowser(t *testing.T) {
 	p.waitFor(t, "the page", "typeof st === 'object' && st.snap")
 	p.eval(t, "openAccounts(), true", nil)
 	p.waitFor(t, "the card", "document.querySelector('#apiJobsCard input[type=password]') !== null")
-	// type a key into the field and save it through the page
-	p.eval(t, `(() => { const i = document.querySelector('#apiJobsCard input[type=password]'); i.value = '`+apiTestKey+`'; [...document.querySelectorAll('#apiJobsCard button')].find(b => b.classList.contains('pri')).click(); return true })()`, nil)
+	// add keys through the page: provider select, a name, the password field
+	const oai = "sk-proj-Ab1_Ab1_Ab1_Ab1_Ab1_Ab1_Ab1_Ab1_Ab1_Ab1_Ab1_Ab1_"
+	addKey := func(prov, label, key string) {
+		e.next() // the server spaces writes; the test steps the clock
+		p.eval(t, `(() => { const c = document.getElementById('apiJobsCard'); c.querySelector('.apiAdd select').value = '`+prov+`'
+		  c.querySelector('.apiAdd input[type=text]').value = '`+label+`'; c.querySelector('input[type=password]').value = '`+key+`'
+		  c.querySelector('button.pri').click(); return true })()`, nil)
+	}
+	addKey("anthropic", "work", apiTestKey)
 	p.waitFor(t, "key saved", "document.querySelector('#apiJobsCard .pill.normal') !== null")
+	addKey("openai", "promo Dec", oai)
+	p.waitFor(t, "openai saved", "document.querySelectorAll('#apiJobsCard .apiKeyRow').length === 2")
+	addKey("openai", "home", "sk-"+strings.Repeat("q7", 25))
+	p.waitFor(t, "second openai saved", "document.querySelectorAll('#apiJobsCard .apiKeyRow').length === 3")
+	// switch the active OpenAI key: the second row's "Set active" button
+	e.next()
+	p.eval(t, `(() => { const b = document.querySelector('#apiJobsCard .apiKeyRow button.ghost'); b.click(); return true })()`, nil)
+	p.waitFor(t, "switched", "document.querySelector('#apiJobsCard .apiKeyRow button.ghost') === null || document.querySelectorAll('#apiJobsCard .apiKeyRow button.ghost').length === 1")
+	// with the first OpenAI key active, "home" is the one offering Set active; after the click it is active
+	p.waitFor(t, "home active", "[...document.querySelectorAll('#apiJobsCard .apiKeyRow')].some(r => r.textContent.includes('home') && r.querySelector('.pill.normal'))")
 	for _, size := range []struct{ w, h int }{{390, 844}, {1440, 900}} {
 		p.call(t, "Emulation.setDeviceMetricsOverride", map[string]any{"width": size.w, "height": size.h, "deviceScaleFactor": 1, "mobile": size.w < 700})
 		var out struct {
@@ -50,6 +67,9 @@ func TestAPIJobsCardInBrowser(t *testing.T) {
 			Pill    string `json:"pill"`
 			Spend   string `json:"spend"`
 			Typed   string `json:"typed"`
+			Rows    int    `json:"rows"`
+			NoRun   int    `json:"noRun"`
+			Login   int    `json:"login"`
 			Pwd     bool   `json:"pwd"`
 			Scrolls bool   `json:"scrolls"`
 		}
@@ -58,7 +78,9 @@ func TestAPIJobsCardInBrowser(t *testing.T) {
 		  const over = [...c.querySelectorAll('*')].filter(n => n.getBoundingClientRect().right > r.right + 1).length
 		  c.scrollIntoView()
 		  return { over, html: document.body.innerHTML.includes('`+apiTestKey[10:40]+`'), pill: c.querySelector('.pill').textContent,
-		    spend: c.querySelector('.apiSpend').textContent, typed: c.querySelector('input[type=password]').value,
+		    spend: c.querySelector('.apiSpend').textContent, typed: c.querySelector('input[type=password]').value, rows: c.querySelectorAll('.apiKeyRow').length,
+		    noRun: [...c.querySelectorAll('.pill.reserve')].filter(n => n.textContent.includes('runner')).length,
+		    login: [...c.querySelectorAll('.pill.reserve')].filter(n => n.textContent.includes('login')).length,
 		    pwd: !!c.querySelector('input[type=password]'), scrolls: document.documentElement.scrollWidth > window.innerWidth + 1 }
 		})()`, &out)
 		if out.Over != 0 || out.Scrolls {
@@ -70,6 +92,9 @@ func TestAPIJobsCardInBrowser(t *testing.T) {
 		if !strings.Contains(out.Pill, apiTestKey[len(apiTestKey)-4:]) || !strings.Contains(out.Spend, "$0.00") {
 			t.Errorf("%dpx: pill %q spend %q", size.w, out.Pill, out.Spend)
 		}
+		if out.Rows != 3 || out.NoRun != 4 || out.Login != 3 {
+			t.Errorf("%dpx: rows %d, no-runner marks %d, login marks %d", size.w, out.Rows, out.NoRun, out.Login)
+		}
 		if dir := os.Getenv("APIJOBS_SHOTS"); dir != "" {
 			r := p.call(t, "Page.captureScreenshot", map[string]any{"format": "png"})
 			var s struct{ Data string }
@@ -78,4 +103,19 @@ func TestAPIJobsCardInBrowser(t *testing.T) {
 			_ = os.WriteFile(filepath.Join(dir, "apikey-"+strconv.Itoa(size.w)+".png"), b, 0o644)
 		}
 	}
+	// Remove asks first: Cancel keeps the row, OK removes it
+	p.eval(t, `(() => { [...document.querySelectorAll('#apiJobsCard .apiKeyRow')].find(r => r.textContent.includes('promo Dec')).querySelector('button.warn').click(); return true })()`, nil)
+	p.waitFor(t, "the confirm", "document.getElementById('confirm').open")
+	p.eval(t, `(() => { document.getElementById('confirm').close('cancel'); return true })()`, nil)
+	if n := 0; true {
+		p.eval(t, `document.querySelectorAll('#apiJobsCard .apiKeyRow').length`, &n)
+		if n != 3 {
+			t.Fatalf("a cancelled remove removed a key: %d rows", n)
+		}
+	}
+	e.next()
+	p.eval(t, `(() => { [...document.querySelectorAll('#apiJobsCard .apiKeyRow')].find(r => r.textContent.includes('promo Dec')).querySelector('button.warn').click(); return true })()`, nil)
+	p.waitFor(t, "the confirm again", "document.getElementById('confirm').open")
+	p.eval(t, `(() => { document.getElementById('confirmOk').click(); return true })()`, nil)
+	p.waitFor(t, "the key removed", "document.querySelectorAll('#apiJobsCard .apiKeyRow').length === 2")
 }
