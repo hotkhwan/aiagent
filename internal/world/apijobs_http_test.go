@@ -10,7 +10,7 @@ import (
 	"github.com/hotkhwan/aiagent/internal/apijob"
 )
 
-const apiTestKey = "sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz-_ZZ"
+const apiTestKey = "sk-ant-api03-ABCDEFGHIJFAKEHTTPKEY-NOT-A-REAL-KEY-FAKEHTTPKEY-NOT-A-REAL-KE-_ZZ"
 
 func jobsEnv(t *testing.T) (*env, string, string) {
 	e, admin := envAdmin(t)

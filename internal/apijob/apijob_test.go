@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-const testKey = "sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz-_ZZ"
+const testKey = "sk-ant-api03-FAKEJOBKEY-NOT-A-REAL-KEY-FAKEJOBKEY-NOT-A-REAL-KEY-FAKEJOBKEY-_ZZ"
 
 func newStore(t *testing.T) *Store {
 	t.Helper()

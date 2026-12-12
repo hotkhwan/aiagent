@@ -10,7 +10,7 @@ import (
 	"github.com/hotkhwan/aiagent/internal/apijob"
 )
 
-const cliTestKey = "sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz-_ZZ"
+const cliTestKey = "sk-ant-api03-FAKECLIKEY-NOT-A-REAL-KEY-FAKECLIKEY-NOT-A-REAL-KEY-FAKECLIKEY-_ZZ"
 
 func researchFixture(t *testing.T) (state, ws, prompt string) {
 	t.Helper()
