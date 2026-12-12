@@ -5973,9 +5973,12 @@ async function drawApiJobs () {
   }
   const sig = JSON.stringify(d)
   if (sig === st.apiSig && box.firstChild) return
-  if (box.contains(document.activeElement) && box.firstChild) return // never rebuild under a typing hand
+  // never rebuild under a typing hand, except after the owner's own save/remove/switch (the button they
+  // pressed still has the focus, and the new list must show without a page reload)
+  if (box.contains(document.activeElement) && box.firstChild && !st.apiForce) return
+  st.apiForce = false
   st.apiSig = sig
-  const redraw = () => { st.apiSig = ''; drawApiJobs() }
+  const redraw = () => { st.apiSig = ''; st.apiForce = true; drawApiJobs() }
   const key = h('input', { type: 'password', placeholder: 'sk-...', autocomplete: 'off', spellcheck: 'false', 'aria-label': tr('API key ใหม่') })
   const label = h('input', { type: 'text', maxlength: '60', placeholder: tr('ชื่อเรียก เช่น promo Dec'), autocomplete: 'off', 'aria-label': tr('ชื่อเรียกของ key') })
   const prov = h('select', { 'aria-label': tr('ผู้ให้บริการ') }, ...API_PROVIDERS.map(([v]) => h('option', { value: v }, apiProvName(v))))
