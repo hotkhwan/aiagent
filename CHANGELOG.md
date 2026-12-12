@@ -3,7 +3,7 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
-## Unreleased
+## v1.32.16 (2026-12-12)
 
 - feat(web): the "agent started it" check sits on the first line of the message, beside "You · time", instead of a line of its own below the text
 
