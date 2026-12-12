@@ -3,7 +3,7 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
-## Unreleased
+## v1.32.17 (2026-12-12)
 
 - feat(jobs): research and review jobs billed to an Anthropic API key (server Go and web only; no app, pairing, login, paywall or version change; the owner must deploy the service). The admin sets the key in Accounts (root admin token only; stored 0600 in the state dir, never shown again, only the last four characters) with a per-job budget, a daily cap, a concurrency limit and a default model; `aiagent research --dir DIR --prompt-file FILE` and `POST /api-jobs` run a read-only `claude -p` (Read, Grep, Glob, WebFetch, WebSearch) in a workspace folder, the key reaching Claude Code only through apiKeyHelper. With no key the same jobs use the login subscription. Rooms on a `--os-users` host cannot run them (docs/API_KEY_JOBS.md). Not tried against a real `claude`.
 
