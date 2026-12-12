@@ -305,7 +305,7 @@ func (p *Prepared) settingsJSON(withKey bool) []byte {
 	}
 	deny = append(deny, "Read(**/joinanny-keys/**)", "Read(**/.ssh/**)")
 	s := map[string]any{
-		"env":         map[string]string{"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet", "ANTHROPIC_DEFAULT_HAIKU_MODEL": "haiku"},
+		"env":         map[string]string{"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"}, // never ANTHROPIC_DEFAULT_*_MODEL: set to a bare alias it breaks --model (live test)
 		"permissions": map[string]any{"deny": deny},
 	}
 	if withKey {

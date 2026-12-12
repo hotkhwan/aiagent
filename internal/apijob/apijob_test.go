@@ -261,8 +261,14 @@ func TestRunBuildsArgvSettingsAndRedactsResult(t *testing.T) {
 	if st.APIKeyHelper != "cat '"+s.KeyPath()+"'" {
 		t.Errorf("helper %q", st.APIKeyHelper)
 	}
-	if st.Env["CLAUDE_CODE_SUBAGENT_MODEL"] != "sonnet" || st.Env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] != "haiku" {
+	if st.Env["CLAUDE_CODE_SUBAGENT_MODEL"] != "sonnet" {
 		t.Errorf("env %v", st.Env)
+	}
+	// ANTHROPIC_DEFAULT_<TIER>_MODEL pointed at a bare alias makes --model fail
+	for k, v := range st.Env {
+		if strings.HasPrefix(k, "ANTHROPIC_DEFAULT_") && strings.HasSuffix(k, "_MODEL") {
+			t.Errorf("settings env sets %s=%s", k, v)
+		}
 	}
 	deny := strings.Join(st.Permissions.Deny, "\n")
 	for _, p := range []string{"/home/u/.ssh/**", "/home/u/.aws/**", "joinanny-keys/**", s.Dir + "/**", filepath.Dir(s.Dir) + "/**"} {
