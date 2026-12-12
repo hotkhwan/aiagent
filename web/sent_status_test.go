@@ -90,3 +90,15 @@ func TestEveryRouteShowsItsSentStatus(t *testing.T) {
 		}
 	}
 }
+
+// The started check sits on the message's first line, beside "You · time"
+// (owner, 2026-12-12), not on a line of its own below the text.
+func TestStartedChipSitsInTheMessageHeader(t *testing.T) {
+	out := jsFunc(t, readWebFile(t, "app.js"), "drawOutgoing")
+	if !strings.Contains(out, "querySelector('.who2')") || !strings.Contains(out, "head.append(sentChip(m))") {
+		t.Error("the started chip must go in the .who2 header line")
+	}
+	if !strings.Contains(out, ".msg .who2 .sentChip") {
+		t.Error("a redraw must remove the chip from the header before drawing it again")
+	}
+}
