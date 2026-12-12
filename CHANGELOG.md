@@ -3,7 +3,7 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
-## Unreleased
+## v1.32.18 (2026-12-12)
 
 - feat(jobs): many API keys, each with its provider (Claude, ChatGPT, Gemini, DeepSeek, Other), for research and review jobs (server Go and web only; no app, pairing, login, paywall or version change; the owner must deploy the service). Keys are listed with a label, last four characters and date, one is active per provider (switchable), and a provider with no key uses its CLI's login subscription as before. API: `GET /api-jobs`, `POST /api-jobs/keys`, `DELETE /api-jobs/keys/:id`, `PUT /api-jobs/keys/:id/active`; `PUT`/`DELETE /api-jobs/key` stay as aliases for the active Anthropic key. The v1.32.17 key file is migrated to the first Anthropic entry. The ledger counts cost per provider and per key and the daily cap applies per provider. Only Claude (`claude -p`, read-only) has a runner; the other providers' keys are stored and a job for them answers 501 (the CLIs have no documented budget-capped read-only headless mode; see docs/API_KEY_JOBS.md). `aiagent research --provider ... --key-id ...`.
 
