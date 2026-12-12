@@ -49,6 +49,8 @@ type Job struct {
 	BudgetUSD float64 // 0 = the configured per-job budget
 	Web       bool    // WebFetch and WebSearch
 	Timeout   time.Duration
+	Provider  string // "" = anthropic
+	KeyID     string // "" = the provider's active key (none: the login subscription)
 }
 
 // Result is what a finished job leaves.
@@ -58,6 +60,8 @@ type Result struct {
 	ResultPath string  `json:"resultPath"`
 	CostUSD    float64 `json:"costUsd"`
 	Billed     string  `json:"billed"`
+	Provider   string  `json:"provider"`
+	KeyID      string  `json:"keyId,omitempty"`
 	IsError    bool    `json:"isError"`
 	Text       string  `json:"text,omitempty"`
 	Err        string  `json:"error,omitempty"`
@@ -74,10 +78,10 @@ type Runner struct {
 
 // Prepared is a job that passed every check and holds its slot.
 type Prepared struct {
-	ID  string
-	r   *Runner
-	job Job
-	key string
+	ID                       string
+	r                        *Runner
+	job                      Job
+	provider, keyID, keyPath string
 	// resolved
 	root, work, jobDir, model string
 	budget                    float64
@@ -104,6 +108,15 @@ func (r *Runner) Run(ctx context.Context, j Job) (Result, error) {
 // Prepare checks a job, takes a concurrency slot and reserves its budget.
 func (r *Runner) Prepare(j Job) (*Prepared, error) {
 	cfg := r.Store.Config()
+	if j.Provider == "" {
+		j.Provider = ProviderAnthropic
+	}
+	if !ValidProvider(j.Provider) {
+		return nil, errors.New("unknown provider")
+	}
+	if !HasRunner(j.Provider) {
+		return nil, ErrNoRunner
+	}
 	if strings.TrimSpace(j.Prompt) == "" {
 		return nil, errors.New("the prompt is empty")
 	}
@@ -139,9 +152,13 @@ func (r *Runner) Prepare(j Job) (*Prepared, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &Prepared{r: r, job: j, root: root, work: work, model: j.Model, budget: j.BudgetUSD, timeout: j.Timeout, billed: BilledLogin}
-	if r.Store.key() != "" {
-		p.billed = BilledKey
+	ki, haveKey, err := r.Store.pick(j.Provider, j.KeyID)
+	if err != nil {
+		return nil, err
+	}
+	p := &Prepared{r: r, job: j, provider: j.Provider, root: root, work: work, model: j.Model, budget: j.BudgetUSD, timeout: j.Timeout, billed: BilledLogin}
+	if haveKey {
+		p.billed, p.keyID, p.keyPath = BilledKey, ki.ID, r.Store.secretPath(ki.ID)
 	}
 	var raw [8]byte
 	_, _ = rand.Read(raw[:])
@@ -154,7 +171,7 @@ func (r *Runner) Prepare(j Job) (*Prepared, error) {
 			return ErrBusy
 		}
 		if p.billed == BilledKey {
-			left := cfg.DailyCapUSD - l.spent(dayKey(now))
+			left := cfg.DailyCapUSD - l.spentProv(p.provider, dayKey(now))
 			if left < 0.01 {
 				return ErrDailyCap
 			}
@@ -162,8 +179,8 @@ func (r *Runner) Prepare(j Job) (*Prepared, error) {
 				p.budget = float64(int(left*100)) / 100
 			}
 		}
-		l.Running[p.ID] = slot{PID: os.Getpid(), Start: now, Budget: p.budget, Billed: p.billed}
-		l.Entries = append(l.Entries, Entry{ID: p.ID, Dir: p.jobDir, Status: "running", Billed: p.billed, Model: p.model, Start: now})
+		l.Running[p.ID] = slot{PID: os.Getpid(), Start: now, Budget: p.budget, Billed: p.billed, Provider: p.provider, KeyID: p.keyID}
+		l.Entries = append(l.Entries, Entry{ID: p.ID, Dir: p.jobDir, Status: "running", Billed: p.billed, Provider: p.provider, KeyID: p.keyID, Model: p.model, Start: now})
 		return nil
 	})
 	if err != nil {
@@ -173,7 +190,7 @@ func (r *Runner) Prepare(j Job) (*Prepared, error) {
 }
 
 func (p *Prepared) fail(status, msg string) Result {
-	res := Result{ID: p.ID, Status: status, Billed: p.billed, IsError: true, Err: msg}
+	res := Result{ID: p.ID, Status: status, Billed: p.billed, Provider: p.provider, KeyID: p.keyID, IsError: true, Err: msg}
 	p.finish(&res, status == "timeout" || p.billed == BilledKey)
 	return res
 }
@@ -189,7 +206,7 @@ func (p *Prepared) finish(res *Result, chargeBudget bool) {
 	_ = p.r.Store.withLedger(func(l *ledgerFile) error {
 		delete(l.Running, p.ID)
 		if p.billed == BilledKey {
-			l.Days[dayKey(now)] += cost
+			l.charge(p.provider, p.keyID, dayKey(now), cost)
 		}
 		for i := range l.Entries {
 			if l.Entries[i].ID == p.ID {
@@ -206,7 +223,21 @@ func (p *Prepared) finish(res *Result, chargeBudget bool) {
 // Run starts claude and waits for it. It always returns a Result; a failure
 // is in Status and Err (redacted).
 func (p *Prepared) Run(ctx context.Context) Result {
-	key := p.r.Store.key()
+	key := ""
+	if p.keyID != "" {
+		key = p.r.Store.readSecret(p.keyID)
+		if key == "" {
+			return p.fail("error", "the key file is missing")
+		}
+	}
+	others := p.r.Store.secrets()
+	redact := func(s string) string {
+		s = Redact(s, key)
+		for _, o := range others {
+			s = strings.ReplaceAll(s, o, redactedMark)
+		}
+		return s
+	}
 	if err := os.MkdirAll(p.jobDir, 0o700); err != nil {
 		return p.fail("error", "could not make the job folder")
 	}
@@ -218,7 +249,7 @@ func (p *Prepared) Run(ctx context.Context) Result {
 		return p.fail("error", "could not write the job settings")
 	}
 	defer os.Remove(settings.Name())
-	if _, err := settings.Write(p.settingsJSON(key != "")); err != nil {
+	if _, err := settings.Write(p.settingsJSON()); err != nil {
 		settings.Close()
 		return p.fail("error", "could not write the job settings")
 	}
@@ -238,8 +269,8 @@ func (p *Prepared) Run(ctx context.Context) Result {
 	cctx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
 	stdout, stderr, exit, err := ex(cctx, cmd)
-	out := Redact(string(stdout), key)
-	serr := truncate(Redact(strings.TrimSpace(string(stderr)), key), 500)
+	out := redact(string(stdout))
+	serr := truncate(redact(strings.TrimSpace(string(stderr))), 500)
 	if err != nil {
 		if errors.Is(cctx.Err(), context.DeadlineExceeded) {
 			return p.fail("timeout", "the job ran past its time limit")
@@ -247,7 +278,7 @@ func (p *Prepared) Run(ctx context.Context) Result {
 		return p.fail("error", "could not run claude")
 	}
 
-	res := Result{ID: p.ID, Status: "done", Billed: p.billed, ResultPath: filepath.Join(p.jobDir, "result.json")}
+	res := Result{ID: p.ID, Status: "done", Billed: p.billed, Provider: p.provider, KeyID: p.keyID, ResultPath: filepath.Join(p.jobDir, "result.json")}
 	var parsed struct {
 		IsError bool     `json:"is_error"`
 		Result  string   `json:"result"`
@@ -286,7 +317,7 @@ func (p *Prepared) argv(bin, settings string) []string {
 		"--append-system-prompt", systemPrompt}
 }
 
-func (p *Prepared) settingsJSON(withKey bool) []byte {
+func (p *Prepared) settingsJSON() []byte {
 	var deny []string
 	add := func(d string) {
 		deny = append(deny, "Read(/"+d+"/**)", "Read(/"+d+")")
@@ -308,9 +339,9 @@ func (p *Prepared) settingsJSON(withKey bool) []byte {
 		"env":         map[string]string{"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"}, // never ANTHROPIC_DEFAULT_*_MODEL: set to a bare alias it breaks --model (live test)
 		"permissions": map[string]any{"deny": deny},
 	}
-	if withKey {
+	if p.keyPath != "" {
 		// The helper prints the key to Claude Code; the key itself is not here.
-		s["apiKeyHelper"] = "cat '" + p.r.Store.KeyPath() + "'"
+		s["apiKeyHelper"] = "cat '" + p.keyPath + "'"
 	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -320,19 +351,31 @@ func (p *Prepared) settingsJSON(withKey bool) []byte {
 	return buf.Bytes()
 }
 
-// childEnv is this process's environment; with a key set, the variables that
-// would take precedence over apiKeyHelper are removed.
+// otherProviderEnv are the variables of the providers this runner does not
+// use. They are always removed: a job must not be billed to, or hand a key of,
+// a provider the admin did not choose.
+var otherProviderEnv = map[string]bool{
+	"OPENAI_API_KEY": true, "CODEX_API_KEY": true, "OPENAI_BASE_URL": true,
+	"GEMINI_API_KEY": true, "GOOGLE_API_KEY": true, "GOOGLE_GENAI_USE_VERTEXAI": true,
+	"DEEPSEEK_API_KEY": true,
+}
+
+// childEnv is this process's environment without the other providers'
+// variables; with a key set, the Anthropic variables that would take
+// precedence over apiKeyHelper (or send the key elsewhere) are removed too.
 func childEnv(withKey bool) []string {
 	env := os.Environ()
-	if !withKey {
-		return env
-	}
 	out := env[:0:0]
 	for _, e := range env {
 		k, _, _ := strings.Cut(e, "=")
-		switch k {
-		case "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN":
+		if otherProviderEnv[k] {
 			continue
+		}
+		if withKey {
+			switch k {
+			case "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL":
+				continue
+			}
 		}
 		out = append(out, e)
 	}

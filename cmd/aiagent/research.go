@@ -15,10 +15,11 @@ import (
 	"github.com/hotkhwan/aiagent/internal/world"
 )
 
-const researchUsage = `usage: aiagent research --dir DIR --prompt-file FILE [--model opus|sonnet|haiku] [--budget USD] [--no-web] [--state-dir DIR]
+const researchUsage = `usage: aiagent research --dir DIR --prompt-file FILE [--model opus|sonnet|haiku] [--budget USD] [--no-web] [--provider anthropic|openai|google|deepseek] [--key-id ID] [--state-dir DIR]
 A one-shot, read-only research or review job run as "claude -p" in DIR, which must be inside a
-workspace of this service. It uses the Anthropic API key the admin set in the web, or the login
-subscription when none is set. It waits, then prints the job id, the result path and the cost.
+workspace of this service. It uses the active API key of the provider (default anthropic; or the one
+named by --key-id), or the login subscription when none is set. Only anthropic has a runner;
+the other providers' keys are stored and the command says so and stops. It waits, then prints the job id, the result path and the cost.
 Only sessions served by the admin service can run it; a room's session is refused.`
 
 // researchCmd is `aiagent research`. Like `aiagent records` it needs no token:
@@ -40,6 +41,8 @@ func runResearch(args []string, stdout, stderr io.Writer) error {
 	model := fs.String("model", "", "opus, sonnet or haiku (default: the admin's setting)")
 	budget := fs.Float64("budget", 0, "USD cap for this job (default: the admin's setting)")
 	noWeb := fs.Bool("no-web", false, "no WebFetch or WebSearch (use for private code)")
+	provider := fs.String("provider", apijob.ProviderAnthropic, "anthropic, openai, google or deepseek")
+	keyID := fs.String("key-id", "", "use this stored key instead of the provider's active one")
 	wsFile := fs.String("workspaces", "", "workspace list (default <state-dir>/workspaces.json)")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *dir == "" || *pf == "" {
 		return errors.New(researchUsage)
@@ -89,7 +92,7 @@ func runResearch(args []string, stdout, stderr io.Writer) error {
 	defer lg.Close()
 
 	r := &apijob.Runner{Store: store, Home: home}
-	p, err := r.Prepare(apijob.Job{Root: root, Dir: abs, Prompt: string(prompt), Model: *model, BudgetUSD: *budget, Web: !*noWeb})
+	p, err := r.Prepare(apijob.Job{Root: root, Dir: abs, Prompt: string(prompt), Model: *model, BudgetUSD: *budget, Web: !*noWeb, Provider: *provider, KeyID: *keyID})
 	if err != nil {
 		return err
 	}
@@ -105,6 +108,7 @@ func runResearch(args []string, stdout, stderr io.Writer) error {
 	if res.ResultPath != "" {
 		fmt.Fprintf(stdout, "result %s\n", res.ResultPath)
 	}
+	fmt.Fprintf(stdout, "provider %s\n", res.Provider)
 	fmt.Fprintf(stdout, "cost $%.4f (billed to %s) status %s\n", res.CostUSD, res.Billed, res.Status)
 	if res.Status != "done" {
 		return fmt.Errorf("job %s: %s", res.Status, res.Err)

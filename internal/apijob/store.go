@@ -13,17 +13,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"syscall"
 	"time"
 )
 
 const (
-	KeyPrefix = "sk-ant-"
-	keyMinLen = 60
-	keyMaxLen = 300
-
 	HardMaxJobUSD   = 25.0
 	HardMaxDailyUSD = 100.0
 	HardMaxParallel = 4
@@ -33,25 +28,11 @@ const (
 )
 
 var (
-	keyRE  = regexp.MustCompile(`^sk-ant-[A-Za-z0-9_-]+$`)
 	models = map[string]bool{"opus": true, "sonnet": true, "haiku": true}
 
 	ErrDailyCap = errors.New("the daily cap for API-key jobs is used up")
 	ErrBusy     = errors.New("too many research jobs are running; try again when one has finished")
 )
-
-// ValidateKey checks the shape of a key. Its errors never carry the key.
-func ValidateKey(k string) error {
-	switch {
-	case !strings.HasPrefix(k, KeyPrefix):
-		return errors.New("not an Anthropic API key (it starts with sk-ant-)")
-	case len(k) < keyMinLen || len(k) > keyMaxLen:
-		return fmt.Errorf("an Anthropic API key is %d to %d characters", keyMinLen, keyMaxLen)
-	case !keyRE.MatchString(k):
-		return errors.New("the key has a space, a line break or another character a key never has")
-	}
-	return nil
-}
 
 // ValidModel reports whether m is one of opus, sonnet, haiku.
 func ValidModel(m string) bool { return models[m] }
@@ -104,42 +85,6 @@ func Open(stateDir string, create bool) (*Store, error) {
 
 // StateDir is the directory the store lives in.
 func (s *Store) StateDir() string { return filepath.Dir(s.Dir) }
-
-// KeyPath is the key file; only the owner of the directory can read it.
-func (s *Store) KeyPath() string { return filepath.Join(s.Dir, "key") }
-
-func (s *Store) key() string {
-	b, err := os.ReadFile(s.KeyPath())
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(b))
-}
-
-// SetKey validates and stores the key atomically, mode 0600.
-func (s *Store) SetKey(k string) error {
-	if err := ValidateKey(k); err != nil {
-		return err
-	}
-	return writeAtomic(s.KeyPath(), []byte(k), 0o600)
-}
-
-// RemoveKey deletes the key; removing nothing is not an error.
-func (s *Store) RemoveKey() error {
-	if err := os.Remove(s.KeyPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return errors.New("could not remove the key file")
-	}
-	return nil
-}
-
-// KeyStatus is whether a key is set and its last four characters.
-func (s *Store) KeyStatus() (bool, string) {
-	k := s.key()
-	if k == "" {
-		return false, ""
-	}
-	return true, k[len(k)-4:]
-}
 
 // Config reads the settings, with defaults for what is missing or invalid.
 func (s *Store) Config() Config {

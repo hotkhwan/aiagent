@@ -5954,10 +5954,14 @@ function codexKeyBox (set) {
       h('button', { type: 'button', class: 'pri', onclick: save }, set ? tr('เปลี่ยน key') : tr('บันทึก key')),
       set ? h('button', { type: 'button', class: 'warn', onclick: remove }, tr('ลบ key')) : null))
 }
-// The Anthropic API key for read-only research and review jobs (PUT/DELETE
-// /api-jobs/key, apijobs_http.go). Root admin only; the key is sent once and
-// the server answers only whether one is set and its last four characters.
+// The API keys for read-only research and review jobs (/api-jobs, /api-jobs/keys,
+// apijobs_http.go). Root admin only. Many keys per provider; one is active per
+// provider (the one jobs use; none = the CLI's login subscription). A key is
+// sent once, in a password field that is cleared at once; the server answers
+// provider, label, last four, date and the active mark, never the key.
 // Built from text nodes only; nothing the server sends is parsed as HTML.
+const API_PROVIDERS = [['anthropic', 'Claude'], ['openai', 'ChatGPT'], ['google', 'Gemini'], ['deepseek', 'DeepSeek'], ['other', null]]
+const apiProvName = p => { const x = API_PROVIDERS.find(a => a[0] === p); return x ? (x[1] || tr('ผู้ให้บริการอื่น')) : p }
 async function drawApiJobs () {
   const box = $('apiJobsCard')
   if (!box) return
@@ -5972,17 +5976,24 @@ async function drawApiJobs () {
   if (box.contains(document.activeElement) && box.firstChild) return // never rebuild under a typing hand
   st.apiSig = sig
   const redraw = () => { st.apiSig = ''; drawApiJobs() }
-  const key = h('input', { type: 'password', placeholder: 'sk-ant-...', autocomplete: 'off', spellcheck: 'false', 'aria-label': tr('API key ของ Anthropic สำหรับงานวิจัยและรีวิว') })
-  const send = async (method, body, done) => {
-    try { await api('/api-jobs/key', { method, body }); toast(done) } catch (e) { toast(tr('ไม่สำเร็จ: ') + e.message, true) }
+  const key = h('input', { type: 'password', placeholder: 'sk-...', autocomplete: 'off', spellcheck: 'false', 'aria-label': tr('API key ใหม่') })
+  const label = h('input', { type: 'text', maxlength: '60', placeholder: tr('ชื่อเรียก เช่น promo Dec'), autocomplete: 'off', 'aria-label': tr('ชื่อเรียกของ key') })
+  const prov = h('select', { 'aria-label': tr('ผู้ให้บริการ') }, ...API_PROVIDERS.map(([v]) => h('option', { value: v }, apiProvName(v))))
+  const send = async (path, method, body, done) => {
+    try { await api(path, { method, body }); toast(done) } catch (e) { toast(tr('ไม่สำเร็จ: ') + e.message, true) }
     key.value = ''
     redraw()
   }
-  const save = () => { const v = key.value.trim(); key.value = ''; if (v) send('PUT', { key: v }, tr('บันทึก key แล้ว')) }
-  const remove = async () => {
-    if (!await confirmBox(tr('ลบ API key ของ Anthropic'), tr('งานวิจัยและรีวิวจะกลับไปใช้ login (subscription) จนกว่าจะตั้ง key ใหม่'), '', tr('ลบ'))) return
-    send('DELETE', null, tr('ลบ API key แล้ว'))
+  const add = () => {
+    const v = key.value.trim(); key.value = ''
+    if (v) send('/api-jobs/keys', 'POST', { provider: prov.value, label: label.value.trim(), key: v }, tr('บันทึก key แล้ว'))
+    label.value = ''
   }
+  const remove = async k => {
+    if (!await confirmBox(tr('ลบ API key ของ ') + apiProvName(k.provider), tr('ลบ key ') + (k.label ? k.label + ' ' : '') + k.last4 + ' · ' + tr('งานของผู้ให้บริการนี้จะกลับไปใช้ login (subscription) จนกว่าจะเลือก key ที่ใช้'), '', tr('ลบ'))) return
+    send('/api-jobs/keys/' + encodeURIComponent(k.id), 'DELETE', null, tr('ลบ API key แล้ว'))
+  }
+  const setActive = k => send('/api-jobs/keys/' + encodeURIComponent(k.id) + '/active', 'PUT', null, tr('เปลี่ยน key ที่ใช้แล้ว'))
   const num = (v, step, max) => h('input', { type: 'number', value: String(v), min: '0', max: String(max), step: String(step), inputmode: 'decimal' })
   const perJob = num(d.config.perJobUsd, 0.5, d.hardMaxJobUsd)
   const daily = num(d.config.dailyCapUsd, 1, d.hardMaxDailyUsd)
@@ -5995,18 +6006,36 @@ async function drawApiJobs () {
     } catch (e) { toast(tr('ไม่สำเร็จ: ') + e.message, true) }
     redraw()
   }
-  const field = (label, input) => h('label', { class: 'apiField' }, h('span', null, tr(label)), input)
+  const field = (lab, input) => h('label', { class: 'apiField' }, h('span', null, tr(lab)), input)
   const usd = n => '$' + Number(n || 0).toFixed(2)
+  const dateOf = t => { const x = new Date(t); return isNaN(x) ? '' : x.toLocaleDateString() }
+  const keys = d.keys || []
+  const provBlock = p => {
+    const ps = (d.providers || []).find(x => x.provider === p) || {}
+    const mine = keys.filter(k => k.provider === p)
+    const act = mine.find(k => k.active)
+    const pill = act ? h('span', { class: 'pill normal' }, h('i'), tr('ใช้ key') + ' ' + act.last4)
+      : h('span', { class: 'pill reserve' }, h('i'), tr('ใช้ login (subscription)'))
+    return h('div', { class: 'apiProv' },
+      h('p', { class: 'apiProvHead' }, h('b', null, apiProvName(p)), ' ', pill, ' ',
+        ps.runner ? null : h('span', { class: 'pill reserve' }, h('i'), tr('เก็บไว้ ยังไม่มี runner')), ' ',
+        h('span', { class: 'note apiProvSpend' }, tr('ใช้ไปเดือนนี้') + ' ' + usd(ps.spentMonth))),
+      ...mine.map(k => h('div', { class: 'apiKeyRow' },
+        h('span', { class: 'apiKeyName' }, k.label || tr('(ไม่มีชื่อ)')), ' ',
+        h('span', { class: 'note' }, k.last4 + ' · ' + dateOf(k.addedAt) + ' · ' + usd(k.spentMonth)), ' ',
+        k.active ? h('span', { class: 'pill normal' }, h('i'), tr('ใช้อยู่')) : h('button', { type: 'button', class: 'ghost', onclick: () => setActive(k) }, tr('ใช้ key นี้')),
+        h('button', { type: 'button', class: 'warn', onclick: () => remove(k) }, tr('ลบ')))))
+  }
   box.replaceChildren(h('div', { class: 'accFlow apiJobs' },
-    h('p', null, h('b', null, tr('API key ของ Anthropic สำหรับงานวิจัยและรีวิว')), ' ',
-      h('span', { class: 'pill ' + (d.keySet ? 'normal' : 'reserve') }, h('i'), d.keySet ? tr('ตั้งไว้แล้ว') + ' ' + d.last4 : tr('ยังไม่ได้ตั้ง'))),
-    h('p', { class: 'note' }, d.keySet ? tr('งานวิจัยและรีวิว (อ่านอย่างเดียว) ใช้ key นี้ผ่าน claude -p · session อื่นทั้งหมดยังใช้ login เดิม · key จะไม่ถูกแสดงอีก') : tr('ยังไม่ได้ตั้ง key — งานวิจัยใช้ login (subscription) เดิม')),
-    h('div', { class: 'accRow' }, key,
-      h('button', { type: 'button', class: 'pri', onclick: save }, d.keySet ? tr('เปลี่ยน key') : tr('บันทึก key')),
-      d.keySet ? h('button', { type: 'button', class: 'warn', onclick: remove }, tr('ลบ key')) : null),
+    h('p', null, h('b', null, tr('API key สำหรับงานวิจัยและรีวิว'))),
+    h('p', { class: 'note' }, tr('เพิ่มได้หลาย key ต่อผู้ให้บริการ แต่ละผู้ให้บริการใช้ได้ทีละ key · ไม่มี key = ใช้ login (subscription) ของ CLI นั้น · ตอนนี้รันงานได้เฉพาะ Claude (claude -p อ่านอย่างเดียว) key ของที่อื่นถูกเก็บไว้ก่อน · key จะไม่ถูกแสดงอีก')),
+    ...API_PROVIDERS.map(([p]) => provBlock(p)),
+    h('div', { class: 'accRow apiAdd' }, prov, label, key,
+      h('button', { type: 'button', class: 'pri', onclick: add }, tr('บันทึก key'))),
     h('div', { class: 'accRow apiCfg' },
       field('งบต่อหนึ่งงาน (USD)', perJob), field('เพดานต่อวัน (USD)', daily), field('งานพร้อมกันสูงสุด', conc), field('โมเดลเริ่มต้นของงาน', model),
       h('button', { type: 'button', class: 'ghost', onclick: saveCfg }, tr('บันทึกการตั้งค่า'))),
+    h('p', { class: 'note' }, tr('เพดานต่อวันนับแยกตามผู้ให้บริการ')),
     h('p', { class: 'note apiSpend' }, tr('ใช้ไปวันนี้') + ' ' + usd(d.spentToday) + ' / ' + usd(d.config.dailyCapUsd) + ' · ' + tr('ใช้ไปเดือนนี้') + ' ' + usd(d.spentMonth) + (d.running ? ' · ' + tr('กำลังรัน') + ' ' + d.running : ''))))
 }
 // ----- header menus -----
