@@ -45,6 +45,12 @@ const (
 	healthyAfter     = time.Minute
 	writeTimeout     = 10 * time.Second
 	dialTimeout      = 15 * time.Second
+	// defaultHandshakeTimeout: plan 4.2, "handshake must finish in 10 s". A relayed connection whose Noise
+	// handshake is not done by then is closed (R7-M2).
+	defaultHandshakeTimeout = 10 * time.Second
+	// defaultConnIdleTimeout: no payload in either direction on an established connection. 5 min is the plan's
+	// idle-stream bound (4.3); a device behind it reconnects with IK (4.3, backpressure row).
+	defaultConnIdleTimeout = 5 * time.Minute
 )
 
 var (
@@ -116,6 +122,13 @@ type GenerationRequirer interface {
 	RequiresGeneration() bool
 }
 
+// HandshakeReporter is an optional Handler extension (NoiseHandler): Established says whether the relayed
+// connection (id, gen) has finished its handshake. The client puts a handshake deadline and an idle timeout on
+// every connection of such a handler (R7-M2); a handler without it (echo) gets neither.
+type HandshakeReporter interface {
+	Established(id, gen uint32) bool
+}
+
 // EchoHandler sends the payload back. It is the only v0 handler and exists for
 // the transport measurements.
 type EchoHandler struct{}
@@ -148,6 +161,12 @@ type Client struct {
 	// TeardownTimeout bounds how long ending a connection waits for the
 	// handler's Closed callback; default 5 s.
 	TeardownTimeout time.Duration
+	// HandshakeTimeout closes a relayed connection that has not finished its handshake this long after the
+	// relay opened it (default 10 s). Only for a Handler that implements HandshakeReporter (R7-M2).
+	HandshakeTimeout time.Duration
+	// ConnIdleTimeout closes an established connection with no payload in either direction for this long
+	// (default 5 min). Only for a Handler that implements HandshakeReporter (R7-M2).
+	ConnIdleTimeout time.Duration
 
 	once    sync.Once
 	wake    chan struct{}           // NotifyDevicesChanged, capacity 1
@@ -198,6 +217,12 @@ func (c *Client) defaults() {
 		}
 		if c.TeardownTimeout <= 0 {
 			c.TeardownTimeout = defaultTeardown
+		}
+		if c.HandshakeTimeout <= 0 {
+			c.HandshakeTimeout = defaultHandshakeTimeout
+		}
+		if c.ConnIdleTimeout <= 0 {
+			c.ConnIdleTimeout = defaultConnIdleTimeout
 		}
 	})
 }
@@ -315,6 +340,10 @@ type connState struct {
 	q      chan []byte
 	cancel context.CancelFunc
 	gen    uint32 // 0: the relay sent none
+	// last is the time (UnixNano) of the last payload in either direction; timer is the handshake/idle
+	// deadline (nil when the handler reports no handshake).
+	last  atomic.Int64
+	timer *time.Timer
 }
 
 // connRef names one relayed connection: the id plus the relay's generation.
@@ -574,6 +603,12 @@ func (s *session) open(id, gen uint32) {
 	}
 	cctx, cancel := context.WithCancel(s.ctx)
 	cs := &connState{q: make(chan []byte, s.c.QueueLen), cancel: cancel, gen: gen}
+	cs.last.Store(time.Now().UnixNano())
+	if hr, ok := s.c.Handler.(HandshakeReporter); ok {
+		// Set up before cs is published; checkDeadline takes s.mu first, so it sees timer.
+		cs.timer = time.AfterFunc(s.c.HandshakeTimeout, func() { s.checkDeadline(cctx, id, cs, hr) })
+		cs.cancel = func() { cancel(); cs.timer.Stop() }
+	}
 	s.conns[id] = cs
 	s.mu.Unlock()
 	if ao, ok := s.c.Handler.(AsyncOpener); ok {
@@ -581,6 +616,30 @@ func (s *session) open(id, gen uint32) {
 	}
 	s.wg.Add(1)
 	go s.worker(cctx, id, cs)
+}
+
+// checkDeadline is the handshake deadline and then the idle timeout of one connection (R7-M2). A connection that
+// is still not established at the first firing, or that saw no payload for ConnIdleTimeout, is dropped through the
+// normal path (handler Closed, relay told to close); otherwise the timer is re-armed for the time left.
+func (s *session) checkDeadline(cctx context.Context, id uint32, cs *connState, hr HandshakeReporter) {
+	s.mu.Lock()
+	timer := cs.timer
+	s.mu.Unlock()
+	if cctx.Err() != nil {
+		return
+	}
+	if !hr.Established(id, cs.gen) {
+		s.c.Logger.Printf("connection %d: no completed handshake within %s; closing it", id, s.c.HandshakeTimeout)
+		s.dropConn(id, cs, true)
+		return
+	}
+	idle := time.Since(time.Unix(0, cs.last.Load()))
+	if idle >= s.c.ConnIdleTimeout {
+		s.c.Logger.Printf("connection %d: idle for %s; closing it", id, s.c.ConnIdleTimeout)
+		s.dropConn(id, cs, true)
+		return
+	}
+	timer.Reset(s.c.ConnIdleTimeout - idle)
 }
 
 // drop forgets whatever connection holds id; with notify it also tells the
@@ -700,6 +759,7 @@ func (s *session) sendTo(id uint32, cs *connState, payload []byte) error {
 	if len(payload) > MaxFrame {
 		return errors.New("relay: payload too large")
 	}
+	cs.last.Store(time.Now().UnixNano())
 	frame := make([]byte, 4, 4+len(payload))
 	binary.BigEndian.PutUint32(frame, id)
 	return s.write(Binary, append(frame, payload...))
@@ -713,6 +773,7 @@ func (s *session) dispatch(id uint32, payload []byte) {
 	if cs == nil || s.c.Handler == nil {
 		return
 	}
+	cs.last.Store(time.Now().UnixNano())
 	select {
 	case cs.q <- append([]byte(nil), payload...):
 	default:
@@ -746,6 +807,7 @@ func (s *session) worker(ctx context.Context, id uint32, cs *connState) {
 			if ctx.Err() != nil {
 				return
 			}
+			cs.last.Store(time.Now().UnixNano())
 			frame := make([]byte, 4, 4+len(reply))
 			binary.BigEndian.PutUint32(frame, id)
 			if err := s.write(Binary, append(frame, reply...)); err != nil {
@@ -764,6 +826,8 @@ type Options struct {
 	StateDir string
 	Allow    []string
 	Logger   *log.Logger
+	// HandshakeTimeout and ConnIdleTimeout are the Client fields of the same name (0: 10 s and 5 min).
+	HandshakeTimeout, ConnIdleTimeout time.Duration
 }
 
 // KeyFileName is the server key's file in the state directory.

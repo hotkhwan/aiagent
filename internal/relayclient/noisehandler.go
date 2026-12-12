@@ -148,6 +148,14 @@ func (h *NoiseHandler) ServeGen(connID, gen uint32, payload []byte) ([]byte, err
 	return frame, nil
 }
 
+// Established implements HandshakeReporter: true once the handshake of (id, gen) finished and its session is
+// installed (until the connection is closed).
+func (h *NoiseHandler) Established(id, gen uint32) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.conns[connRef{id, gen}] != nil
+}
+
 // markClosedLocked remembers that (id, gen) is closed. Generation 0 is the
 // id-only legacy path, where an id is legitimately reused, so it is never kept.
 // Memory is bounded: past maxClosedGens the oldest pair is evicted (FIFO).

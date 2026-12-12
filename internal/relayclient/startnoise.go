@@ -75,6 +75,7 @@ func StartNoise(ctx context.Context, o Options, app AppFunc) (*NoiseRuntime, err
 	c := &Client{
 		URL: o.URL, ServerID: id.ServerID(), KeyPath: filepath.Join(o.StateDir, KeyFileName),
 		Handler: h, AllowFn: st.ActiveHashes, Revocations: st, Logger: o.Logger,
+		HandshakeTimeout: o.HandshakeTimeout, ConnIdleTimeout: o.ConnIdleTimeout,
 	}
 	h.CloseConn = c.CloseConn
 	rt := &NoiseRuntime{Store: st, Server: srv, Handler: h, Client: c, id: id,
