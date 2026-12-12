@@ -2237,3 +2237,10 @@ dialog.screenPop.devicesDlg { width: min(460px, calc(100vw - 32px)); max-width: 
 .apiField { display: flex; flex-direction: column; gap: 4px; font-size: 13px; min-width: 120px; flex: 1 1 120px }
 .apiField input, .apiField select { min-width: 0; width: 100%; box-sizing: border-box; background: var(--sky); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; color: inherit; font: inherit }
 .apiSpend { overflow-wrap: anywhere }
+
+.apiProv { border-top: 1px solid var(--line); padding: 8px 0; display: flex; flex-direction: column; gap: 6px }
+.apiProvHead { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px }
+.apiKeyRow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-left: 8px; min-width: 0 }
+.apiKeyName { font-weight: 600; overflow-wrap: anywhere; min-width: 0 }
+.apiAdd { flex-wrap: wrap }
+.apiAdd select, .apiAdd input { min-width: 0; flex: 1 1 140px; box-sizing: border-box; background: var(--sky); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; color: inherit; font: inherit }
