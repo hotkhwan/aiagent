@@ -102,3 +102,13 @@ func TestStartedChipSitsInTheMessageHeader(t *testing.T) {
 		t.Error("a redraw must remove the chip from the header before drawing it again")
 	}
 }
+
+// After Save, Remove or Set active on the API key card the list must show the change at once
+// (owner, 2026-12-12: it needed a page refresh because the pressed button kept the focus and the
+// "never rebuild under a typing hand" guard skipped the redraw).
+func TestAPIKeyCardRedrawsAfterOwnAction(t *testing.T) {
+	out := jsFunc(t, readWebFile(t, "app.js"), "drawApiJobs")
+	if !strings.Contains(out, "!st.apiForce") || !strings.Contains(out, "st.apiForce = true") {
+		t.Error("an own save/remove/switch must force the card to redraw even while it holds the focus")
+	}
+}
