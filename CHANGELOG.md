@@ -3,7 +3,7 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
-## Unreleased
+## v1.32.15 (2026-12-12)
 
 - fix(sent): the delivery watchdog keeps looking after it settles a message (server side Go; no app, pairing, iOS or version change; the owner must deploy the service). A message typed into a session that is mid-turn is no longer typed a second time: Claude Code draws an empty input box with "esc to interrupt" during a turn, which the watchdog read as an idle prompt (retry once), so a busy agent could get the text twice; now it settles as unknown and is never retyped. An `unknown` entry (and a `sending` one) is matched against the conversation again: the turns read widen from the last 40 to 400 and 4000 until they reach back to the message, so a busy agent's later turns no longer push it out of view; an unknown entry whose text the CLI queued becomes delivered, one whose turn appears becomes started. A young unknown entry (under 10 minutes) is read on every tick, an older one once a minute, none past 24 hours (`sentKeep`). Send again and Clear stay. Not tried against a real busy session.
 
