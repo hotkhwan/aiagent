@@ -99,3 +99,19 @@ Medium = fix or owner-accepted in writing; Low = log.
 Library facts in `V6_RELAY_PHASE1.md` section 5 (licenses, bundle sizes, package
 maintenance, export-compliance classification) were not checked against live
 registries; slices W1, M1 and M4 start with that check. Size estimates are guesses.
+
+## 6. Slices left open by review round 7 (2026-12-12)
+
+Round 7 (AI-assisted review, not an independent cryptographic audit) found no High, two Medium and two Low
+issues. M1, M2 and L1 are fixed on `fix/relay-r7` (see `V6_RELAY_A5_NOTES.md`, "Round 7"). Two stay open, as
+slices for later; neither blocks the current state because the relay is not wired for real data (gate G1,
+`--relay-noise` default off).
+
+| Id | Goal | Files / areas | Acceptance test | Reviewer | Size | Repo |
+|---|---|---|---|---|---|---|
+| A7 (open, R7-L2) | Enforce the session lifetime of plan 4.5: 24 h, 2^20 frames or 512 MiB per Noise session, then a fatal ERROR and a fresh IK. Nothing in `internal/relay*` counts frames or bytes or checks age today (this is the existing A7 slice, not new). | `internal/relaymux` (`Conn`) or `internal/relaycrypto/session.go` | test with lowered limits for each of the three; every code in plan 4.5 reachable | Codex or agy | S | aiagent |
+| A8 (open, R7 Info) | The Worker room binds `serverKeyHash` on first connect (TOFU, `relay/src/room.ts`). Bind the first claim to a signature by the server's Ed25519 key before any non-test use (T1 notes, A8 option b). Needs a Worker change, so the owner deploys it with `npx wrangler deploy`. | `relay/src/room.ts`, `relay/test/`, `internal/relayclient/client.go` | vitest: a second claimant without the signature is refused; Go client signs the challenge | agy | M | aiagent |
+
+Still open from round 7 as Info only: W-7 (`dec.More()` accepts a trailing `}` or `]` in a control message, only
+from an authenticated Worker) and G-08 (an empty `DeviceID` in `AllowBoundDevice` cannot be revoked by
+`ByDeviceID`; no production path calls it).

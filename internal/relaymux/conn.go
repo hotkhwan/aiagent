@@ -164,6 +164,7 @@ type Conn struct {
 	err         error
 	errSoft     bool // err came from a failed write, a violation found by the reader may still replace it
 	live        int  // goroutines still running
+	running     int  // server handlers not yet returned (a canceled stream's handler counts until it returns)
 	done        chan struct{}
 	grace       *time.Timer
 
@@ -534,7 +535,7 @@ func (c *Conn) onHeadersLocked(f Frame) {
 		return
 	}
 	c.maxID = f.StreamID
-	if len(f.Body) > c.lim.MaxHeaderBytes || len(c.streams) >= c.lim.MaxStreams {
+	if len(f.Body) > c.lim.MaxHeaderBytes || len(c.streams) >= c.lim.MaxStreams || c.running >= c.lim.MaxStreams {
 		if c.enqueueLocked(errFrame(f.StreamID, CodeLimit)) && !end {
 			c.addTombLocked(f.StreamID) // its body may already be in flight
 		}
@@ -544,6 +545,7 @@ func (c *Conn) onHeadersLocked(f Frame) {
 	s.hdr, s.gotHdr, s.recvEnded = f.Body, true, end
 	s.resp = time.AfterFunc(c.lim.ResponseTimeout, func() { c.timeout(s) })
 	c.live++
+	c.running++
 	go c.serve(s)
 	c.broadcastLocked()
 }
@@ -685,6 +687,11 @@ func (c *Conn) timeout(s *Stream) {
 // serve runs the handler of one stream, then completes the response.
 func (c *Conn) serve(s *Stream) {
 	defer c.exit()
+	defer func() {
+		c.mu.Lock()
+		c.running-- // the slot is held until the handler is really done (R7-M1)
+		c.mu.Unlock()
+	}()
 	panicked := true
 	func() {
 		defer func() {

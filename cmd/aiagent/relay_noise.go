@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -25,5 +26,28 @@ func startRelay(ctx context.Context, app *fiber.App, store *world.Store, noise b
 		return err
 	}
 	store.OnDevicesRevoked = rt.DevicesRevoked
+	_, _ = store.Load() // the baseline device list, so a later external removal is seen as one
+	go watchState(ctx, store, stateWatchEvery)
 	return nil
+}
+
+// stateWatchEvery is how often the running service re-reads the switch file when the relay is on, so a
+// `aiagent rotate-token|enable|disable` run from the CLI (a different process, no hook of its own) ends the
+// relay devices it removed without waiting for the next HTTP request (R7-L1). Load is a stat unless the file
+// changed.
+var stateWatchEvery = 2 * time.Second
+
+// watchState calls store.Load every `every` until ctx is done. Load tells OnDevicesRevoked about devices that
+// another process removed.
+func watchState(ctx context.Context, store *world.Store, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			_, _ = store.Load()
+		}
+	}
 }

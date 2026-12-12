@@ -16,6 +16,10 @@ const appTimeout = 30 * time.Second
 // allowed-hosts check. The client never chooses it.
 func FiberApp(app *fiber.App, host string) AppFunc {
 	return func(ctx context.Context, r Request) (Response, error) {
+		// app.Test ignores ctx once it runs: a request canceled before it starts must not start (R7-M1).
+		if err := ctx.Err(); err != nil {
+			return Response{}, err
+		}
 		hr, err := http.NewRequestWithContext(ctx, r.Method, "http://"+host+r.Path, nil)
 		if err != nil {
 			return Response{}, err
