@@ -76,9 +76,15 @@ const (
 	sentUnknownAfter = 30 * time.Minute
 	// sentUnknownRecheck is how often unknown messages are read for a turn.
 	sentUnknownRecheck = time.Minute
+	// sentUnknownYoung: an unknown message this fresh is read on every tick.
+	sentUnknownYoung = 10 * time.Minute
 )
 
 var sentMu sync.Mutex
+
+// sentTurnWidths: how many recent turns are read, widened only while the
+// oldest one read is still newer than the message looked for.
+var sentTurnWidths = []int{sentTranscriptTurns, 400, 4000}
 
 // sentIDRE is a message id as it appears in a route: an outbox id (q…) for
 // a message that was queued, m… for one typed in at once.
@@ -449,7 +455,7 @@ func advanceTyped(r *sentRecord, v transcriptView, taken map[time.Time]bool, now
 		r.Status, r.StatusAt, r.StartedTurn = SentStarted, now, &at
 		return true
 	}
-	if r.Status == SentSending && v.path != "" && queuedInCLI(v.path, v.runtime, want, *r.TypedAt) {
+	if (r.Status == SentSending || r.Status == SentUnknown) && v.path != "" && queuedInCLI(v.path, v.runtime, want, *r.TypedAt) {
 		r.Status, r.StatusAt = SentDelivered, now
 		return true
 	}
@@ -469,7 +475,9 @@ func (s *Service) RefreshSent(ctx context.Context, now time.Time) bool {
 	// due: an unknown one is read only every sentUnknownRecheck, until sentKeep
 	due := func(r sentRecord) bool {
 		if r.Status == SentUnknown {
-			return recheck && now.Sub(r.SentAt) <= sentKeep
+			// young: every tick (the agent usually takes it within minutes);
+			// older: once every sentUnknownRecheck; past sentKeep: never
+			return (recheck || now.Sub(r.StatusAt) < sentUnknownYoung) && now.Sub(r.SentAt) <= sentKeep
 		}
 		return !r.final()
 	}
@@ -490,6 +498,15 @@ func (s *Service) RefreshSent(ctx context.Context, now time.Time) bool {
 		p := p
 		pend[p.ID] = &p
 	}
+	// since: per session, how far back the oldest unfinished typed message reaches
+	since := map[string]time.Time{}
+	for _, r := range list {
+		if r.TypedAt != nil && due(r) {
+			if t := r.TypedAt.Add(-deliverySkew); since[r.SessionID].IsZero() || t.Before(since[r.SessionID]) {
+				since[r.SessionID] = t
+			}
+		}
+	}
 	views := map[string]*transcriptView{}
 	view := func(sid string) transcriptView {
 		if v, ok := views[sid]; ok {
@@ -502,7 +519,14 @@ func (s *Service) RefreshSent(ctx context.Context, now time.Time) bool {
 			return *v
 		}
 		v.path, v.runtime, v.resolved = d.Session.sourcePath, d.Session.RuntimeType, true
-		v.turns = transcriptMessages(v.path, v.runtime, sentTranscriptTurns)
+		// a busy agent writes many turns in a minute: widen until the oldest turn
+		// read is older than the oldest message waiting (or the file is read whole)
+		for _, n := range sentTurnWidths {
+			v.turns = transcriptMessages(v.path, v.runtime, n)
+			if len(v.turns) < n || !v.turns[0].At.After(since[sid]) {
+				break
+			}
+		}
 		return *v
 	}
 

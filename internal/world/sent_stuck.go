@@ -11,8 +11,12 @@
 //	the transcript shows it            started (advanceTyped, before this)
 //	the same text started a moment ago an identical entry made twice is the
 //	                                   same message: started, never typed again
-//	the pane is not at a prompt, or    unknown: it may have arrived; the sender
-//	cannot be read                     decides (Send again keeps the old entry)
+//	the pane is not at a prompt, is    unknown: it may have arrived; the sender
+//	cannot be read, or is mid-turn     decides (Send again keeps the old entry).
+//	                                   Never typed again: a busy agent may
+//	                                   already hold it. Unknown entries are
+//	                                   matched against the transcript again
+//	                                   (advanceTyped) until sentKeep (24 h).
 //	the text is still in the box       failed: it was never submitted
 //	at a prompt, box empty, typed      typed again once (the one case that is
 //	minutes ago, never retried         safe: nothing shows it went in)
@@ -27,6 +31,7 @@ import (
 	"log"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -45,6 +50,10 @@ const (
 	sentShadowMinRunes = 12
 )
 
+// unknownBusyWhy is what an unknown entry says; it is looked at again on the
+// next ticks and moves on by itself when the transcript shows the text.
+const unknownBusyWhy = "ยืนยันไม่ได้ว่าข้อความถึง agent: ตอนนี้ agent ไม่ได้อยู่ที่ prompt หรืออ่านหน้าจอไม่ได้ ข้อความอาจถึงแล้ว ดูใน session ก่อนส่งอีกครั้ง"
+
 func (s *Service) sendingTimeout() time.Duration {
 	if s.SentSendingTimeout > 0 {
 		return s.SentSendingTimeout
@@ -60,6 +69,7 @@ type paneView struct {
 	readable bool
 	atPrompt bool   // an input box is drawn and no question covers it
 	box      string // what the box holds, white space removed
+	busy     bool   // a turn is running ("esc to interrupt"): the box is drawn but the agent is not idle
 }
 
 func viewScreen(screen string, ok bool) paneView {
@@ -70,7 +80,7 @@ func viewScreen(screen string, ok bool) paneView {
 	if !known || paneOnDialog(screen, false) {
 		return paneView{readable: true}
 	}
-	return paneView{readable: true, atPrompt: true, box: box}
+	return paneView{readable: true, atPrompt: true, box: box, busy: strings.Contains(sgrRE.ReplaceAllString(screen, ""), "esc to interrupt")}
 }
 
 // stuckTyped settles a record that is still sending past the timeout. all is
@@ -98,9 +108,14 @@ func stuckTyped(r *sentRecord, v transcriptView, all []sentRecord, peek func() p
 	pv := peek()
 	switch {
 	case !pv.atPrompt:
-		return set(SentUnknown, "ยืนยันไม่ได้ว่าข้อความถึง agent: ตอนนี้ agent ไม่ได้อยู่ที่ prompt หรืออ่านหน้าจอไม่ได้ ข้อความอาจถึงแล้ว ดูใน session ก่อนส่งอีกครั้ง")
+		return set(SentUnknown, unknownBusyWhy)
 	case holdsMessage(pv.box, r.Text):
 		return set(SentFailed, "ข้อความค้างอยู่ในช่องพิมพ์ของ agent ยังไม่ได้ส่ง กดส่งอีกครั้ง (ระบบจะล้างช่องพิมพ์ให้ก่อน)")
+	case pv.busy:
+		// mid-turn Claude Code draws an empty box too; the text may be queued or
+		// already read. Typing it again would send it twice, so it stays unknown
+		// and the next ticks look for it in the transcript.
+		return set(SentUnknown, unknownBusyWhy)
 	case pv.box == "" && r.Retries == 0 && now.Sub(r.SentAt) < sentRetryWithin:
 		r.Retries++
 		t := now
