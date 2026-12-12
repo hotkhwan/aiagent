@@ -57,6 +57,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/hotkhwan/aiagent/internal/apijob"
 	"html"
 	"io/fs"
 	"os"
@@ -208,6 +209,11 @@ type Service struct {
 	// recs are the task and evidence records (task_records.go), opened on first use
 	recs     *recordStore
 	recsOnce sync.Once
+
+	// the API-key research jobs (apijobs_http.go); apiExec is a test seam
+	apiStore *apijob.Store
+	apiOnce  sync.Once
+	apiExec  apijob.ExecFunc
 
 	// cmds is the command ledger the Dashboard reads (command_ledger.go)
 	cmds     *commandLedger
@@ -633,6 +639,7 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Post("/sessions/:id/message", s.handleSessionMessage)
 	s.mountTasks(api)
 	s.mountTaskRecords(api)
+	s.mountAPIJobs(api)
 	s.mountPM(api)
 	api.Post("/sessions/:id/model", s.handleSessionModel)
 	api.Post("/sessions/:id/answer", s.handleSessionAnswer)
