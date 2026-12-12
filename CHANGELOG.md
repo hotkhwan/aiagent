@@ -5,6 +5,7 @@ GitHub Releases retains binary archives for only the **5 most recent versions** 
 
 ## Unreleased
 
+- test: the key-shaped constants in the API key tests are plainly fake values, so a secret scanner has nothing to flag
 - fix(web): the API key card shows a saved, removed or switched key at once, without a page reload
 
 ## v1.32.18 (2026-12-12)
