@@ -872,6 +872,13 @@ func TestOpenAndCancelManyTimesDoesNotLeak(t *testing.T) {
 			t.Fatal(err)
 		}
 		st.Cancel()
+		// A canceled stream's slot comes back when its handler returns (R7-M1), and that is a goroutine
+		// that may be scheduled late on a loaded machine: wait for it, or the 9th quick re-open is E_LIMIT.
+		waitFor(t, "the handler of the canceled stream to return", func() bool {
+			server.mu.Lock()
+			defer server.mu.Unlock()
+			return server.running == 0
+		})
 	}
 	for _, c := range []*Conn{client, server} {
 		waitFor(t, "no streams, no tombstones beyond the cap", func() bool {

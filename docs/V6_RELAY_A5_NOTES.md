@@ -46,6 +46,12 @@ before the fix. The relay is still not wired for real data (gate G1; `--relay-no
   context error before calling the app when the context is already canceled. Tests:
   `TestR7CanceledStreamHandlerStillCountsAgainstLimit`, `TestR7SlotFreedWhenHandlerReturns`
   (`internal/relaymux/runslot_test.go`), `TestR7FiberAppSkipsCanceledContext`.
+  Semantics (follow-up): a canceled stream's slot comes back when its handler returns, not at CANCEL. A client
+  that cancels and re-opens faster than the handlers wind down gets `E_LIMIT` once 8 handlers are still running,
+  even with one stream open; it retries after the refusal. No grace period (it would reopen the hole). The
+  existing `TestOpenAndCancelManyTimesDoesNotLeak` assumed an instant slot and failed 100 of 100 runs under CPU
+  load (`-cpu 1`, 10 busy processes) with `E_LIMIT`; it now waits for the handler to return, and
+  `TestR7QuickCancelReopenIsRefusedWhileHandlersLinger` pins the behavior.
   Not fixed: a handler that is already inside `app.Test` still runs to its own end (a goroutine cannot be killed);
   the bound is now 8 per session, not unbounded.
 - **M2, no handshake or idle deadline (fixed on the Go side).** `relayclient.Client` has `HandshakeTimeout`
