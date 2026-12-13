@@ -2095,6 +2095,9 @@ dialog.screenPop.devicesDlg { width: min(460px, calc(100vw - 32px)); max-width: 
 /* the task records' rows on the Dashboard */
 .briefRow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 6px 0 }
 .briefRow .note { flex-basis: 100% }
+/* the sub-agent cap row: the select keeps its width, the custom id wraps under it */
+.policy label.capRow { flex-wrap: wrap }
+.capRow select { min-width: 110px }
 .polRow input[type="text"] { flex: 1; min-width: 140px; background: var(--sky); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; color: inherit; font: inherit }
 
 /* v1.29.0: who opened a session, the list filtered by it, rules and requests */

@@ -377,7 +377,7 @@ func (c *Collector) wakeInBackground(ctx context.Context, ss *Session, dir strin
 	c.trustFolder(dir)
 	cctx, cancel := context.WithTimeout(ctx, wakeTimeout)
 	defer cancel()
-	out, status, err := c.runInTmux(cctx, wakeName(shortID(ss.SessionID)), dir, c.claudeArgv(c.ClaudeBin(), append(c.agentMCPArgs("claude"), "--bg", "--resume", ss.SessionID)...)...)
+	out, status, err := c.runInTmuxEnv(cctx, wakeName(shortID(ss.SessionID)), dir, c.subagentTmuxArgs(), c.claudeArgv(c.ClaudeBin(), append(c.agentMCPArgs("claude"), "--bg", "--resume", ss.SessionID)...)...)
 	if err != nil || status != 0 {
 		why := paneReason(out)
 		switch {
@@ -451,6 +451,11 @@ func wakeName(short string) string { return "aiagent-wake-" + short }
 // remain-on-exit is set in the same tmux call as the start: a CLI that fails
 // at once would otherwise take its pane, and its words, with it.
 func (c *Collector) runInTmux(ctx context.Context, name, dir string, argv ...string) (string, int, error) {
+	return c.runInTmuxEnv(ctx, name, dir, nil, argv...)
+}
+
+// runInTmuxEnv is runInTmux with tmux -e arguments for the new session.
+func (c *Collector) runInTmuxEnv(ctx context.Context, name, dir string, tmuxEnv []string, argv ...string) (string, int, error) {
 	target := "=" + name + ":"
 	cleanup := context.WithoutCancel(ctx)
 	_, _ = c.tmux(cleanup, "kill-session", "-t", "="+name)
@@ -459,6 +464,7 @@ func (c *Collector) runInTmux(ctx context.Context, name, dir string, argv ...str
 	if dir != "" {
 		start = append(start, "-c", dir)
 	}
+	start = append(start, tmuxEnv...)
 	start = append(start, argv...)
 	start = append(start, ";", "set-option", "-w", "-t", target, "remain-on-exit", "on")
 	if out, err := c.tmux(ctx, start...); err != nil {

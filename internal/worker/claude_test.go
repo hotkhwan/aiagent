@@ -108,6 +108,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
 	out, err := Claude{
 		Bin:     bin,
 		Sandbox: sandbox.Policy{Writable: []string{dir, work}},
+		Extra:   []string{"CLAUDE_CODE_SUBAGENT_MODEL=sonnet", "CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1"},
 	}.Run(context.Background(), work, "ทำ task นี้", func(e Event) { events = append(events, e) })
 	if err != nil {
 		t.Fatal(err)
@@ -129,6 +130,9 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
 	env, _ := os.ReadFile(filepath.Join(dir, "env"))
 	if strings.Contains(string(env), "GITHUB_TOKEN") {
 		t.Fatal("the worker environment carried GITHUB_TOKEN")
+	}
+	if !strings.Contains(string(env), "CLAUDE_CODE_SUBAGENT_MODEL=sonnet\n") || !strings.Contains(string(env), "CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1\n") {
+		t.Fatalf("the worker environment lacks the sub-agent model:\n%s", env)
 	}
 }
 

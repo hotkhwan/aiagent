@@ -34,6 +34,8 @@ type Headless struct {
 	Home string
 	// Bin is the claude CLI. Empty means "claude" on PATH.
 	Bin string
+	// SubagentEnv is the sub-agent model environment of the policy (subagentEnv).
+	SubagentEnv func() []string
 
 	mu   sync.Mutex
 	runs map[string]*headlessRun
@@ -95,7 +97,11 @@ func (h *Headless) Start(ctx context.Context, a taskstore.Attempt, base, prompt 
 	go func() {
 		defer close(run.done)
 		defer os.RemoveAll(tmp)
-		out, err := worker.Claude{Bin: bin, Sandbox: policy, TmpDir: tmp}.Run(context.Background(), wt, prompt, nil)
+		extra := subagentEnv(ModelTiers{})
+		if h.SubagentEnv != nil {
+			extra = h.SubagentEnv()
+		}
+		out, err := worker.Claude{Bin: bin, Sandbox: policy, TmpDir: tmp, Extra: extra}.Run(context.Background(), wt, prompt, nil)
 		run.outcome = h.finish(a.ID, wt, base, out, err)
 	}()
 	return nil

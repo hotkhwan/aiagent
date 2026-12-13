@@ -126,6 +126,9 @@ type Claude struct {
 	TmpDir string
 	// Parent is the environment to filter. Nil means this process's.
 	Parent []string
+	// Extra is added to the filtered environment (NAME=value), after it:
+	// the sub-agent model the operator's policy sets.
+	Extra []string
 }
 
 // Run executes one attempt in dir with prompt on stdin, inside the sandbox.
@@ -157,7 +160,7 @@ func (c Claude) Run(ctx context.Context, dir, prompt string, onEvent func(Event)
 	return Run(ctx, Process{
 		Argv:    argv,
 		Dir:     dir,
-		Env:     workerEnv(parent, c.TmpDir),
+		Env:     append(workerEnv(parent, c.TmpDir), c.Extra...),
 		Stdin:   prompt,
 		OnEvent: onEvent,
 	})

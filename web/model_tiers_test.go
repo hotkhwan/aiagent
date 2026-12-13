@@ -39,3 +39,22 @@ func TestTheAdminSetsTheTiersInThePolicyBox(t *testing.T) {
 		}
 	}
 }
+
+// Owner, 2026-12-13: the sub-agent cap is a select (Off / Sonnet / Haiku /
+// custom id) in the tiers area, posted with the tiers, in every language.
+func TestTheAdminSetsTheSubagentCapNextToTheTiers(t *testing.T) {
+	box := jsFunc(t, readWebFile(t, "app.js"), "policyBox")
+	for _, want := range []string{"claudeSubagentCap", "capSel", "capCustom", "tr('ไม่ใช้เพดาน')", "tr('กำหนดเอง')", "value: 'sonnet'", "value: 'haiku'"} {
+		if !strings.Contains(box, want) {
+			t.Errorf("policyBox lacks %s", want)
+		}
+	}
+	for _, f := range []string{"i18n.js", "i18n_ja.js", "i18n_ru.js", "i18n_zh.js"} {
+		dict := readWebFile(t, f)
+		for _, key := range []string{"'ไม่ใช้เพดาน'", "'กำหนดเอง'", "'เพดาน model ของ sub-agent (Claude) →'"} {
+			if strings.Count(dict, key+":") != 1 {
+				t.Errorf("%s must have %s exactly once", f, key)
+			}
+		}
+	}
+}

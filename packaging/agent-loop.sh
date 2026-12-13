@@ -196,16 +196,36 @@ model() {
 	(LC_ALL=C; [[ "$m" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]]) || m=claude-haiku-5-5
 	printf %s "$m"
 }
-# The small tier is the default model of every sub-agent this room's Claude
-# starts (CLAUDE_CODE_SUBAGENT_MODEL, Claude Code 2.1.x). Read at each start,
-# like model(). A call that names a model (`model:` on the Agent tool) still
-# wins; CLAUDE_CODE_SUBAGENT_MODEL_FORCE is not set, on purpose.
-subagent_model() {
+# subagent:begin
+# Sub-agent model of every sub-agent this room's Claude starts
+# (CLAUDE_CODE_SUBAGENT_MODEL, Claude Code 2.1.x). Read at each start, like
+# model(). Cap off (the file empty or missing): the small tier is the default
+# and CLAUDE_CODE_SUBAGENT_MODEL_FORCE is not set, on purpose, so a call that
+# names a model (`model:` on the Agent tool) still wins. Cap on (the admin's
+# sub-agent cap, /run/aiagent-room/subagent-cap): the cap is the model and
+# FORCE=1, so every sub-agent runs exactly the cap. A file that does not hold
+# a model id is read as off; its text is only matched, never run.
+sa_model_file=${AIAGENT_SUBAGENT_MODEL_FILE:-/run/aiagent-room/subagent-model}
+sa_cap_file=${AIAGENT_SUBAGENT_CAP_FILE:-/run/aiagent-room/subagent-cap}
+subagent_id() {
 	local m
-	m=$(head -c 64 /run/aiagent-room/subagent-model 2>/dev/null)
-	(LC_ALL=C; [[ "$m" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]]) || m=claude-haiku-5-5
+	m=$(head -c 64 "$1" 2>/dev/null)
+	# LC_ALL=C in the subshell: under a UTF-8 locale [a-z] can match other letters
+	(LC_ALL=C; [[ "$m" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]]) || m=
 	printf %s "$m"
 }
+subagent_env() {
+	local cap m
+	cap=$(subagent_id "$sa_cap_file")
+	if [ -n "$cap" ]; then
+		export CLAUDE_CODE_SUBAGENT_MODEL=$cap CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1
+		return 0
+	fi
+	m=$(subagent_id "$sa_model_file")
+	export CLAUDE_CODE_SUBAGENT_MODEL=${m:-claude-haiku-5-5}
+	unset CLAUDE_CODE_SUBAGENT_MODEL_FORCE
+}
+# subagent:end
 signed_in() { claude auth status >/dev/null 2>&1; }
 
 # settle: once the CLI is up, put it where a room must be. The CLI does not
@@ -251,7 +271,7 @@ boxtext() {
 }
 while :; do
 	claude_env
-	export CLAUDE_CODE_SUBAGENT_MODEL=$(subagent_model)
+	subagent_env
 	room_rules
 	rs=$(rules_state)
 	watch_rules "$rs" $$ </dev/null >/dev/null 2>&1 &

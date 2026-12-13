@@ -278,7 +278,7 @@ admin's own session.
 | Skills index, root | native | none from aiagent | none from aiagent |
 | Agents (subagent definitions `finder`, `runner`) | `~/.claude/agents`, shared to rooms | none: Codex has no shipped definitions | none |
 | Model tiers | mid is the default; top and small seeded | mid seeded; top and small set by the admin | mid seeded; top and small set by the admin |
-| Subagent default model | small tier through `CLAUDE_CODE_SUBAGENT_MODEL`, set at each room start | not set: the brief names it (section 6) | not set: the brief names it |
+| Subagent default model | small tier through `CLAUDE_CODE_SUBAGENT_MODEL`, set at each start of every Claude session aiagent starts (rooms, shared mode, admin, resume), not forced; with the admin's sub-agent cap on, the cap with `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` (every subagent runs exactly the cap: a ceiling and a floor), applied when a session (re)starts | not set: the brief names it (section 6) | not set: the brief names it |
 | Memory | shared notes marked `share: rooms` are indexed in the shared text; the CLI's own memory stays its own | the same index, inside the shared text | the same index, inside GEMINI.md |
 | Hooks | added in v1.31.0 by the hooks work (`packaging/hooks`); see its docs | see the hooks docs | see the hooks docs |
 
