@@ -20,8 +20,10 @@ import (
 //	go test -tags browser -run TestListFoldsSubAgentsInBrowser ./internal/world/ -count=1
 func TestListFoldsSubAgentsInBrowser(t *testing.T) {
 	e := newEnv(t)
-	e.now = time.Now()
-	copyFoldFixtures(t, e.home, e.now.Add(-time.Hour))
+	// pinned to the fixtures (last line 2026-12-06 02:10), not the wall clock:
+	// the age filter is relative to e.now, so a real clock ages them out
+	e.now = time.Date(2026, 12, 6, 3, 0, 0, 0, time.UTC)
+	copyFoldFixtures(t, e.home, e.now.Add(-10*time.Minute))
 	fakeProc(t, e.proc, "8001", "81")
 	writeFile(t, filepath.Join(e.home, ".claude", "sessions", "8001.json"),
 		`{"pid":8001,"sessionId":"`+foldParent+`","name":"lead","cwd":"/home/dev/proj","procStart":"81","kind":"interactive","entrypoint":"cli","status":"idle"}`)
