@@ -1391,6 +1391,7 @@ var EN = {
   'พิมพ์ข้อความเข้า agent ไม่สำเร็จ': 'could not type into the agent',
   'พิมพ์ข้อความแล้วแต่ agent ยังไม่รับ — ข้อความอาจค้างในช่องพิมพ์ของ agent ลองกดส่งข้อความเดิมอีกครั้ง': 'typed, but the agent has not taken it — the text may still be in its input box; send the same message again',
   'ข้อความในช่องพิมพ์ของ agent ไม่ครบหรือไม่ตรงกับที่ส่ง จึงลบออกและยังไม่ได้ส่ง ลองส่งข้อความเดิมอีกครั้ง': 'the text in the agent\'s input box was incomplete or did not match what was sent, so it was cleared and not sent; send the same message again',
+  'agent ยังไม่แสดงข้อความที่ส่งไป อาจกำลังทำงานหนักหรือตอบช้า ข้อความอาจยังมาถึงทีหลัง ให้ดูใน session ว่าข้อความมาแล้วหรือยังก่อนส่งซ้ำ': 'the agent has not shown the message yet; it may be busy or slow, and the message may still arrive later; check the session before sending it again',
   'เมนูคำสั่ง (/) ของ agent แสดงอยู่และยืนยันไม่ได้ว่าช่องพิมพ์เป็นคำสั่งที่ส่ง จึงลบออกและยังไม่ได้ส่ง ลองส่งคำสั่งเดิมอีกครั้ง': 'the agent\'s command menu (/) is open and it could not be confirmed that the input box holds the command that was sent, so it was cleared and not sent; send the same command again',
   'เมนูคำสั่ง (/) ของ agent จะรันคำสั่งอื่นแทนที่พิมพ์ (เช่น /do จะกลายเป็น /done) จึงลบออกและยังไม่ได้ส่ง ส่งชื่อคำสั่งให้เต็มอีกครั้ง': 'the agent\'s command menu (/) would run a different command than the one typed (for example /do would become /done), so it was cleared and not sent; send the full command name again',
   'พิมพ์เข้าเทอร์มินัลไม่สำเร็จ': 'send failed',

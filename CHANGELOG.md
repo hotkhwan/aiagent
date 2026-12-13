@@ -5,6 +5,7 @@ GitHub Releases retains binary archives for only the **5 most recent versions** 
 
 ## Unreleased
 
+- fix(submit): a web send to a long, busy Claude Code session no longer ends with "the text in the agent's input box was incomplete" (AIAGENT_NOT_SUBMITTED, cleared) when the box held the message twice (server Go and web strings only; no app, pairing, login, paywall or version change; the owner must deploy the service). The paste of a busy session can land after the 5 s wait; the retry then typed the message again. Now the wait is stretched up to 20 s while the screen is still changing; a pane whose paste was given up on is waited for (up to 25 s) before the same pane is typed into again; a box that holds the message two or more times is emptied (read back), checked quiet and the message typed once, never sent twice and no longer refused; and the give-up message (th/en/ja/ru/zh) says the text may still arrive and to look in the session before sending again (agcmd exit code 6). Every submit leaves one journal line with lengths, a short hash, pane size and box rows (never the text). Managed sessions opened with no terminal are created 200x50, not 80x24. The "[Image #N]" chip refusal is unchanged. The root cause is the late paste plus retry as read from the log and the fake tmux; it is not yet proven on the real session.
 - chore(release): `packaging/release.sh` refuses to publish from a checkout that carries a `PRIVATE_BUILD` marker file, so a tree with unpublished code can never be tagged and released to the public repository
 
 ## v1.32.20 (2026-12-13)

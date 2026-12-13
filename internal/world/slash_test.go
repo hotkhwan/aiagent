@@ -107,7 +107,8 @@ func TestSubmitSlashCommands(t *testing.T) {
 		{"/done over `claude attach`", "claude-2.1.325-attach-done-popup", "/done", 1, 0, ""},
 		{"a command with arguments has no menu", "claude-2.1.325-model-args", "/model opus", 1, 0, ""},
 		{"/do would run /done: refused", "claude-2.1.325-do-ambiguous", "/do", 0, 1, slashAmbiguous},
-		{"/done typed twice: refused", "synthetic-done-twice", "/done", 0, 1, slashUnconfirmed},
+		// "/done/done" is now repaired (emptied, typed once): see
+		// TestSubmitRepairsAMessageThatArrivedTwice; this fixture cannot be emptied
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p := &slashPane{t: t, fixture: c.fixture}

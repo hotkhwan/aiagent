@@ -3,6 +3,7 @@ package world
 import (
 	"context"
 	"errors"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,9 +41,25 @@ type fakeBox struct {
 	pendingFull string
 	clears      int
 	clearsLost  bool // C-u does nothing, as in a box that cannot be cleared
+	// a busy session takes pastes late: every paste waits in queue and they
+	// all land together at lateAt, in order, as stdin is read again
+	lateAt time.Duration
+	queue  []string
+	busy   bool // the status line changes every moment, as a spinner does
+	narrow int  // the box wraps at this many runes a row (a small detached pane)
+	pane   string
 }
 
+// fakeEpoch is the date the fake clock counts from.
+var fakeEpoch = time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+
 func (f *fakeBox) draw() string {
+	if len(f.queue) > 0 && f.now >= f.lateAt {
+		for _, q := range f.queue {
+			f.box, f.full = f.box+q, f.full+q
+		}
+		f.queue = nil
+	}
 	if f.pending != "" && f.now >= f.showAt {
 		f.box, f.pending = f.box+f.pending, ""
 		f.full, f.pendingFull = f.full+f.pendingFull, ""
@@ -60,14 +77,41 @@ func (f *fakeBox) draw() string {
 		return " ▐▛███▛█   Claude Code"
 	}
 	in := f.box
+	if f.narrow > 0 {
+		in = wrapRunes(in, f.narrow)
+	}
 	if in == "" && f.suggestion != "" {
 		in = "\x1b[7mT\x1b[0m\x1b[2m" + f.suggestion + "\x1b[0m"
 	}
-	return "❯ an earlier message\n● ok\n" + boxRule + "\n\x1b[39m❯\u00a0" + in + "\n" + boxRule + "\n  ⏵⏵ auto mode on"
+	return "❯ an earlier message\n● ok\n" + boxRule + "\n\x1b[39m❯\u00a0" + in + "\n" + boxRule + "\n  ⏵⏵ auto mode on" + f.spinner()
+}
+
+func (f *fakeBox) spinner() string {
+	if f.busy {
+		return " · thinking " + f.now.String()
+	}
+	return ""
+}
+
+// wrapRunes breaks s into rows of n runes, the continuation rows indented two
+// columns as Claude Code draws them.
+func wrapRunes(s string, n int) string {
+	r := []rune(s)
+	var out []string
+	for len(r) > n {
+		out = append(out, string(r[:n]))
+		r = r[n:]
+	}
+	out = append(out, string(r))
+	return strings.Join(out, "\n  ")
 }
 
 func (f *fakeBox) typer() Typer {
-	return Typer{Pane: "%1", Sleep: func(d time.Duration) { f.now += d },
+	pane := f.pane
+	if pane == "" {
+		pane = "%1"
+	}
+	return Typer{Pane: pane, PaneSize: func() string { return "80x24" }, Now: func() time.Time { return fakeEpoch.Add(f.now) }, Sleep: func(d time.Duration) { f.now += d },
 		Tmux: func(args ...string) (string, error) {
 			if args[0] == "capture-pane" {
 				return f.draw(), nil
@@ -99,6 +143,10 @@ func (f *fakeBox) typer() Typer {
 				f.dropEnters++ // typed into a CLI not reading yet
 			}
 			f.typed = append(f.typed, s)
+			if f.lateAt > 0 {
+				f.queue = append(f.queue, s)
+				return nil
+			}
 			f.pending, f.showAt = s, f.now+f.slow
 			switch r := []rune(s); {
 			case f.keepTail > 0 && len(r) > f.keepTail:
@@ -471,5 +519,108 @@ func TestBoxDiff(t *testing.T) {
 	got := boxDiff("ก ข ค sk-ant-api03-"+strings.Repeat("a", 90), "ก ข ค ง"+strings.Repeat("x", 500))
 	if !strings.Contains(got, "first difference at 3") || strings.Contains(got, "aaaaaaaaaaaaaaaaaaaaaaaa") || len([]rune(got)) > 260 {
 		t.Errorf("boxDiff = %s", got)
+	}
+}
+
+// A long, busy session takes the paste late (log of 2026-12-13: the box held
+// the message twice, 354 runes against 177). The first send gives up, and the
+// retry used to find the box still empty and type the message again; the
+// first paste then landed, with the second right behind it.
+func TestSubmitDoesNotTypeAgainWhileALatePasteIsOnItsWay(t *testing.T) {
+	const msg = "ทำต่อ ดูหน้าต่างไทยจริงๆ อยากส่งตัวนี้ไปโดยใช้ ai"
+	f := &fakeBox{lateAt: 7 * time.Second, pane: "=late-paste:"}
+	var ns *ErrNotSubmitted
+	if err := f.typer().Submit(msg); !errors.As(err, &ns) || !ns.MayArrive || ns.Cleared {
+		t.Fatalf("first send: err = %v, want ErrNotSubmitted with MayArrive", err)
+	}
+	if err := f.typer().Submit(msg); err != nil {
+		t.Fatalf("second send: %v (the box read %q)", err, f.box)
+	}
+	if len(f.typed) != 1 || len(f.sent) != 1 || f.sent[0] != msg {
+		t.Fatalf("typed %d times, the agent received %q; want the message typed once and received once", len(f.typed), f.sent)
+	}
+}
+
+// With no memory of a first try (another process, such as agcmd, typed it),
+// a box that holds the message twice is emptied and the message typed once,
+// never sent twice and never refused.
+func TestSubmitRepairsAMessageThatArrivedTwice(t *testing.T) {
+	for _, msg := range []string{"ทำต่อ", "/done", strings.Repeat("ขอให้ตรวจหน้าต่างไทยจริงๆ ", 7)} {
+		f := &fakeBox{lateAt: 3 * time.Second, queue: []string{msg}, pane: "=double" + strconv.Itoa(len(msg)) + ":"}
+		if err := f.typer().Submit(msg); err != nil {
+			t.Fatalf("%q: err = %v (the box read %q)", msg, err, f.box)
+		}
+		if len(f.sent) != 1 || f.sent[0] != msg || f.clears == 0 {
+			t.Fatalf("%q: the agent received %q after %d clears, want the message once", msg, f.sent, f.clears)
+		}
+	}
+}
+
+// A busy session redraws all the time and may take longer than 5 s: the wait
+// goes on while the screen is still changing.
+func TestSubmitWaitsLongerWhileTheScreenKeepsChanging(t *testing.T) {
+	f := &fakeBox{slow: 12 * time.Second, busy: true, pane: "=busy:"}
+	if err := f.typer().Submit("hello"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.typed) != 1 || len(f.sent) != 1 || f.sent[0] != "hello" {
+		t.Fatalf("typed %d times, received %q", len(f.typed), f.sent)
+	}
+}
+
+// A small detached pane wraps a long Thai message over many rows (with
+// emoji and wide characters); the box is put back together without losing or
+// repeating a rune.
+func TestSubmitReadsALongMessageWrappedInANarrowPane(t *testing.T) {
+	msg := strings.Repeat("ขอให้ตรวจหน้าต่างไทยจริงๆ 日本語 🙂 ", 8) + "\nบรรทัดสอง ผู้ใช้"
+	for _, n := range []int{20, 33, 80} {
+		f := &fakeBox{narrow: n, pane: "=narrow" + strconv.Itoa(n) + ":"}
+		if err := f.typer().Submit(msg); err != nil {
+			t.Fatalf("width %d: %v", n, err)
+		}
+		if len(f.sent) != 1 || f.sent[0] != msg || len(f.typed) != 1 {
+			t.Fatalf("width %d: typed %d times, received %d messages", n, len(f.typed), len(f.sent))
+		}
+	}
+}
+
+func TestMismatchKind(t *testing.T) {
+	for box, want := range map[string]string{"ทำต่อทำต่อ": "doubled", "/done/done/done": "doubled", "[Image#14]ทำต่อ": "chip", "ทำ": "other"} {
+		text := "ทำต่อ"
+		if strings.HasPrefix(box, "/done") {
+			text = "/done"
+		}
+		if got := mismatchKind(box, text); got != want {
+			t.Errorf("mismatchKind(%q) = %s, want %s", box, got, want)
+		}
+	}
+}
+
+// Each Submit leaves one journal line: lengths and a hash, never the text.
+func TestSubmitWritesOneLineWithoutTheText(t *testing.T) {
+	var buf strings.Builder
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+	const msg = "ข้อความลับของผู้ใช้ secret-words"
+	f := &fakeBox{pane: "=journal:"}
+	if err := f.typer().Submit(msg); err != nil {
+		t.Fatal(err)
+	}
+	line := buf.String()
+	for _, want := range []string{"submit: pane==journal:", "text=", "sha=", "box_before=0", "typed=true", "pane_size=80x24", "box_rows_now=", "took=", "result=submitted"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("journal line lacks %q: %s", want, line)
+		}
+	}
+	if strings.Contains(line, "secret-words") || strings.Contains(line, "ข้อความลับ") {
+		t.Errorf("the journal line holds the message: %s", line)
+	}
+}
+
+func TestMayArriveRefusalDoesNotInviteAResend(t *testing.T) {
+	err := errNotSubmittedFor(&ErrNotSubmitted{MayArrive: true})
+	ae, ok := err.(*APIError)
+	if !ok || ae.Code != "AIAGENT_NOT_SUBMITTED" || strings.Contains(ae.Msg, "ลองกดส่ง") || !strings.Contains(ae.Msg, "ก่อนส่งซ้ำ") {
+		t.Fatalf("err = %#v", err)
 	}
 }

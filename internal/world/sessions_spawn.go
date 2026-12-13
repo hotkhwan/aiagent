@@ -431,7 +431,9 @@ func (c *Collector) createSession(ctx context.Context, req CreateSessionRequest)
 	}
 
 	tmuxName := managedTmuxPrefix + slug
-	tmuxArgs := []string{"new-session", "-d", "-s", tmuxName, "-n", "agent", "-c", workDir}
+	// A detached tmux window is 80x24 and wraps a long message over many rows;
+	// attaching a terminal resizes it, so give it a normal width from the start.
+	tmuxArgs := []string{"new-session", "-d", "-s", tmuxName, "-n", "agent", "-x", strconv.Itoa(managedCols), "-y", strconv.Itoa(managedRows), "-c", workDir}
 	if parentIDRE.MatchString(req.Parent) {
 		tmuxArgs = append(tmuxArgs, "-e", ParentSessionEnv+"="+req.Parent)
 	}
@@ -970,6 +972,7 @@ func (c *Collector) sendManaged(ctx context.Context, tmuxSession, message string
 		Type: func(s string) error {
 			return c.pasteToPane(ctx, pane, s)
 		},
+		PaneSize:  PaneSizeFrom(tmux, pane),
 		OnCleared: func(d string) { noteClearedDraft(ctx, d) },
 	}.Submit(message)
 	if err != nil {
@@ -1025,3 +1028,10 @@ func (c *Collector) stopManaged(ctx context.Context, tmuxSession string) error {
 	c.invalidate()
 	return err
 }
+
+// managedCols and managedRows: the size of a managed session opened with no
+// terminal attached (tmux would make it 80x24).
+const (
+	managedCols = 200
+	managedRows = 50
+)

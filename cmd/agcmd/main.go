@@ -101,6 +101,8 @@ func exitCode(err error) int {
 	var od *world.ErrOnDialog
 	var td *world.ErrTypedIntoDialog
 	switch {
+	case errors.As(err, &ns) && ns.MayArrive:
+		return world.ExitMayArrive
 	case errors.As(err, &ns):
 		return world.ExitNotSubmitted
 	case errors.As(err, &od):
@@ -220,11 +222,12 @@ func agentPane(w world.WorkspaceInfo) (target, running string, err error) {
 func send(target, running, text string) error {
 	agent := world.PaneAgent(context.Background(), world.ExecRunner{}, "/proc", running, 0)
 	return world.Typer{
-		Claude: agent == "claude",
-		Agy:    agent == "gemini",
-		Tmux:   tmux,
-		Sleep:  time.Sleep,
-		Pane:   target,
+		Claude:   agent == "claude",
+		Agy:      agent == "gemini",
+		Tmux:     tmux,
+		Sleep:    time.Sleep,
+		Pane:     target,
+		PaneSize: world.PaneSizeFrom(tmux, target),
 		Type: func(s string) error {
 			return paste(target, s)
 		},
