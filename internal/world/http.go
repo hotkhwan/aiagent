@@ -24,6 +24,7 @@
 //	POST /aiagent/api/sessions/:id/keys     token — {key: "Up"} one key on a menu the screen shows (keys.go)
 //	POST /aiagent/api/connect/pair     token — {origin} → one-time pairing code + QR for the phone app (pair.go)
 //	POST /aiagent/api/connect/pair/cancel token — ends one of the caller's pairing codes, by id (pair.go)
+//	POST /aiagent/api/connect/pair/confirm admin — {sas} the 6 digits a phone paired over the relay shows (pair_relay.go; absent unless --relay-noise)
 //	GET  /aiagent/api/connect/devices     token — paired phones in the caller's scope (devices.go)
 //	POST /aiagent/api/connect/devices/:id/revoke token — end one paired phone (devices.go)
 //	POST /aiagent/pair                 no token — {code} → the token, once, within 10 minutes (pair.go)
@@ -140,6 +141,8 @@ type Service struct {
 	// rootClaudeAt is when root's Claude was last made to refresh
 	// (keepRootClaude); guarded by ownAccountsMu.
 	rootClaudeAt time.Time
+	// RelayPairing is the relay's side of pairing over the relay (pair_relay.go); nil with the relay off.
+	RelayPairing RelayPairing
 	// AllowSharedUsers lets a user identity be made without --os-users
 	// (AIAGENT_ALLOW_SHARED_USERS=1, sharedmode.go); off by default.
 	AllowSharedUsers bool
@@ -589,6 +592,7 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Post("/push/devices", s.handlePushDeviceAdd)
 	api.Post("/connect/pair", s.handleConnectPair)
 	api.Post("/connect/pair/cancel", s.handleConnectPairCancel)
+	api.Post("/connect/pair/confirm", s.handlePairConfirm)
 	api.Get("/connect/devices", s.handleDeviceList)
 	api.Post("/connect/devices/:id/revoke", s.handleDeviceRevoke)
 	api.Post("/login-qr/:id/info", s.handleLoginQRInfo)

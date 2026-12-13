@@ -31,6 +31,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"regexp"
 	"strings"
@@ -216,6 +217,7 @@ func (s *Service) handleConnectPair(c fiber.Ctx) error {
 	if err != nil {
 		return s.fail(c, err)
 	}
+	s.offerRelay(ticket, expires)
 	img, err := qr.Encode(code, qr.M)
 	if err != nil {
 		return s.fail(c, err)
@@ -293,21 +295,35 @@ func (s *Service) handlePairRedeem(c fiber.Ctx) error {
 		_ = s.auditPair(ip, "denied")
 		return miss()
 	}
-	// a user's phone is a new user identity: refused in shared mode
-	if page.Role == RoleUser && s.sharedRefusesUsers() {
-		return s.fail(c, errSharedMode())
-	}
-	// on record before the token leaves: no audit line, no token
-	if err := s.auditPair(ip, "ok"); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(failEnv("AIAGENT_AUDIT_FAILED", "audit log unavailable — action not performed"))
-	}
 	// the phone gets a token of its own with the page's scope, never the
 	// page's token: a lost phone is then one revoke (devices.go)
-	_, phone, err := s.Store.AddDevice(page, DeviceInfo{Name: body.Name, Platform: body.Platform, Model: body.Model, PairedFrom: ip})
+	_, phone, err := s.mintPaired(page, DeviceInfo{Name: body.Name, Platform: body.Platform, Model: body.Model}, ip)
+	if errors.Is(err, errPairAudit) {
+		return c.Status(fiber.StatusInternalServerError).JSON(failEnv("AIAGENT_AUDIT_FAILED", "audit log unavailable — action not performed"))
+	}
 	if err != nil {
 		return s.fail(c, err)
 	}
 	return c.JSON(okEnv(fiber.Map{"token": phone}))
+}
+
+// errPairAudit is the audit log refusing a redeem's line: no line, no token.
+var errPairAudit = errors.New("world: pairing audit unavailable")
+
+// mintPaired is the one place a pairing ticket turns into a phone token, for the HTTP redeem and for the
+// relay (pair_relay.go): the page's scope, the shared-mode refusal, the audit line written before the token
+// exists, and AddDevice. from says where the redeem came from (a client address, or "relay").
+func (s *Service) mintPaired(page Identity, info DeviceInfo, from string) (DeviceToken, string, error) {
+	// a user's phone is a new user identity: refused in shared mode
+	if page.Role == RoleUser && s.sharedRefusesUsers() {
+		return DeviceToken{}, "", errSharedMode()
+	}
+	// on record before the token leaves: no audit line, no token
+	if err := s.auditPair(from, "ok"); err != nil {
+		return DeviceToken{}, "", errPairAudit
+	}
+	info.PairedFrom = from
+	return s.Store.AddDevice(page, info)
 }
 
 // auditPair records a redeem by where it came from, never the code or token.
@@ -357,6 +373,7 @@ func (s *Service) handleTokenPair(c fiber.Ctx) error {
 	if err != nil {
 		return s.fail(c, err)
 	}
+	s.offerRelay(ticket, expires)
 	img, err := qr.Encode(code, qr.M)
 	if err != nil {
 		return s.fail(c, err)
