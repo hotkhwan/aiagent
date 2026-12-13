@@ -32,7 +32,7 @@ device later: IK (no ticket) as before; token bound to its deviceHash (CheckToke
 |---|---|
 | `AcceptPairingWith` (caller-owned secret and expiry), `ConfirmBound` (mint only after SAS, persist before allow, unbind on store failure), `DropPending` (forget an unconfirmed device, never touch the allowlist) | `internal/relaycrypto/handshake.go` |
 | `world.RelayPairing` hook, `Service.TakePairTicket`, shared `mintPaired` (used by `handlePairRedeem` too), `POST /connect/pair/confirm` | `internal/world/pair.go`, `pair_relay.go`, `http.go` |
-| `PairGate` (offer, caps, state machine, confirm), `NoiseHandler.Pairing`, `Client.SetPairWindow` (`{"op":"pair","until":N}`, resent at reconnect while still in the future, clamped to 590 s) | `internal/relayclient/pairing.go`, `noisehandler.go`, `revoke.go`, `client.go` |
+| `PairGate` (offer, caps, state machine, confirm), `NoiseHandler.Pairing`, `Client.SetPairWindow` (`{"op":"pair","until":N}`, resent at reconnect while still in the future, clamped to 540 s) | `internal/relayclient/pairing.go`, `noisehandler.go`, `revoke.go`, `client.go` |
 | flag wiring: `StartNoise` builds the gate, `wirePairing` joins it to the world (nothing joined with the flag off) | `internal/relayclient/startnoise.go`, `cmd/aiagent/relay_noise.go`, `main.go` |
 
 Wire: PAIR_M1 is exactly 98 bytes (`01 01` + the 96-byte IK message with an empty payload), PAIR_M2 is `01 02` +
@@ -95,15 +95,16 @@ is not written; `TestConfirmBoundSASMismatchMintsNothing` would fail).
 - **The owner has about 5 minutes** after the device's confirm frame (the idle timeout), not the full 10-minute
   ticket life, unless the device sends something (it may not: any message while waiting closes the connection).
 - **Newest offer only.** The relay keeps one open ticket, the newest the world issued. An older, still valid
-  ticket can only be redeemed over HTTP. Cancelling a code does not close the Worker's pair window early (the
-  take then finds the ticket gone and the window closes at once); the window ends at the ticket's expiry or at
-  the next take.
+  ticket can only be redeemed over HTTP. An HTTP redeem or a cancel of the open ticket withdraws the offer and
+  closes the Worker's pair window (review fix M3a); otherwise it ends at the ticket's expiry or at the next take.
 - **The token frame is the only answer.** The pairing connection carries no mux; after the token the device
   closes it (idle timeout otherwise). If the frame cannot be sent, the device is taken off the allowlist and
   the minted world device stays in the device list for the owner to revoke.
-- **A revoke of the new world device between the mint and the store write** is not seen by the relay record
-  (it did not exist yet); the token is dead anyway, and the binding check refuses it, but the relay device
-  entry would stay until the next revoke. Window of a few milliseconds; not closed.
+- **A revoke of the new world device between the mint and the store write** is caught by a re-check of the world
+  token right after the store write (review fix M2): the device is taken off the allowlist, the relay is told, no
+  token frame is sent, and the owner's confirm answers 404. The earlier text here said the binding check would
+  refuse such a token; that was wrong: `CheckTokenBinding` compares hashes only and would have passed. A revoke
+  after the store write is seen by the revoke hook, since the record exists then.
 - Not run: the preview Worker, a phone, the browser or Flutter clients, the Worker's vitest suite (no Worker
   change), a flood of PAIR_M1 against the real Durable Object (R2), cost numbers, the Codex and agy review rounds.
 
@@ -125,3 +126,33 @@ is not written; `TestConfirmBoundSASMismatchMintsNothing` would fail).
 `internal/relayclient/pairing.go` (the whole state machine, about 300 lines), `internal/relaycrypto/handshake.go`
 (`acceptPairing`, `ConfirmBound`), `internal/world/pair_relay.go`, then the tests above. Review prompt 1 of the
 backlog (handshake misuse) and 3 (replay) apply directly; run them before G1.
+
+## Review findings and fixes
+
+AI-assisted review, not an independent cryptographic audit. agy neon (Gemini 4 Neon High) reviewed A3; a verifier
+confirmed each finding with a failing test. Severities are the verifier's, after downgrade (0 High, 1 Medium).
+Proof tests are in `internal/relayclient/review_a3_test.go` and `internal/world/review_a3_test.go`; each was red
+before its fix. No finding exposed a ticket or token or let an unconfirmed device be allowed.
+
+| Finding (severity) | Fix | Test |
+|---|---|---|
+| H1 (Medium): a close racing `begin` decremented `await` twice; `drop` read `state`/`deviceHash` unlocked | `pairConn.counted`, changed only under `g.mu` (`uncountLocked`): `fail`, `drop` and `serve` release at most once; `drop` reads state, hash and sum under `g.mu`; `begin` and `serve` re-check `g.conns[k]==pc` after `AcceptPairingWith` and `Complete` | `TestReview_H1_AwaitCounterUnderflowsWhenCloseRacesBegin`, `TestReview_H1_AwaitIsReleasedExactlyOnce`, `TestReview_H1_CloseDuringCompleteLeavesNothingBehind` (note: the recheck after `Complete` is not hit by a test; the check before it is) |
+| H2.1 (Low): `/connect/pair/confirm` was forwarded to a room with `X-Aiagent-As` | added to `localPath` (`osusers.go`) | `TestReview_H2_1_ConfirmWithAsHeaderIsForwardedToTheRoom` |
+| M1 (Low): after a failed token-frame send the revoke was not announced to the relay | `OnAllowChanged` after `RevokeDevice` | `TestReview_M1_SendFailureDoesNotNotifyTheRelayOfTheRevoke` |
+| M2 (Low): revoke between mint and store write left an allowed relay entry | re-check of the token after the store write (`PairTokenChecker`, `Service.PairedTokenValid`) | `TestReview_M2_RevokeBetweenMintAndStoreWriteLeavesAnAllowedDevice` |
+| M3a (Low): HTTP redeem or cancel left the Worker's window open | `RelayPairing.WithdrawPairTicket`; `pairState.cancel` reports whether it removed the ticket (a foreign cancel withdraws nothing) | `TestReview_M3_HTTPRedeemDoesNotCloseTheRelayWindow`, `TestReview_M3_CancelClosesTheRelayWindow`, `TestReview_M3_RedeemAndCancelWithdrawTheOffer` |
+| M3b, M3c (Low): window open/close could be reordered; the HTTP handler could wait on the socket write | `SetPairWindow` stores the value and wakes one writer goroutine per session (like `NotifyDevicesChanged`); the writer always sends the latest value | `TestReview_M3_SetPairWindowNeverBlocksAndTheLatestValueWins`, `TestSetPairWindow*` |
+| L3: the confirm route wrote no audit line | `aiagent.pairConfirm` line (who, ok or denied, never the digits) | `TestReview_L3_ConfirmIsAudited` |
+| L5: 590 s clamp left 10 s under the Worker's 600 s (`relay/src/proto.ts:177-178` drops a message whose `until` is over `now+600`) | Worker not edited; clamp is 540 s, a 60 s margin for clock skew; the window can end up to 60 s before the ticket | `TestReview_L5_PairWindowKeepsAMarginUnderTheWorkersLimit` (checks the constant only) |
+| L6: weak tests (message cap and unfinished cap were green with the code mutated) | 6th message through `PairGate.serve` (not `ServeGen`, whose close resets the count); 7 pending IK + 1 awaiting pairing | `TestReview_L6_SixthMessageIsRefusedByTheCap`, `TestReview_L6_SevenPendingPlusOneAwaitingIsTheCap`; mutating `admitMsg` or `awaiting()` now goes red |
+
+Fixed without a dedicated test, truthfully: **L2** (the 8 cap is now checked and the pairing registered under the same
+`g.mu`, so two pairings cannot both pass; the race against an IK handshake, which checks under `h.mu`, remains and
+is a small overshoot, untested), **L4** (the offer's secret bytes are cleared when replaced, expired, taken or
+failed, and the decoded buffer is cleared; the ticket string and the library's copy of the key are not, untested).
+Not changed: M4 (the `wirePairing` startup race, Info), M5, L1 (owner decisions below), H2.2 and H2.3 (documented).
+
+Owner decisions left exactly as they were: take at the first message (M5, a squatter can burn a ticket); admin
+only may confirm (H2.2: a room-admin token can confirm or burn the pending pairing; no escalation, the token scope
+comes from the ticket); the 5-minute idle after the device's proof; IK without an outer header while pairing uses
+`01 01` / `01 02` (L1). A user token can still replace the single relay offer (H2.3).

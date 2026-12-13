@@ -48,15 +48,18 @@ func (c *Client) CloseConn(id, gen uint32) {
 	s.dropConn(id, cs, true)
 }
 
-// maxPairWindow keeps the window we ask for under the Worker's own limit (10 minutes from its clock), so
-// a little clock difference never makes it refuse the message.
-const maxPairWindow = 590 * time.Second
+// maxPairWindow keeps the window we ask for under the Worker's own limit: relay/src/proto.ts refuses (drops)
+// a pair message whose `until` is more than 600 s ahead of the Worker's clock. 540 s leaves 60 s for a clock
+// that runs ahead on our side; with more skew than that the Worker ignores the message and the window stays
+// closed (the pairing then fails closed, never open). The window can end up to 60 s before the ticket does.
+const maxPairWindow = 540 * time.Second
 
 // SetPairWindow tells the relay that a pairing ticket is open until the given time (a zero time, or one in
 // the past, closes the window). While it is open the relay admits a device socket that is not on the allow
 // list; it closes when the server says so, when its expiry passes, and when this server's socket ends, so
-// the value is sent again at every reconnect while it is still in the future (docs/adr/0003). Safe from any
-// goroutine; never blocks.
+// the value is sent again at every reconnect while it is still in the future (docs/adr/0003). It only stores
+// the value and wakes the session's single window writer, which always sends the latest value: it never
+// blocks on the socket and an open can never overtake a later close. Safe from any goroutine.
 func (c *Client) SetPairWindow(until time.Time) {
 	c.defaults()
 	var u int64
@@ -70,9 +73,24 @@ func (c *Client) SetPairWindow(until time.Time) {
 		}
 	}
 	c.pairEnd.Store(u)
-	if s := c.cur.Load(); s != nil {
-		if err := s.sendPair(true); err != nil {
-			s.cancel()
+	select {
+	case c.pairWake <- struct{}{}:
+	default: // one wake-up already waits; the writer reads the latest value
+	}
+}
+
+// pairLoop is the only writer of the pair window after the first message of a session.
+func (s *session) pairLoop() {
+	defer s.wg.Done()
+	for {
+		select {
+		case <-s.c.pairWake:
+			if s.sendPair(true) != nil {
+				s.cancel()
+				return
+			}
+		case <-s.ctx.Done():
+			return
 		}
 	}
 }

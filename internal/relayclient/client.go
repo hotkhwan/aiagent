@@ -168,12 +168,13 @@ type Client struct {
 	// (default 5 min). Only for a Handler that implements HandshakeReporter (R7-M2).
 	ConnIdleTimeout time.Duration
 
-	once    sync.Once
-	wake    chan struct{}           // NotifyDevicesChanged, capacity 1
-	cur     atomic.Pointer[session] // the live relay session, if any
-	pairEnd atomic.Int64            // unix seconds the relay's pair window should stay open until, 0 closed (SetPairWindow)
-	hung    atomic.Int64            // Closed callbacks abandoned after the timeout
-	running atomic.Int32            // Closed callbacks running right now (bounded by maxHungCallbacks)
+	once     sync.Once
+	wake     chan struct{}           // NotifyDevicesChanged, capacity 1
+	pairWake chan struct{}           // SetPairWindow, capacity 1
+	cur      atomic.Pointer[session] // the live relay session, if any
+	pairEnd  atomic.Int64            // unix seconds the relay's pair window should stay open until, 0 closed (SetPairWindow)
+	hung     atomic.Int64            // Closed callbacks abandoned after the timeout
+	running  atomic.Int32            // Closed callbacks running right now (bounded by maxHungCallbacks)
 }
 
 func newLogger(w io.Writer) *log.Logger { return log.New(w, "relay: ", log.LstdFlags) }
@@ -204,6 +205,7 @@ func (c *Client) defaults() {
 			c.RetrySleep = sleepCtx
 		}
 		c.wake = make(chan struct{}, 1)
+		c.pairWake = make(chan struct{}, 1)
 		if c.HeartbeatSleep == nil {
 			c.HeartbeatSleep = sleepCtx
 		}
@@ -396,9 +398,15 @@ func (c *Client) session(ctx context.Context, u, key string) error {
 	if err := s.sendAllow(); err != nil {
 		return err
 	}
+	select { // a wake-up from before this session is covered by the send below
+	case <-c.pairWake:
+	default:
+	}
 	if err := s.sendPair(false); err != nil {
 		return err
 	}
+	s.wg.Add(1)
+	go s.pairLoop()
 	s.wg.Add(1)
 	go s.revokeLoop() // sends the pending denies right after the allow
 	s.wg.Add(1)

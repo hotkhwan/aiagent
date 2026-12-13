@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/hotkhwan/aiagent/internal/audit"
 )
 
 // RelayPairing is the relay's side of pairing, set by cmd/aiagent when --relay-noise is on. nil: the relay
@@ -32,6 +33,21 @@ type RelayPairing interface {
 	// ConfirmPairSAS is the owner typing the 6 digits the phone shows. It is one attempt; any failure is
 	// one error.
 	ConfirmPairSAS(sas string) error
+	// WithdrawPairTicket tells the relay that the ticket with this id (hex SHA-256 of the ticket, as pair.go
+	// names it) was redeemed over HTTP or cancelled, so the relay's pair window can close.
+	WithdrawPairTicket(id string)
+}
+
+func (s *Service) withdrawRelay(id string) {
+	if s.RelayPairing != nil {
+		s.RelayPairing.WithdrawPairTicket(id)
+	}
+}
+
+// PairedTokenValid says whether a device token minted for the relay still resolves to a device.
+func (s *Service) PairedTokenValid(token string) bool {
+	_, ok := s.Store.Identify(token)
+	return ok
 }
 
 func (s *Service) offerRelay(ticket string, expires time.Time) {
@@ -91,7 +107,16 @@ func (s *Service) handlePairConfirm(c fiber.Ctx) error {
 	if json.Unmarshal(c.Body(), &body) != nil || !pairSASRE.MatchString(body.SAS) {
 		return s.fail(c, ErrBadRequest(`expected {"sas": "<6 digits shown on the phone>"}`))
 	}
-	if err := s.RelayPairing.ConfirmPairSAS(body.SAS); err != nil {
+	err := s.RelayPairing.ConfirmPairSAS(body.SAS)
+	result := "ok"
+	if err != nil {
+		result = "denied"
+	}
+	// who tried to confirm and how it ended; never the digits (the mint writes its own line when it happens)
+	if s.Auditor != nil {
+		_ = s.Auditor.Write(audit.Record{Event: "result", RPC: "aiagent.pairConfirm", AdminSub: subject(c), Result: result})
+	}
+	if err != nil {
 		return pairInvalid(c)
 	}
 	return c.JSON(okEnv(fiber.Map{}))

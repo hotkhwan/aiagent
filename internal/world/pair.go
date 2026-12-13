@@ -128,12 +128,14 @@ func (p *pairState) dropOldest(match func(pairTicket) bool) {
 
 // cancel ends the code named id, only if token asked for it: a caller ends
 // its own dialog's code, never another browser's or another token's.
-func (p *pairState) cancel(token string, id [32]byte) {
+func (p *pairState) cancel(token string, id [32]byte) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if v, ok := p.tickets[id]; ok && subtle.ConstantTimeCompare([]byte(v.token), []byte(token)) == 1 {
 		delete(p.tickets, id)
+		return true
 	}
+	return false
 }
 
 // take removes the ticket and returns its token if it was still live. The
@@ -247,7 +249,9 @@ func (s *Service) handleConnectPairCancel(c fiber.Ctx) error {
 	if _, err := hex.Decode(id[:], []byte(body.ID)); err != nil {
 		return s.fail(c, ErrBadRequest(`expected {"id": "<the code's id>"}`))
 	}
-	s.pair.cancel(c.Get(TokenHeader), id)
+	if s.pair.cancel(c.Get(TokenHeader), id) {
+		s.withdrawRelay(body.ID)
+	}
 	return c.JSON(okEnv(fiber.Map{}))
 }
 
@@ -286,6 +290,10 @@ func (s *Service) handlePairRedeem(c fiber.Ctx) error {
 		return miss()
 	}
 	token, ok := s.pair.take(body.Code, now)
+	if ok {
+		sum := sha256.Sum256([]byte(body.Code))
+		s.withdrawRelay(hex.EncodeToString(sum[:])) // the ticket is spent here: the relay's window goes with it
+	}
 	var page Identity
 	if ok {
 		// a token revoked or reissued since the code was made opens nothing

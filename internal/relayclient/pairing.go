@@ -38,6 +38,11 @@ const (
 	maxUnfinished = 8
 )
 
+// PairTokenChecker is an optional extra of a PairBackend: it says whether a minted device token still exists.
+type PairTokenChecker interface {
+	PairedTokenValid(token string) bool
+}
+
 // PairBackend is the world's side of a pairing ticket. *world.Service implements it.
 type PairBackend interface {
 	// TakePairTicket consumes ticket once (the same step as the HTTP redeem). ok false: unknown, used,
@@ -78,6 +83,7 @@ type pairConn struct {
 	send       func([]byte) error
 	sum        [32]byte // hash of PAIR_M1, the replay-memory key
 	deviceHash string
+	counted    bool // true while this connection is in g.await; changed only under g.mu, so it is released once
 }
 
 // PairGate runs pairing over the relay for a NoiseHandler. Zero value plus Server and Backend is usable.
@@ -132,11 +138,38 @@ func (g *PairGate) OfferPairTicket(ticket string, expires time.Time) {
 	}
 	o := &pairOffer{expires: expires}
 	copy(o.secret[:], raw)
+	clear(raw)
 	g.mu.Lock()
+	if g.offer != nil {
+		clear(g.offer.secret[:])
+	}
 	g.offer = o
 	g.mu.Unlock()
 	if g.OnWindow != nil {
 		g.OnWindow(expires)
+	}
+}
+
+// WithdrawPairTicket drops the open offer if it is the ticket whose id (hex SHA-256 of the ticket string) is
+// given: the world calls it when that ticket was redeemed over HTTP or cancelled, so the relay's pair window
+// closes with it (world.RelayPairing).
+func (g *PairGate) WithdrawPairTicket(id string) {
+	g.mu.Lock()
+	o := g.offer
+	if o == nil {
+		g.mu.Unlock()
+		return
+	}
+	sum := sha256.Sum256([]byte(ticketOf(o.secret)))
+	if hex.EncodeToString(sum[:]) != id {
+		g.mu.Unlock()
+		return
+	}
+	clear(o.secret[:])
+	g.offer = nil
+	g.mu.Unlock()
+	if g.OnWindow != nil {
+		g.OnWindow(time.Time{})
 	}
 }
 
@@ -209,7 +242,11 @@ func (g *PairGate) serve(h *NoiseHandler, k connRef, payload []byte) (handled bo
 	}
 	g.mu.Lock()
 	st := pc.state
+	still := g.conns[k] == pc
 	g.mu.Unlock()
+	if !still {
+		return true, nil, errPairState // dropped while this message was on its way
+	}
 	if st != pairAwaitConfirm {
 		return true, nil, errPairState // while the owner decides the device says nothing
 	}
@@ -217,11 +254,25 @@ func (g *PairGate) serve(h *NoiseHandler, k connRef, payload []byte) (handled bo
 		return true, nil, err
 	}
 	g.mu.Lock()
+	if g.conns[k] != pc { // closed while Complete ran: Complete parked the device after drop looked, so forget it here
+		hash := pc.deviceHash
+		g.mu.Unlock()
+		g.Server.DropPending(hash)
+		return true, nil, errPairState
+	}
 	pc.state = pairAwaitSAS
+	g.uncountLocked(pc)
 	g.mu.Unlock()
-	g.await.Add(-1)
 	h.keepM1(pc.sum)
 	return true, nil, nil
+}
+
+// uncountLocked takes pc out of the awaiting count, once. g.mu is held.
+func (g *PairGate) uncountLocked(pc *pairConn) {
+	if pc.counted {
+		pc.counted = false
+		g.await.Add(-1)
+	}
 }
 
 // begin answers PAIR_M1: replay memory, the in-flight and unfinished caps, then the one atomic ticket take,
@@ -239,12 +290,14 @@ func (g *PairGate) begin(h *NoiseHandler, k connRef, frame []byte) ([]byte, erro
 		return nil, errPairReplay
 	}
 	release := func() { h.releaseM1(sum) }
+
+	g.mu.Lock()
+	// the cap is checked where the connection is registered, under g.mu, so two pairings cannot both pass it
 	if h.pendingCount()+g.awaiting() >= maxUnfinished {
+		g.mu.Unlock()
 		release()
 		return nil, errPairCap
 	}
-
-	g.mu.Lock()
 	for _, other := range g.conns {
 		if other.state != pairDone {
 			g.mu.Unlock()
@@ -254,19 +307,23 @@ func (g *PairGate) begin(h *NoiseHandler, k connRef, frame []byte) ([]byte, erro
 	}
 	o := g.offer
 	if o == nil || !g.now().Before(o.expires) {
+		if o != nil {
+			clear(o.secret[:])
+		}
 		g.offer = nil
 		g.mu.Unlock()
 		release()
 		return nil, errPairNoOffer
 	}
 	g.offer = nil // taken: win or lose, this ticket is not offered again
-	pc := &pairConn{state: pairAwaitConfirm, send: send, sum: sum}
+	defer clear(o.secret[:])
+	pc := &pairConn{state: pairAwaitConfirm, send: send, sum: sum, counted: true}
 	if g.conns == nil {
 		g.conns = map[connRef]*pairConn{}
 	}
 	g.conns[k] = pc // holds the in-flight slot from here
-	g.mu.Unlock()
 	g.await.Add(1)
+	g.mu.Unlock()
 	if g.OnWindow != nil {
 		g.OnWindow(time.Time{}) // the relay's window closes with the ticket
 	}
@@ -276,8 +333,8 @@ func (g *PairGate) begin(h *NoiseHandler, k connRef, frame []byte) ([]byte, erro
 		if g.conns[k] == pc {
 			delete(g.conns, k)
 		}
+		g.uncountLocked(pc)
 		g.mu.Unlock()
-		g.await.Add(-1)
 		release()
 		return nil, err
 	}
@@ -286,11 +343,15 @@ func (g *PairGate) begin(h *NoiseHandler, k connRef, frame []byte) ([]byte, erro
 		return fail(relaycrypto.ErrNoPairing)
 	}
 	msg2, sp, err := g.Server.AcceptPairingWith(frame[2:], o.secret[:], o.expires)
-	clear(o.secret[:])
 	if err != nil {
 		return fail(err)
 	}
 	g.mu.Lock()
+	if g.conns[k] != pc { // the connection ended while the ticket was being taken
+		g.mu.Unlock()
+		release()
+		return nil, errPairState
+	}
 	pc.sp, pc.mint, pc.deviceHash = sp, mint, sp.DeviceHash()
 	g.mu.Unlock()
 	return append([]byte{pairVer, pairTypeM2}, msg2...), nil
@@ -304,21 +365,22 @@ func (g *PairGate) drop(k connRef) {
 	h := g.h
 	delete(g.conns, k)
 	delete(g.msgs, k)
+	var st pairState
+	var hash string
+	var sum [32]byte
+	if pc != nil {
+		st, hash, sum = pc.state, pc.deviceHash, pc.sum
+		g.uncountLocked(pc)
+	}
 	g.mu.Unlock()
 	if pc == nil {
 		return
 	}
-	switch pc.state {
-	case pairAwaitConfirm:
-		g.await.Add(-1)
-		if h != nil {
-			h.releaseM1(pc.sum)
-		}
-		fallthrough
-	case pairAwaitSAS:
-		if pc.deviceHash != "" && g.Server != nil {
-			g.Server.DropPending(pc.deviceHash)
-		}
+	if st == pairAwaitConfirm && h != nil {
+		h.releaseM1(sum)
+	}
+	if (st == pairAwaitConfirm || st == pairAwaitSAS) && hash != "" && g.Server != nil {
+		g.Server.DropPending(hash)
 	}
 }
 
@@ -391,6 +453,18 @@ func (g *PairGate) ConfirmPairSAS(sas string) error {
 		return err
 	}
 	defer sess.Close() // the pairing session ends here; the device comes back with IK
+	// the world token may have been revoked between the mint and the store write (the revoke hook found no
+	// relay record then). The record exists now, so a revoke from here on is seen; this check covers the one before.
+	if tc, ok := g.Backend.(PairTokenChecker); ok && !tc.PairedTokenValid(token) {
+		g.logf("relay pairing: the token for device %.8s was revoked while it was being paired", pc.deviceHash)
+		_, _ = g.Server.RevokeDevice(pc.deviceHash)
+		finish()
+		g.closeConn(h, k)
+		if g.OnAllowChanged != nil {
+			g.OnAllowChanged()
+		}
+		return errPairState
+	}
 	if g.OnAllowChanged != nil {
 		g.OnAllowChanged()
 	}
@@ -408,6 +482,9 @@ func (g *PairGate) ConfirmPairSAS(sas string) error {
 		// the device never got its token: take it off the allowlist; the world's record stays visible to the owner
 		g.logf("relay pairing: the token for device %.8s could not be delivered: %v", pc.deviceHash, err)
 		_, _ = g.Server.RevokeDevice(pc.deviceHash)
+		if g.OnAllowChanged != nil {
+			g.OnAllowChanged() // the relay hears the removal now, not at the next wake-up
+		}
 		g.closeConn(h, k)
 		return err
 	}

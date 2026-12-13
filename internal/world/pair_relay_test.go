@@ -11,11 +11,12 @@ import (
 
 // fakeRelayPairing records what the world tells the relay and answers a confirm as told.
 type fakeRelayPairing struct {
-	mu       sync.Mutex
-	tickets  []string
-	expires  []time.Time
-	sasSeen  []string
-	confirms error
+	mu        sync.Mutex
+	tickets   []string
+	expires   []time.Time
+	sasSeen   []string
+	confirms  error
+	withdrawn []string
 }
 
 func (f *fakeRelayPairing) OfferPairTicket(ticket string, expires time.Time) {
@@ -23,6 +24,12 @@ func (f *fakeRelayPairing) OfferPairTicket(ticket string, expires time.Time) {
 	defer f.mu.Unlock()
 	f.tickets = append(f.tickets, ticket)
 	f.expires = append(f.expires, expires)
+}
+
+func (f *fakeRelayPairing) WithdrawPairTicket(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.withdrawn = append(f.withdrawn, id)
 }
 
 func (f *fakeRelayPairing) ConfirmPairSAS(sas string) error {
