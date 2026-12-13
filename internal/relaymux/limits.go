@@ -19,6 +19,7 @@ type Limits struct {
 	MaxTombstones   int           // remembered locally reset stream ids (256)
 	ResponseTimeout time.Duration // request HEADERS to first response HEADERS (30 s)
 	IdleTimeout     time.Duration // no frame on a stream (5 min)
+	PingInterval    time.Duration // PING while any stream is open (30 s)
 }
 
 // ErrLimitRaised is returned when a limit is negative or above its default.
@@ -29,7 +30,7 @@ func DefaultLimits() Limits {
 	return Limits{
 		MaxFrameBody: MaxBody, MaxStreams: 8, StreamWindow: 64 << 10, ConnWindow: 256 << 10,
 		MaxHeaderBytes: 8 << 10, MaxRequestBody: 64 << 10, MaxQueue: 1024, MaxTombstones: 256,
-		ResponseTimeout: 30 * time.Second, IdleTimeout: 5 * time.Minute,
+		ResponseTimeout: 30 * time.Second, IdleTimeout: 5 * time.Minute, PingInterval: 30 * time.Second,
 	}
 }
 
@@ -49,7 +50,7 @@ func (l Limits) resolve() (Limits, error) {
 			return Limits{}, ErrLimitRaised
 		}
 	}
-	for _, x := range []struct{ v, def *time.Duration }{{&l.ResponseTimeout, &d.ResponseTimeout}, {&l.IdleTimeout, &d.IdleTimeout}} {
+	for _, x := range []struct{ v, def *time.Duration }{{&l.ResponseTimeout, &d.ResponseTimeout}, {&l.IdleTimeout, &d.IdleTimeout}, {&l.PingInterval, &d.PingInterval}} {
 		switch {
 		case *x.v == 0:
 			*x.v = *x.def

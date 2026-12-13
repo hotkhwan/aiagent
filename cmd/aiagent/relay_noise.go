@@ -16,19 +16,21 @@ func relayNoiseOn(flagValue bool, env string) bool { return flagValue || env == 
 
 // startRelay starts the relay client. With noise off it is the relay v0 start, byte for byte what serve did
 // before slice A5. With noise on (gate G1: test payloads only) the client serves the mux through the HTTP
-// bridge into app, and a revoked world device ends its relay device.
-func startRelay(ctx context.Context, app *fiber.App, store *world.Store, noise bool, o relayclient.Options) error {
+// bridge into app (GET /events as a stream, slice A6), and a revoked world device ends its relay device.
+// The runtime is nil with noise off.
+func startRelay(ctx context.Context, app *fiber.App, store *world.Store, noise bool, o relayclient.Options) (*relayclient.NoiseRuntime, error) {
 	if !noise {
-		return relayclient.Start(ctx, o)
+		return nil, relayclient.Start(ctx, o)
 	}
+	o.Stream = relayclient.FiberStream(app, "localhost")
 	rt, err := relayclient.StartNoise(ctx, o, relayclient.FiberApp(app, "localhost"))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	store.OnDevicesRevoked = rt.DevicesRevoked
 	_, _ = store.Load() // the baseline device list, so a later external removal is seen as one
 	go watchState(ctx, store, stateWatchEvery)
-	return nil
+	return rt, nil
 }
 
 // stateWatchEvery is how often the running service re-reads the switch file when the relay is on, so a

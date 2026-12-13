@@ -167,6 +167,8 @@ type Conn struct {
 	running     int  // server handlers not yet returned (a canceled stream's handler counts until it returns)
 	done        chan struct{}
 	grace       *time.Timer
+	pinger      *time.Timer // PING while any stream is open (plan 4.3)
+	pings       uint64
 
 	closeOnce sync.Once
 }
@@ -193,6 +195,7 @@ func NewConn(role Role, t Transport, s Sealer, o Options) (*Conn, error) {
 		sig: make(chan struct{}, 1), bcast: make(chan struct{}), done: make(chan struct{}), live: 2,
 	}
 	c.ctx, c.cancel = context.WithCancel(context.Background())
+	c.pinger = time.AfterFunc(lim.PingInterval, c.pingTick)
 	go c.readLoop()
 	go c.writeLoop()
 	return c, nil
@@ -206,6 +209,30 @@ func (c *Conn) Err() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.err
+}
+
+// pingTick sends one PING if a stream is open (plan 4.3: a long-lived stream shows the path is alive in both
+// directions every PingInterval), then re-arms. It never takes the reserve the control frames need: with the
+// queue that full the PING is skipped, not the session failed.
+func (c *Conn) pingTick() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return
+	}
+	if len(c.streams) > 0 && c.roomLocked() {
+		c.pings++
+		c.enqueueLocked(Frame{Kind: KindPing, Body: binary.BigEndian.AppendUint64(nil, c.pings)})
+	}
+	c.pinger.Reset(c.lim.PingInterval)
+}
+
+// Running is how many handlers have not returned yet. Each holds one of the MaxStreams slots until it does,
+// whatever happened to its stream (R7-M1); a long-lived stream (SSE) holds its slot for its whole life.
+func (c *Conn) Running() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.running
 }
 
 // Close ends the session without telling the peer why.
@@ -264,6 +291,7 @@ func (c *Conn) closeLocked(cause error) {
 	c.closed = true
 	c.err = cause
 	c.outq = nil
+	c.pinger.Stop()
 	c.endAllLocked()
 	c.cancel()
 	c.signal()

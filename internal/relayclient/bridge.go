@@ -29,16 +29,22 @@ type Response struct {
 // AppFunc runs one request in-process against the real HTTP handler chain.
 type AppFunc func(ctx context.Context, r Request) (Response, error)
 
-// Result is what goes back over the mux stream.
+// Result is what goes back over the mux stream. Stream marks the answer of a stream route (GET /events): its
+// body is long-lived and is carried by pumpStream.
 type Result struct {
 	Status int
 	Header map[string]string
 	Body   io.ReadCloser
+	Stream bool
 }
 
-// Bridge executes decoded mux requests against App.
+// Bridge executes decoded mux requests against App. Stream serves the stream routes (GET /events, slice A6):
+// it returns as soon as the response headers are known and its Body yields the events as the service writes
+// them; closing the Body must end the service's subscription and unblock a pending Read. With Stream nil a
+// stream route answers 501.
 type Bridge struct {
 	App    AppFunc
+	Stream AppFunc
 	Store  *relaycrypto.DeviceStore
 	Logger interface{ Printf(string, ...any) }
 }
@@ -52,7 +58,7 @@ var routes = map[string]struct {
 }{
 	"/me":       {appPath: "/aiagent/api/me"},
 	"/snapshot": {appPath: "/aiagent/api/snapshot"},
-	"/events":   {appPath: "/aiagent/api/events", stream: true}, // SSE is slice A6
+	"/events":   {appPath: "/aiagent/api/events", stream: true}, // SSE, carried as a long-lived stream (slice A6)
 }
 
 func errResult(status int, code, msg string) Result {
@@ -121,9 +127,6 @@ func (b *Bridge) Do(ctx context.Context, deviceHash string, reqJSON []byte, hasB
 	if !ok || w.Method != "GET" {
 		return errResult(404, CodeRoute, "route not available over the relay")
 	}
-	if rt.stream {
-		return errResult(501, CodeNotImplemented, "event streams are not carried yet")
-	}
 	// Binding first: the token must be this session's device's own. The root admin token, another
 	// device's token, no token and a revoked device all end here, before any handler runs.
 	h, tok, ok := pickHeaders(w.Headers)
@@ -137,7 +140,14 @@ func (b *Bridge) Do(ctx context.Context, deviceHash string, reqJSON []byte, hasB
 	if hasBody {
 		return errResult(400, CodeBadRequest, "a GET carries no body")
 	}
-	resp, err := b.App(ctx, Request{Method: "GET", Path: rt.appPath, Header: h})
+	app := b.App
+	if rt.stream {
+		if b.Stream == nil {
+			return errResult(501, CodeNotImplemented, "event streams are not carried here")
+		}
+		app = b.Stream
+	}
+	resp, err := app(ctx, Request{Method: "GET", Path: rt.appPath, Header: h})
 	if err != nil {
 		b.logf("device %.8s: app error", deviceHash)
 		return errResult(502, CodeInternal, "app error")
@@ -148,7 +158,7 @@ func (b *Bridge) Do(ctx context.Context, deviceHash string, reqJSON []byte, hasB
 			out[strings.ToLower(k)] = v
 		}
 	}
-	return Result{Status: resp.Status, Header: out, Body: resp.Body}
+	return Result{Status: resp.Status, Header: out, Body: resp.Body, Stream: rt.stream}
 }
 
 // Error codes of the bridge (docs/V6_RELAY_A5_NOTES.md). CodeDeviceMismatch is in revoke.go.
@@ -186,6 +196,10 @@ func (b *Bridge) Handler(deviceHash string) relaymux.Handler {
 			return
 		}
 		if res.Body == nil {
+			return
+		}
+		if res.Stream {
+			pumpStream(ctx, s, res.Body, streamQueueBytes)
 			return
 		}
 		buf := make([]byte, 32<<10)

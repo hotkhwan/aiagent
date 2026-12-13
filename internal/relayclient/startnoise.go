@@ -71,7 +71,7 @@ func StartNoise(ctx context.Context, o Options, app AppFunc) (*NoiseRuntime, err
 		return nil, err
 	}
 	srv := relaycrypto.NewServer(id, relaycrypto.Options{Store: st})
-	h := &NoiseHandler{Server: srv, Bridge: &Bridge{App: app, Store: st, Logger: o.Logger}}
+	h := &NoiseHandler{Server: srv, Bridge: &Bridge{App: app, Stream: o.Stream, Store: st, Logger: o.Logger}}
 	c := &Client{
 		URL: o.URL, ServerID: id.ServerID(), KeyPath: filepath.Join(o.StateDir, KeyFileName),
 		Handler: h, AllowFn: st.ActiveHashes, Revocations: st, Logger: o.Logger,

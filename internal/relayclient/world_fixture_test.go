@@ -26,6 +26,8 @@ func (failRunner) Run(_ context.Context, name string, args ...string) ([]byte, e
 // worldFix is a real world.Service on a real fiber app, with a root admin token, an admin phone and a
 // user's phone. Nothing is faked above the handler chain.
 type worldFix struct {
+	home     string
+	proc     string
 	app      *fiber.App
 	store    *world.Store
 	rootTok  string
@@ -49,7 +51,7 @@ func newWorldFix(t *testing.T) *worldFix {
 	svc := world.NewService(store, col, au)
 	app := fiber.New(fiber.Config{Immutable: true})
 	svc.Mount(app)
-	f := &worldFix{app: app, store: store}
+	f := &worldFix{home: home, proc: filepath.Join(dir, "proc"), app: app, store: store}
 	if f.rootTok, err = store.Enable("test"); err != nil {
 		t.Fatal(err)
 	}

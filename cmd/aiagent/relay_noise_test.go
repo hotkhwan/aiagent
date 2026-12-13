@@ -47,7 +47,7 @@ func TestFlagOffOpensNoRelayConnectionAndAddsNothing(t *testing.T) {
 	store := world.NewStore(dir)
 
 	// the serve flags as an operator who never heard of the relay leaves them: no URL, no noise
-	if err := startRelay(context.Background(), app, store, relayNoiseOn(false, ""), relayclient.Options{StateDir: dir}); err != nil {
+	if rt, err := startRelay(context.Background(), app, store, relayNoiseOn(false, ""), relayclient.Options{StateDir: dir}); err != nil || rt != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(300 * time.Millisecond)
@@ -75,8 +75,12 @@ func TestFlagOnDialsRelayAndHooksRevoke(t *testing.T) {
 	store := world.NewStore(dir)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if err := startRelay(ctx, app, store, true, relayclient.Options{URL: url, StateDir: dir}); err != nil {
+	rt, err := startRelay(ctx, app, store, true, relayclient.Options{URL: url, StateDir: dir})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if rt == nil || rt.Handler.Bridge.Stream == nil {
+		t.Fatal("GET /events is not carried over the relay (no stream app, A6)")
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for hits.Load() == 0 && time.Now().Before(deadline) {
@@ -92,7 +96,7 @@ func TestFlagOnDialsRelayAndHooksRevoke(t *testing.T) {
 		t.Fatal("the relay added routes to the app")
 	}
 	// bad combination is an error, not a silent fallback
-	if err := startRelay(ctx, app, store, true, relayclient.Options{StateDir: dir}); err == nil {
+	if _, err := startRelay(ctx, app, store, true, relayclient.Options{StateDir: dir}); err == nil {
 		t.Fatal("noise without a URL accepted")
 	}
 }

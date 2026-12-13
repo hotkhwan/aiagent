@@ -377,7 +377,7 @@ func serve(args []string) {
 	// child sessions that finished are taken off the lists by themselves
 	svc.StartAutoClose(context.Background())
 	// Relay v0: its own goroutine, so a relay that is down never touches serving.
-	if err := startRelay(context.Background(), app, store, relayNoiseOn(*relayNoise, os.Getenv("AIAGENT_RELAY_NOISE")), relayclient.Options{URL: *relayURL, ServerID: *relayID, Echo: *relayEcho, StateDir: dir}); err != nil {
+	if _, err := startRelay(context.Background(), app, store, relayNoiseOn(*relayNoise, os.Getenv("AIAGENT_RELAY_NOISE")), relayclient.Options{URL: *relayURL, ServerID: *relayID, Echo: *relayEcho, StateDir: dir}); err != nil {
 		log.Fatalf("relay: %v", err)
 	}
 
