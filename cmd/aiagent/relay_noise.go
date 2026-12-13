@@ -53,3 +53,15 @@ func watchState(ctx context.Context, store *world.Store, every time.Duration) {
 		}
 	}
 }
+
+// wirePairing joins pairing over the relay (slice A3) to the world service: the tickets the service issues
+// are offered to the relay, the relay takes them and mints tokens through the service, and the owner's
+// digits come in on POST /connect/pair/confirm. With noise off (rt nil) nothing is joined, so the service
+// has no relay pairing and the confirm route answers 404.
+func wirePairing(rt *relayclient.NoiseRuntime, svc *world.Service) {
+	if rt == nil || svc == nil {
+		return
+	}
+	rt.Pairing.Backend = svc
+	svc.RelayPairing = rt.Pairing
+}

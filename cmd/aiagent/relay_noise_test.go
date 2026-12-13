@@ -100,3 +100,37 @@ func TestFlagOnDialsRelayAndHooksRevoke(t *testing.T) {
 		t.Fatal("noise without a URL accepted")
 	}
 }
+
+// With the flag on, pairing over the relay joins the world and the relay: tickets the world issues reach the
+// relay's gate, and the gate takes and mints through the world. With the flag off the world has no relay
+// pairing at all (A3).
+func TestWirePairingJoinsWorldAndRelayOnlyWithTheFlag(t *testing.T) {
+	url, _ := relaySpy(t)
+	dir := t.TempDir()
+	store := world.NewStore(dir)
+	svc := world.NewService(store, nil, nil)
+	app := fiber.New()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	rtOff, err := startRelay(ctx, app, store, false, relayclient.Options{StateDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wirePairing(rtOff, svc)
+	if svc.RelayPairing != nil {
+		t.Fatal("the world has a relay pairing with the flag off")
+	}
+
+	rt, err := startRelay(ctx, app, store, true, relayclient.Options{URL: url, StateDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wirePairing(rt, svc)
+	if svc.RelayPairing == nil || rt.Handler.Pairing == nil || rt.Pairing.Backend == nil {
+		t.Fatalf("pairing is not wired: %v %v", svc.RelayPairing, rt.Pairing)
+	}
+	if rt.Handler.Pairing != rt.Pairing || rt.Pairing.OnWindow == nil || rt.Pairing.OnAllowChanged == nil || rt.Pairing.Server != rt.Server {
+		t.Fatal("the gate is not joined to the handler, the client and the Noise server")
+	}
+}
