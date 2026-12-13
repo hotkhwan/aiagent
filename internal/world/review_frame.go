@@ -42,14 +42,22 @@ const reviewFrameScript = `(function () {
     b.className = 'aiagent-verdict ' + cls;
     return b;
   }
+  // The words of the bar: Thai until the parent, which knows the page
+  // language, sends its own (aiagentReviewLabels). Only strings are taken.
+  var words = { ok: 'ผ่าน', fix: 'ต้องแก้ไข', placeholder: 'ต้องแก้อะไร (บังคับเมื่อเลือกต้องแก้ไข)', here: '\ud83d\udccd ตรงนี้' };
+  function setWords(l) {
+    ['ok', 'fix', 'placeholder'].forEach(function (k) { if (typeof l[k] === 'string' && l[k]) words[k] = l[k].slice(0, 80); });
+    if (typeof l.here === 'string' && l.here) words.here = '\ud83d\udccd ' + l.here.slice(0, 40);
+    state.forEach(function (s) { s.ok.textContent = words.ok; s.fix.textContent = words.fix; s.area.placeholder = words.placeholder; });
+  }
   state.forEach(function (s, idx) {
     var bar = document.createElement('div');
     bar.setAttribute('style', 'margin:12px 0;padding:10px 12px;border-radius:12px;background:#FFF4DC;color:#513622;font:15px/1.4 system-ui,sans-serif;display:flex;flex-wrap:wrap;gap:10px;align-items:center');
-    var ok = button('ผ่าน', 'ok');
-    var fix = button('ต้องแก้ไข', 'fix');
+    var ok = button(words.ok, 'ok');
+    var fix = button(words.fix, 'fix');
     var area = document.createElement('textarea');
     area.rows = 2;
-    area.placeholder = 'ต้องแก้อะไร (บังคับเมื่อเลือกต้องแก้ไข)';
+    area.placeholder = words.placeholder;
     area.setAttribute('style', 'display:none;flex:1 1 100%;min-height:52px;border-radius:10px;border:1px solid #E2C9A0;padding:8px;font:inherit;color:inherit;background:#fff');
     // an unchosen button has no inline outline at all: WebKit reads 'none'
     // back as "medium", and pages that look at the outline saw it chosen.
@@ -66,6 +74,8 @@ const reviewFrameScript = `(function () {
     paint();
     s.paint = paint;
     s.area = area;
+    s.ok = ok;
+    s.fix = fix;
     ok.addEventListener('click', function () { s.verdict = s.verdict === 'approve' ? '' : 'approve'; paint(); report(idx); });
     fix.addEventListener('click', function () { s.verdict = s.verdict === 'revise' ? '' : 'revise'; paint(); report(idx); if (s.verdict === 'revise') area.focus(); });
     area.addEventListener('input', function () { s.note = area.value; report(); });
@@ -91,7 +101,7 @@ const reviewFrameScript = `(function () {
     var undo = targets.map(function (el) { return [el, el.style.outline, el.style.outlineOffset]; });
     targets.forEach(function (el) { el.style.outline = '3px solid #2563EB'; el.style.outlineOffset = '3px'; });
     var note = document.createElement('span');
-    note.textContent = '\ud83d\udccd ตรงนี้';
+    note.textContent = words.here;
     note.setAttribute('style', 'margin-left:auto;padding:2px 10px;border-radius:999px;background:#2563EB;color:#fff;font:600 14px/1.4 system-ui,sans-serif');
     s.bar.appendChild(note);
     var done = false;
@@ -124,6 +134,7 @@ const reviewFrameScript = `(function () {
       if (Number.isInteger(n) && n >= 0 && n < state.length) jump(n);
       return;
     }
+    if (e.source === window.parent && e.data && e.data.aiagentReviewLabels && typeof e.data.aiagentReviewLabels === 'object') { setWords(e.data.aiagentReviewLabels); return; }
     // the app hooks in after the first report went out: it asks again
     if (e.data && e.data.aiagentReviewAsk === true) { report(); return; }
     if (restored || e.source !== window.parent || !e.data || e.data.aiagentReviewRestore !== true || !Array.isArray(e.data.items)) return;

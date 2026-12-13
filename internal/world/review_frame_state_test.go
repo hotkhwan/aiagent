@@ -107,3 +107,44 @@ console.log(JSON.stringify(posted[posted.length-1].items.map(function (i) { retu
 		t.Fatalf("last report = %s, want both unjudged with no note", got)
 	}
 }
+
+// Marketing: the verdict bar in the framed page was Thai in every language.
+// The parent knows the page language and the frame cannot read it (sandbox
+// without same-origin), so the parent sends the words and only the parent is
+// heard. Without them the bar stays Thai.
+func TestReviewFrameTakesLabelsFromTheParent(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not on PATH")
+	}
+	src := `var TITLES = ["ข้อ A"];` + "\n" + frameDOM + reviewFrameScript + `
+var bar = body.kids[0]
+function words () { return [bar.kids[0].textContent, bar.kids[1].textContent, bar.kids[2].placeholder].join('|') }
+var before = words()
+var labels = { aiagentReviewLabels: { ok: 'Pass', fix: 'Needs changes', placeholder: 'What to change', here: 'Here' } }
+deliver({}, labels)
+var other = words()
+deliver(parentWin, labels)
+var n = posted.length
+deliver(parentWin, { aiagentReviewLabels: { ok: 42, fix: {}, placeholder: null } })
+console.log(JSON.stringify({ before: before, other: other, after: words(), kept: n === posted.length }))`
+	raw, err := exec.Command("node", "-e", src).CombinedOutput()
+	if err != nil {
+		t.Fatalf("node failed: %v\n%s", err, raw)
+	}
+	var got struct {
+		Before, Other, After string
+		Kept                 bool
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(string(raw))), &got); err != nil {
+		t.Fatalf("node output is not JSON: %v\n%s", err, raw)
+	}
+	if got.Before != "ผ่าน|ต้องแก้ไข|ต้องแก้อะไร (บังคับเมื่อเลือกต้องแก้ไข)" {
+		t.Errorf("default bar = %q, want Thai", got.Before)
+	}
+	if got.Other != got.Before {
+		t.Errorf("labels from another window were applied: %q", got.Other)
+	}
+	if got.After != "Pass|Needs changes|What to change" {
+		t.Errorf("bar after the parent's labels = %q (a non-string must be ignored)", got.After)
+	}
+}

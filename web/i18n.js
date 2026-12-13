@@ -428,6 +428,8 @@ var EN = {
   'คัดลอกและปิดงาน': 'Copy and close review',
   'ผ่าน': 'Pass',
   'ต้องแก้ไข': 'Needs changes',
+  'ต้องแก้อะไร (บังคับเมื่อเลือกต้องแก้ไข)': 'What to change (required when you pick Needs changes)',
+  'ตรงนี้': 'Here',
   'ยังไม่ตรวจ': 'Not judged yet',
   'หมายเหตุรวมถึงผู้ทำงาน (ไม่บังคับ)': 'Overall note to the worker (optional)',
   'ใส่สิ่งที่ต้องแก้ในข้อ ': 'Say what to change in item ',
