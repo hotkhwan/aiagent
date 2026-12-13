@@ -624,3 +624,25 @@ func TestMayArriveRefusalDoesNotInviteAResend(t *testing.T) {
 		t.Fatalf("err = %#v", err)
 	}
 }
+
+// Log of 2026-12-13 (owner, marketing session): a paste given up on landed
+// after the 2 minute window, in the middle of the edited resend, so the box
+// held the old message and the start of the new one; it was cleared and
+// refused, and the owner had to send a third time. A late paste on record for
+// the pane makes such a box something to empty and retype once, not a refusal.
+func TestSubmitRepairsALatePasteThatLandedAfterTheWindow(t *testing.T) {
+	const first = "อนุมัติ ปิด PR เก่า และ deploy web ได้เลย"
+	const second = "อนุมัติ ปิด PR และ deploy web ได้เลย"
+	f := &fakeBox{lateAt: 2*time.Minute + 12*time.Second, pane: "=after-window:"}
+	var ns *ErrNotSubmitted
+	if err := f.typer().Submit(first); !errors.As(err, &ns) || !ns.MayArrive {
+		t.Fatalf("first send: err = %v, want MayArrive", err)
+	}
+	f.now = 2*time.Minute + 8*time.Second // the window has just run out
+	if err := f.typer().Submit(second); err != nil {
+		t.Fatalf("second send: %v (the box read %q)", err, f.box)
+	}
+	if len(f.sent) != 1 || f.sent[0] != second {
+		t.Fatalf("the agent received %q, want the second message once", f.sent)
+	}
+}

@@ -222,6 +222,7 @@ func (t Typer) submit(text string, tr *submitTrace) error {
 		noteLateGaveUp(t.Pane, t.now())
 		return &ErrNotSubmitted{Msg: "the agent CLI did not take the text (it may be starting or busy); it was not submitted", MayArrive: true}
 	}
+	lateOnRecord := lateGaveUpOn(t.Pane)
 	forgetLateGaveUp(t.Pane)
 	if !holdsMessage(held, text) && doubledMessage(held, text) {
 		// The message arrived twice (a late paste and its retry): never sent
@@ -245,6 +246,17 @@ func (t Typer) submit(text string, tr *submitTrace) error {
 			if held, _, d = t.look(); d {
 				return t.takeBack(text)
 			}
+		}
+	}
+	if !holdsMessage(held, text) && !slash && lateOnRecord {
+		// A paste given up on earlier (even past the window) landed with this
+		// one, so the box is that text and the message. The message is known in
+		// full: empty the box and type it once (owner, 2026-12-13: the box
+		// held the old message and the start of the edited resend).
+		log.Printf("submit: the input box of pane %s is not the message (%s) and a late paste was given up on there, emptying it and typing once: %s", t.Pane, mismatchKind(held, text), boxDiff(held, text))
+		var err error
+		if held, err = t.retypeOnce(text, tr); err != nil {
+			return err
 		}
 	}
 	if !holdsMessage(held, text) {
@@ -590,6 +602,15 @@ func noteLateGaveUp(pane string, at time.Time) {
 		clear(lateGaveUp)
 	}
 	lateGaveUp[pane] = at
+}
+
+// lateGaveUpOn: a paste for this pane was given up on and has not been seen
+// since, however long ago.
+func lateGaveUpOn(pane string) bool {
+	lateMu.Lock()
+	defer lateMu.Unlock()
+	_, ok := lateGaveUp[pane]
+	return ok
 }
 
 func forgetLateGaveUp(pane string) {
