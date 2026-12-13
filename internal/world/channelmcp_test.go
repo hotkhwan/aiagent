@@ -163,7 +163,7 @@ func TestChannelSpeaksTheChannelContract(t *testing.T) {
 // permission prompt, the owner answers on the web, Claude Code gets the verdict.
 func TestChannelEndToEndThroughTheService(t *testing.T) {
 	e, tok := termSessionEnv(t)
-	channelPeer = channelPeerAllowed // a real socket has a real loopback peer
+	setChannelPeer(nil) // a real socket has a real loopback peer
 	stateDir := t.TempDir()
 	key, err := WriteChannelKey(stateDir)
 	if err != nil {

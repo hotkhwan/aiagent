@@ -205,6 +205,10 @@ type Service struct {
 	loginQR loginQRState
 
 	policyOnce sync.Once
+	// bgCancel stops the background loops Mount starts; bgWG lets Close wait
+	// for the ones that read shared state. The server never calls Close.
+	bgCancel context.CancelFunc
+	bgWG     sync.WaitGroup
 
 	// recs are the task and evidence records (task_records.go), opened on first use
 	recs     *recordStore
@@ -502,21 +506,34 @@ func (s *Service) asset(name, typ string) fiber.Handler {
 	}
 }
 
+// Close stops the background loops Mount started and waits for the usage
+// ledger loop to leave. The server runs until the process ends and never
+// calls it; tests do, so no loop outlives its test.
+func (s *Service) Close() {
+	s.policyOnce.Do(func() {})
+	if s.bgCancel != nil {
+		s.bgCancel()
+	}
+	s.bgWG.Wait()
+}
+
 // Mount registers the page and API. When this service shares a listener with
 // another app, call it BEFORE that app's static fallback so /aiagent is never
 // answered with the other app's UI.
 func (s *Service) Mount(app *fiber.App) {
 	s.policyOnce.Do(func() {
-		s.StartPolicy(context.Background())
-		s.StartOutbox(context.Background())
-		s.StartOrchestrator(context.Background())
-		s.StartPush(context.Background())
-		s.StartUsageLedger(context.Background())
-		s.StartDispatchCount(context.Background())
-		s.StartUploadPrune(context.Background())
-		s.StartDeferredRenames(context.Background())
-		s.StartModelReverts(context.Background())
-		s.StartBranchCleanup(context.Background())
+		var ctx context.Context
+		ctx, s.bgCancel = context.WithCancel(context.Background())
+		s.StartPolicy(ctx)
+		s.StartOutbox(ctx)
+		s.StartOrchestrator(ctx)
+		s.StartPush(ctx)
+		s.StartUsageLedger(ctx)
+		s.StartDispatchCount(ctx)
+		s.StartUploadPrune(ctx)
+		s.StartDeferredRenames(ctx)
+		s.StartModelReverts(ctx)
+		s.StartBranchCleanup(ctx)
 	})
 	// The preview host serves rooms' pages on its own listener; nothing of
 	// this one is reachable by that name.

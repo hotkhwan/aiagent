@@ -524,6 +524,8 @@ func newEnv(t *testing.T) *env {
 	e.svc.release.client = &release.Client{}
 	e.app = fiber.New()
 	e.svc.Mount(e.app)
+	// stop the background loops Mount started, so none outlives this test
+	t.Cleanup(e.svc.Close)
 	e.app.Get("/*", func(c fiber.Ctx) error { return c.SendString("WEBINIT-SPA") })
 	return e
 }

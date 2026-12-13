@@ -63,8 +63,8 @@ func termSessionEnv(t *testing.T) (*env, string) {
 	writeFile(t, filepath.Join(e.home, ".claude", "sessions", "5002.json"), `{"pid":5002,"sessionId":"`+chanTermSession+`","cwd":"/root","procStart":"52","kind":"interactive","status":"idle"}`)
 	// fiber's in-memory connection has peer 0.0.0.0; stand in loopback,
 	// keeping the header checks
-	channelPeer = func(_, cf, xff, fwd string) bool { return channelPeerAllowed("127.0.0.1", cf, xff, fwd) }
-	t.Cleanup(func() { channelPeer = channelPeerAllowed })
+	setChannelPeer(func(_, cf, xff, fwd string) bool { return channelPeerAllowed("127.0.0.1", cf, xff, fwd) })
+	t.Cleanup(func() { setChannelPeer(nil) })
 	return e, tok
 }
 

@@ -409,7 +409,9 @@ func (s *Service) StartUsageLedger(ctx context.Context) {
 	l := newUsageLedger(s.Store.dir)
 	// the command ledger's start date is the day this release first ran
 	cmds := s.commands()
+	s.bgWG.Add(1)
 	go func() {
+		defer s.bgWG.Done()
 		t := time.NewTicker(usageLedgerTick)
 		defer t.Stop()
 		var pruned time.Time
