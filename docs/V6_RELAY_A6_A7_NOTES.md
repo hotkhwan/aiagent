@@ -21,7 +21,9 @@ Before A6 the bridge answered `/events` with 501 `AIAGENT_RELAY_NOT_IMPLEMENTED`
 
 A device that does not read stops crediting its stream window, so the server's `Stream.Write` blocks once 64 KiB
 (the stream window) are in flight. The pump keeps reading the service's stream into a queue of at most
-`streamQueueBytes` = 64 KiB (plus one 4 KiB read buffer). When the next read would pass that, the bridge sends
+`streamQueueBytes` = 64 KiB (plus one 4 KiB read buffer). Bytes count against the queue until the mux has accepted
+them, slice by slice (4 KiB): a chunk that is half inside the stream window does not shrink the queue by that half
+(before this fix it did, so the cancel point moved between 91 and 128 KiB with scheduling). When the next read would pass that, the bridge sends
 CANCEL for that stream only (plan 4.3, "a bounded queue per stream, over it: CANCEL that stream"), closes the
 body, and the service's subscription ends. Bound per stream on the server: 64 KiB window + 64 KiB queue + 4 KiB
 buffer = 132 KiB of payload. Per session: 8 streams, and the mux part is also capped by the 256 KiB connection
