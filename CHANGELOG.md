@@ -3,7 +3,7 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
-## Unreleased
+## v1.32.20 (2026-12-13)
 
 - fix(models): every Claude Code session aiagent starts now gets `CLAUDE_CODE_SUBAGENT_MODEL` (the small tier, not forced), not only room sessions on Linux; an admin session on the Mac whose main model was Opus used to pass Opus on to the sub-agents it spawned without naming a model (server Go, web and launcher script only; no app, pairing, login, paywall or version change; the owner must deploy the service and hand-install `packaging/agent-loop.sh` on Linux hosts). Covered: sessions opened from the web or by delegation, the background resume, the root keep-alive helper, and the headless worker. Each gets the variable as its own `tmux -e NAME=value` argument (never a shell string), validated like any model id.
 - feat(models): a sub-agent cap in the tiers box of the admin policy (Off, Sonnet, Haiku or a custom id; default off for every install, audited as `aiagent.modelTiers`, admin only; th/en/ja/ru/zh). On, every session aiagent starts gets `CLAUDE_CODE_SUBAGENT_MODEL=<cap>` and `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`, so every sub-agent runs exactly the cap model: a call that asks for haiku also gets the cap, so it is a ceiling and a floor. It applies when a session starts or restarts. Rooms read the cap from `/run/aiagent-room/subagent-cap`, which `packaging/agent-loop.sh` validates and never runs.
