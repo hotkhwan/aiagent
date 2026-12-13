@@ -12,6 +12,8 @@ package world
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"log"
 	"regexp"
@@ -32,6 +34,10 @@ type ErrNotSubmitted struct {
 	// Slash is set (slashUnconfirmed, slashAmbiguous) when the message was a
 	// "/command" refused because of the CLI's command menu.
 	Slash string
+	// MayArrive: the CLI showed nothing of the text within the wait, but a busy
+	// CLI takes a paste late, so the text may still arrive. Sending it again at
+	// once could type it twice (owner, 2026-12-13).
+	MayArrive bool
 }
 
 func (e *ErrNotSubmitted) Error() string { return e.Msg }
@@ -70,6 +76,30 @@ type Typer struct {
 	// before the message was typed (clearedDraftNote: short and redacted), so
 	// it never vanishes silently (owner, 2026-12-08).
 	OnCleared func(draft string)
+	// Now is the clock (time.Now when nil); the memory of a paste that was
+	// given up on (lateGaveUp) is dated with it.
+	Now func() time.Time
+	// PaneSize, when set, reports the pane as "WxH" for the journal line
+	// (PaneSizeFrom): a small detached pane wraps a long message over rows.
+	PaneSize func() string
+}
+
+// PaneSizeFrom is the PaneSize that asks tmux about pane.
+func PaneSizeFrom(tmux func(args ...string) (string, error), pane string) func() string {
+	return func() string {
+		out, err := tmux("display-message", "-p", "-t", pane, "#{pane_width}x#{pane_height}")
+		if err != nil {
+			return "?"
+		}
+		return strings.TrimSpace(out)
+	}
+}
+
+func (t Typer) now() time.Time {
+	if t.Now != nil {
+		return t.Now()
+	}
+	return time.Now()
 }
 
 const (
@@ -80,6 +110,18 @@ const (
 	submitClear = 2 * time.Second
 	// submitAppear: how long the CLI may take to show the pasted text.
 	submitAppear = 5 * time.Second
+	// submitAppearMax: how long the wait may be stretched while the screen is
+	// still changing (a long, busy session redraws slowly and takes a bracketed
+	// paste late), and submitStill how long it must have been still to stop.
+	submitAppearMax = 20 * time.Second
+	submitStill     = 2 * time.Second
+	// submitLateWindow: after a paste was given up on, how long a new send to
+	// that pane first waits for it (submitLateWait) before typing again.
+	submitLateWindow = 2 * time.Minute
+	submitLateWait   = 25 * time.Second
+	// submitQuiet: how long a box emptied of a doubled paste must stay empty
+	// before the message is typed once.
+	submitQuiet = 1500 * time.Millisecond
 	// submitLeave: how long after an Enter the text may stay before another.
 	submitLeave   = 1500 * time.Millisecond
 	submitRetries = 2
@@ -91,6 +133,14 @@ const (
 // Submit types text and presses Enter, and reports an error unless the input
 // box let go of it. Text is typed at most once; only Enter is repeated.
 func (t Typer) Submit(text string) error {
+	tr := &submitTrace{}
+	start := t.now()
+	err := t.submit(text, tr)
+	tr.log(t, text, err, t.now().Sub(start))
+	return err
+}
+
+func (t Typer) submit(text string, tr *submitTrace) error {
 	// Enter after a backslash is a newline in Claude Code, not a submit.
 	if strings.HasSuffix(text, `\`) {
 		text += " "
@@ -103,7 +153,23 @@ func (t Typer) Submit(text string) error {
 	if dialog {
 		return &ErrOnDialog{}
 	}
+	if known && before == "" && lateGaveUpRecently(t.Pane, t.now()) {
+		// A paste for this pane was given up on a moment ago and may still be
+		// on its way: typing now would put the message there twice.
+		tr.waitedLate = true
+		for waited := time.Duration(0); before == "" && waited < submitLateWait; waited += submitPoll {
+			t.Sleep(submitPoll)
+			if before, known, dialog = t.look(); dialog {
+				return &ErrOnDialog{}
+			}
+		}
+		if before != "" {
+			before = t.quietBox(before)
+		}
+	}
+	tr.boxBefore = len([]rune(shown(before)))
 	if !known {
+		tr.typed = true
 		if err := t.Type(text); err != nil {
 			return err
 		}
@@ -136,6 +202,7 @@ func (t Typer) Submit(text string) error {
 				t.OnCleared(clearedDraftNote(draft))
 			}
 		}
+		tr.typed = true
 		if err := t.Type(text); err != nil {
 			return err
 		}
@@ -150,7 +217,21 @@ func (t Typer) Submit(text string) error {
 		return t.enter()
 	}
 	if held == "" {
-		return &ErrNotSubmitted{Msg: "the agent CLI did not take the text (it may be starting or busy); it was not submitted"}
+		// A busy CLI takes a paste late: remember it, so the next send to this
+		// pane waits for it instead of typing the message a second time.
+		noteLateGaveUp(t.Pane, t.now())
+		return &ErrNotSubmitted{Msg: "the agent CLI did not take the text (it may be starting or busy); it was not submitted", MayArrive: true}
+	}
+	forgetLateGaveUp(t.Pane)
+	if !holdsMessage(held, text) && doubledMessage(held, text) {
+		// The message arrived twice (a late paste and its retry): never sent
+		// like that, and never thrown away either. Empty the box, check it
+		// stays empty, and type the message once.
+		tr.doubled = true
+		var err error
+		if held, err = t.retypeOnce(text, tr); err != nil {
+			return err
+		}
 	}
 	// Enter sends whatever the box holds. A box that is not the message — its
 	// head lost, or joined to other text — is never sent (owner, 2026-12-04:
@@ -167,7 +248,7 @@ func (t Typer) Submit(text string) error {
 		}
 	}
 	if !holdsMessage(held, text) {
-		log.Printf("submit: the input box of pane %s is not the message, clearing it: %s", t.Pane, boxDiff(held, text))
+		log.Printf("submit: the input box of pane %s is not the message (%s), clearing it: %s", t.Pane, mismatchKind(held, text), boxDiff(held, text))
 		err := t.clearBox(text)
 		if ns, ok := err.(*ErrNotSubmitted); ok && slash {
 			ns.Slash = slashUnconfirmed
@@ -214,11 +295,18 @@ func (t Typer) Submit(text string) error {
 
 // settled waits for the typed text to show up in the box and stop changing. The
 // text is empty when it never did; boxed is false when the box itself is gone.
+//
+// The wait is submitAppear, stretched up to submitAppearMax while the screen is
+// still changing: a long, busy session redraws slowly and takes a paste late.
 func (t Typer) settled(before, text string) (held string, boxed, dialog bool) {
 	last, gone := "", 0
-	for waited := time.Duration(0); waited < submitAppear; waited += submitPoll {
+	lastScreen, lastChange := "", time.Duration(0)
+	for waited := time.Duration(0); waited < submitAppear || waited < submitAppearMax && waited-lastChange < submitStill; waited += submitPoll {
 		t.Sleep(submitPoll)
-		now, known, dialog := t.look()
+		now, known, dialog, screen := t.lookScreen()
+		if screen != lastScreen {
+			lastScreen, lastChange = screen, waited
+		}
 		if dialog {
 			return "", true, true
 		}
@@ -397,12 +485,171 @@ func (n *sendNote) ClearedDraft() string {
 
 // look reads the input box and whether a dialog is open.
 func (t Typer) look() (box string, known, dialog bool) {
+	box, known, dialog, _ = t.lookScreen()
+	return box, known, dialog
+}
+
+// lookScreen is look, and the screen it read.
+func (t Typer) lookScreen() (box string, known, dialog bool, screen string) {
 	screen, err := t.Tmux("capture-pane", "-e", "-p", "-t", t.Pane)
 	if err != nil {
-		return "", false, false
+		return "", false, false, ""
 	}
 	box, known = inputBox(screen)
-	return box, known, paneOnDialog(sgrRE.ReplaceAllString(screen, ""), t.Agy)
+	return box, known, paneOnDialog(sgrRE.ReplaceAllString(screen, ""), t.Agy), screen
+}
+
+// quietBox reads the box until it has not changed for submitPoll twice over
+// (a paste still landing is not finished), and returns it.
+func (t Typer) quietBox(box string) string {
+	for i := 0; i < int(submitAppear/submitPoll); i++ {
+		t.Sleep(submitPoll)
+		now, known, dialog := t.look()
+		if dialog || !known || now == box {
+			return now
+		}
+		box = now
+	}
+	return box
+}
+
+// doubledMessage: the box is the message repeated two times or more, which is
+// what a paste taken late and its retry leave there.
+func doubledMessage(box, text string) bool {
+	m, b := shown(text), shown(box)
+	if m == "" || len(b) <= len(m) || len(b)%len(m) != 0 {
+		return false
+	}
+	return b == strings.Repeat(m, len(b)/len(m))
+}
+
+// retypeOnce empties a box that holds the message more than once, waits for it
+// to stay empty (a third paste may still be landing, which is then the message
+// to submit if it is exactly one copy), and types the message once more. The
+// message is known in full, so nothing of the user's is lost; the box is read
+// back after each step.
+func (t Typer) retypeOnce(text string, tr *submitTrace) (string, error) {
+	for round := 0; round < 3; round++ {
+		emptied, dialog := t.emptyBox(strings.Count(text, "\n")*2 + 6 + 2*len([]rune(shown(text)))/40)
+		if dialog {
+			return "", &ErrOnDialog{}
+		}
+		if !emptied {
+			return "", &ErrNotSubmitted{Msg: "the agent's input box held the message more than once and could not be emptied; it was not submitted"}
+		}
+		tr.cleared = true
+		for waited := time.Duration(0); waited < submitQuiet; waited += submitPoll {
+			t.Sleep(submitPoll)
+		}
+		box, known, dialog := t.look()
+		if dialog {
+			return "", t.takeBack(text)
+		}
+		if !known {
+			return "", &ErrNotSubmitted{Msg: "the agent's input box could not be read after it was emptied; it was not submitted"}
+		}
+		if box != "" {
+			// another paste landed meanwhile
+			box = t.quietBox(box)
+			if holdsMessage(box, text) {
+				return box, nil
+			}
+			continue
+		}
+		tr.typed = true
+		if err := t.Type(text); err != nil {
+			return "", err
+		}
+		held, boxed, dialog := t.settled("", text)
+		switch {
+		case dialog:
+			return "", t.takeBack(text)
+		case !boxed || held == "":
+			noteLateGaveUp(t.Pane, t.now())
+			return "", &ErrNotSubmitted{Msg: "the agent CLI did not take the text (it may be starting or busy); it was not submitted", MayArrive: true}
+		case holdsMessage(held, text):
+			return held, nil
+		}
+		// still not exactly one copy: empty it and look again
+	}
+	return "", &ErrNotSubmitted{Msg: "the agent's input box still held the message more than once; it was emptied and nothing was submitted", Cleared: true}
+}
+
+// lateGaveUp remembers, per pane, when a paste was given up on without the box
+// showing it. It lives in this process: the service types through its own
+// Typers, so the retry that follows meets it.
+var (
+	lateMu     sync.Mutex
+	lateGaveUp = map[string]time.Time{}
+)
+
+func noteLateGaveUp(pane string, at time.Time) {
+	lateMu.Lock()
+	defer lateMu.Unlock()
+	if len(lateGaveUp) > 256 {
+		clear(lateGaveUp)
+	}
+	lateGaveUp[pane] = at
+}
+
+func forgetLateGaveUp(pane string) {
+	lateMu.Lock()
+	defer lateMu.Unlock()
+	delete(lateGaveUp, pane)
+}
+
+func lateGaveUpRecently(pane string, now time.Time) bool {
+	lateMu.Lock()
+	defer lateMu.Unlock()
+	at, ok := lateGaveUp[pane]
+	age := now.Sub(at)
+	return ok && age >= 0 && age <= submitLateWindow
+}
+
+// submitTrace is what one Submit did, for the journal line it ends with.
+type submitTrace struct {
+	boxBefore  int
+	typed      bool
+	waitedLate bool
+	doubled    bool
+	cleared    bool
+}
+
+// log writes one line per Submit: lengths and a short hash of the text, never
+// the text. size is the pane as tmux reports it, rows the number of rows the
+// box spans on that screen (more than one when a long message wraps).
+func (tr *submitTrace) log(t Typer, text string, err error, took time.Duration) {
+	sum := sha256.Sum256([]byte(shown(text)))
+	outcome := "submitted"
+	if err != nil {
+		outcome = "error: " + trimErr(err.Error())
+		if ns, ok := err.(*ErrNotSubmitted); ok {
+			outcome = fmt.Sprintf("not submitted (cleared=%t may_arrive=%t): %s", ns.Cleared, ns.MayArrive, trimErr(ns.Msg))
+		}
+	}
+	size, rows := "?", 0
+	if t.Tmux != nil {
+		if t.PaneSize != nil {
+			size = t.PaneSize()
+		}
+		if screen, e := t.Tmux("capture-pane", "-e", "-p", "-t", t.Pane); e == nil {
+			_, _, _, rows = readBoxRows(screen)
+		}
+	}
+	log.Printf("submit: pane=%s text=%d runes sha=%s box_before=%d runes typed=%t waited_for_late_paste=%t doubled_repaired=%t cleared=%t pane_size=%s box_rows_now=%d took=%s result=%s",
+		t.Pane, len([]rune(shown(text))), hex.EncodeToString(sum[:4]), tr.boxBefore, tr.typed, tr.waitedLate, tr.doubled, tr.cleared, size, rows, took.Round(time.Millisecond), outcome)
+}
+
+// mismatchKind names why a box is not the message, for the journal: doubled
+// (the message twice or more), chip (a pasted picture in front) or other.
+func mismatchKind(box, text string) string {
+	switch {
+	case doubledMessage(box, text):
+		return "doubled"
+	case strings.HasPrefix(box, "[Image#"):
+		return "chip"
+	}
+	return "other"
 }
 
 var (
@@ -424,6 +671,12 @@ func inputBox(screen string) (text string, ok bool) {
 
 // readBox is inputBox, and the box as drawn with its rows joined by a space.
 func readBox(screen string) (text, spaced string, ok bool) {
+	text, spaced, ok, _ = readBoxRows(screen)
+	return text, spaced, ok
+}
+
+// readBoxRows is readBox, and the number of screen rows the box spans.
+func readBoxRows(screen string) (text, spaced string, ok bool, rows int) {
 	var all, bright []string
 	dim := false
 	for _, l := range strings.Split(screen, "\n") {
@@ -453,7 +706,7 @@ func readBox(screen string) (text, spaced string, ok bool) {
 			continue
 		}
 		if i+1 >= bottom || !strings.HasPrefix(strings.TrimSpace(all[i+1]), "❯") {
-			return "", "", false
+			return "", "", false, 0
 		}
 		squash := func(ls []string) string {
 			s := strings.Join(strings.Fields(strings.Join(ls, " ")), "")
@@ -462,12 +715,12 @@ func readBox(screen string) (text, spaced string, ok bool) {
 		box, full := squash(bright[i+1:bottom]), squash(all[i+1:bottom])
 		// a drawn cursor takes the dim off the suggestion's first letter
 		if len([]rune(box)) == 1 && len([]rune(full)) > 1 {
-			return "", "", true
+			return "", "", true, bottom - i - 1
 		}
 		spaced := strings.TrimSpace(strings.TrimPrefix(strings.Join(strings.Fields(strings.Join(bright[i+1:bottom], " ")), " "), "❯"))
-		return box, spaced, true
+		return box, spaced, true, bottom - i - 1
 	}
-	return "", "", false
+	return "", "", false, 0
 }
 
 // sgrDim follows the dim attribute through one SGR sequence.
@@ -556,5 +809,5 @@ func (c *Collector) submit(ctx context.Context, pane, text string) error {
 	tmux := func(args ...string) (string, error) { return c.tmux(ctx, args...) }
 	return Typer{Tmux: tmux, Sleep: c.sleep, Pane: pane, Type: func(s string) error {
 		return c.pasteToPane(ctx, pane, s)
-	}, OnCleared: func(d string) { noteClearedDraft(ctx, d) }}.Submit(text)
+	}, PaneSize: PaneSizeFrom(tmux, pane), OnCleared: func(d string) { noteClearedDraft(ctx, d) }}.Submit(text)
 }

@@ -399,6 +399,9 @@ const (
 	// ExitTypedIntoDialog: the text went into a question that opened as it
 	// was typed, and could not be taken out (ErrTypedIntoDialog).
 	ExitTypedIntoDialog = 5
+	// ExitMayArrive: the text was typed and the CLI had shown nothing of it
+	// when the wait ended, but a busy CLI takes a paste late (MayArrive).
+	ExitMayArrive = 6
 )
 
 // The messages of a "/command" refused because of the CLI's command menu. The
@@ -408,6 +411,15 @@ const (
 	msgSlashAmbiguous   = "เมนูคำสั่ง (/) ของ agent จะรันคำสั่งอื่นแทนที่พิมพ์ (เช่น /do จะกลายเป็น /done) จึงลบออกและยังไม่ได้ส่ง ส่งชื่อคำสั่งให้เต็มอีกครั้ง"
 )
 
+// msgMayArrive is the refusal when the paste may still arrive: it must not
+// invite an immediate resend, which would type the message a second time. The
+// web translates it whole (web/i18n*.js).
+const msgMayArrive = "agent ยังไม่แสดงข้อความที่ส่งไป อาจกำลังทำงานหนักหรือตอบช้า ข้อความอาจยังมาถึงทีหลัง ให้ดูใน session ว่าข้อความมาแล้วหรือยังก่อนส่งซ้ำ"
+
+func errMayArrive() error {
+	return &APIError{statusShown, "AIAGENT_NOT_SUBMITTED", msgMayArrive}
+}
+
 func errNotSubmitted() error {
 	return &APIError{statusShown, "AIAGENT_NOT_SUBMITTED", "พิมพ์ข้อความแล้วแต่ agent ยังไม่รับ — ข้อความอาจค้างในช่องพิมพ์ของ agent ลองกดส่งข้อความเดิมอีกครั้ง"}
 }
@@ -415,6 +427,9 @@ func errNotSubmitted() error {
 // errNotSubmittedFor is errNotSubmitted, or, when the box held other text and
 // was cleared, the error that says so: nothing is left to resend by hand.
 func errNotSubmittedFor(e *ErrNotSubmitted) error {
+	if e != nil && e.MayArrive {
+		return errMayArrive()
+	}
 	if e != nil && e.Cleared && e.Slash == slashAmbiguous {
 		return &APIError{statusShown, "AIAGENT_SLASH_AMBIGUOUS", msgSlashAmbiguous}
 	}
@@ -443,6 +458,8 @@ func (c *Collector) agcmd(ctx context.Context, args ...string) (string, error) {
 			switch ee.ExitCode() {
 			case ExitNotSubmitted:
 				return text, errNotSubmitted()
+			case ExitMayArrive:
+				return text, errMayArrive()
 			case ExitDialog:
 				return text, &APIError{409, "AIAGENT_DIALOG", "agent กำลังแสดงคำถามอยู่ ถ้าพิมพ์จะกลายเป็นคำตอบ — ตอบคำถามนั้นก่อนแล้วส่งใหม่"}
 			case ExitTypedIntoDialog:
