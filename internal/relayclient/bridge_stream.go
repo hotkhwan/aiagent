@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"sync"
+	"sync/atomic"
 
 	"github.com/hotkhwan/aiagent/internal/relaymux"
 )
@@ -16,6 +17,17 @@ const (
 	// streamReadBuf is one read from the service; it must be below streamQueueBytes.
 	streamReadBuf = 4 << 10
 )
+
+// streamQueueHook, when set (tests only), receives the queue of every pump as it starts, so a test can wait
+// for the pump instead of sleeping.
+var streamQueueHook atomic.Pointer[func(*streamQueue)]
+
+// queued is the number of bytes read from the service and not yet taken by the pump.
+func (q *streamQueue) queued() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.buf)
+}
 
 // streamQueue is the bounded buffer between the service's event stream and the mux stream.
 type streamQueue struct {
@@ -78,9 +90,10 @@ func (q *streamQueue) pop(ctx context.Context) ([]byte, error) {
 	}
 }
 
-func (q *streamQueue) release() {
+// consume stops counting n held bytes against the bound: the mux has accepted them.
+func (q *streamQueue) consume(n int) {
 	q.mu.Lock()
-	q.held = 0
+	q.held = max(q.held-n, 0)
 	q.mu.Unlock()
 }
 
@@ -95,6 +108,9 @@ func (q *streamQueue) release() {
 //     is canceled (CANCEL to the device). Memory per stream is bounded by limit + one mux stream window.
 func pumpStream(ctx context.Context, s *relaymux.Stream, body io.ReadCloser, limit int) {
 	q := &streamQueue{limit: limit, wake: make(chan struct{}, 1)}
+	if h := streamQueueHook.Load(); h != nil {
+		(*h)(q)
+	}
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
@@ -123,10 +139,15 @@ func pumpStream(ctx context.Context, s *relaymux.Stream, body io.ReadCloser, lim
 			}
 			return
 		}
-		_, werr := s.Write(chunk)
-		q.release()
-		if werr != nil {
-			return
+		// Write in slices so bytes the mux took leave the bound at once. A whole chunk counted until its
+		// last byte was written, and a chunk half inside the stream window shrank the queue by that half.
+		for len(chunk) > 0 {
+			k := min(len(chunk), streamReadBuf)
+			if _, werr := s.Write(chunk[:k]); werr != nil {
+				return
+			}
+			q.consume(k)
+			chunk = chunk[k:]
 		}
 	}
 }

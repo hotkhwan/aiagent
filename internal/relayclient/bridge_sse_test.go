@@ -323,8 +323,18 @@ func TestSSEUpstreamFailureIsInternalError(t *testing.T) {
 func TestSlowSSEReaderStallsOnlyItsStream(t *testing.T) {
 	leakGuard(t)
 	_, sa, app, rig := sseEnv(t)
+	queues := make(chan *streamQueue, 8)
+	hook := func(q *streamQueue) {
+		select {
+		case queues <- q:
+		default:
+		}
+	}
+	streamQueueHook.Store(&hook)
+	t.Cleanup(func() { streamQueueHook.Store(nil) })
 	slow, _, _ := openSSE(t, rig.client, tokA)
 	slowUp := sa.next(t)
+	q := <-queues
 	chunk := bytes.Repeat([]byte("x"), 1024)
 	write := func(n int) (accepted int) {
 		for i := 0; i < n; i++ {
@@ -336,14 +346,28 @@ func TestSlowSSEReaderStallsOnlyItsStream(t *testing.T) {
 		return accepted
 	}
 	// 100 KiB with no reader: more than the stream window (64 KiB), less than window + queue. All of it is
-	// taken, nothing is canceled yet.
-	if got := write(100); got != 100<<10 {
-		t.Fatalf("the bridge took %d bytes of the first 100 KiB", got)
+	// taken, nothing is canceled yet. Up to the window the service is paced by the pump (8 KiB, then wait until
+	// the pump has taken them): a service that bursts faster than the pump can forward is allowed to overflow the queue,
+	// and that is not what this part checks.
+	// Pacing stops at the stream window: past it the pump is blocked in Write and the bytes wait in the queue.
+	first := 0
+	for i := 0; i < 8; i++ {
+		first += write(8)
+		deadline := time.Now().Add(5 * time.Second)
+		for q.queued() > 0 && time.Now().Before(deadline) {
+			runtime.Gosched()
+		}
 	}
+	first += write(100 - 64)
+	if first != 100<<10 {
+		t.Fatalf("the bridge took %d bytes of the first 100 KiB", first)
+	}
+	// Nothing is slept on: 100 KiB is below the cancel point (window + queue - one slice, 124 KiB), so no
+	// cancel can happen, whatever the scheduling. A late cancel would fail the byte counts below.
 	select {
 	case <-slowUp.closed:
 		t.Fatal("stream canceled while still inside the bound")
-	case <-time.After(100 * time.Millisecond):
+	default:
 	}
 
 	// the rest of the session is unaffected: a large request/response, and a second event stream
