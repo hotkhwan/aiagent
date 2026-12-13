@@ -209,3 +209,20 @@ func worldStreams() int {
 	buf := make([]byte, 1<<20)
 	return strings.Count(string(buf[:runtime.Stack(buf, true)]), "world.(*Service).runStream(")
 }
+
+// Defence in depth behind the token binding: FiberStream writes a raw request, so a header value carrying a
+// line break (an attempt to add a header or a second request) is refused before anything reaches the app.
+func TestFiberStreamRefusesHeaderInjection(t *testing.T) {
+	f := newWorldFix(t)
+	stream := FiberStream(f.app, "localhost")
+	for _, v := range []string{f.adminTok + "\r\nX-Forwarded-For: 203.0.113.9", f.adminTok + "\nHost: demo-host", "tok\x00"} {
+		resp, err := stream(context.Background(), Request{Method: "GET", Path: "/aiagent/api/events", Header: http.Header{"X-Aiagent-Token": {v}}})
+		if err == nil {
+			resp.Body.Close()
+			t.Fatalf("header value %q was sent to the app (status %d)", v, resp.Status)
+		}
+	}
+	if n := worldStreams(); n != 0 {
+		t.Fatalf("%d event streams opened by refused requests", n)
+	}
+}
