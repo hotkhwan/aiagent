@@ -3,7 +3,7 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
-## Unreleased
+## v1.32.22 (2026-12-13)
 
 - fix(relay): the SSE bridge no longer cancels a slow reader's event stream earlier than the documented bound (relay client only; no app, pairing, login, paywall or wire change). A chunk taken from the queue counted in full until its last byte reached the mux, so a chunk half inside the 64 KiB stream window shrank the 64 KiB queue by that half; the cancel point moved between about 91 and 128 KiB with scheduling. Now bytes leave the bound slice by slice (4 KiB) as the mux accepts them; the A6 cancel rule is unchanged but its bound is now exact. `TestSlowSSEReaderStallsOnlyItsStream` failed in about 9 to 14 of 100 runs and no longer sleeps for correctness.
 
