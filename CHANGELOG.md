@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## Unreleased
+
+- spike(relay): V6 relay slices V2 and W1, the web side decision spike (no app, web UI, pairing, login, paywall or version change; nothing served or compiled into the binary). `web/relay-spike/` holds a Node harness that replays `internal/relaycrypto/testdata/vectors.json` and names every differing vector, and two candidates: W-A (the Go relay code compiled to WASM) and W-B (noble X25519/ChaCha20-Poly1305/SHA-256 with a small JS Noise IK/IKpsk2 state machine). Both pass 68/68 vectors in Node and headless Chrome and a live IK + `GET /me` through `wrangler dev --local` to the Go server; W-B is 20.8 KB gzip against 1.27 MB, runs without `'wasm-unsafe-eval'` and can keep the device key as a non-extractable WebCrypto key. The owner chose W-B with conditions (docs/adr/0004-relay-web-client-wb.md): noble pinned to 2.4.0, the vectors in CI, more pairing vectors, the JS Noise state machine in the review pack before G1; browsers without X25519 in WebCrypto are refused (docs/V6_RELAY_W1_SPIKE.md). AI-assisted, not an independent cryptographic audit.
+
 ## v1.32.19 (2026-12-13)
 
 - fix(relay): review round 7 of the V6 relay, which is still off by default and not wired for real data (server Go only; no app, pairing, login, paywall or version change; the owner must deploy the service). A canceled relay stream's handler still counts against the 8-open-stream limit until it returns (a client that cancels and re-opens faster than the handlers return gets E_LIMIT and retries); a relayed connection with no Noise handshake after 10 s, or no traffic for 5 min once established, is closed; and a device removed by `aiagent rotate-token`, `enable` or `disable` from the CLI now ends its relay session in the running service (checked every 2 s). AI-assisted review, not an independent cryptographic audit. Session lifetime limits and the Worker key binding stay open (docs/V6_RELAY_PHASE1_BACKLOG.md).
