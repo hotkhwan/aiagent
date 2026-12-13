@@ -1,3 +1,5 @@
+Paused by the owner on 2026-12-13 after A6/A7; resume after the App Store review of 1.37.4 and the V3 social work.
+
 # V6 relay phase 1: backlog, gates, review pack
 
 Plan: `V6_RELAY_PHASE1.md`. Date: 2026-12-10. Sizes: S under half a day, M 1-2
