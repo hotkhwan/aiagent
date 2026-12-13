@@ -764,6 +764,12 @@ func (s *Service) runStream(w *bufio.Writer, conn net.Conn, done <-chan struct{}
 		now, ok := s.Store.IdentifyHash(tokenSum)
 		return ok && now.Role == es.scope.who.Role && now.UserID == es.scope.who.UserID && now.DeviceID == es.scope.who.DeviceID && now.OSUser == es.scope.who.OSUser
 	}
+	// An in-process connection (the relay bridge, V6 slice A6) can say when its client has gone; a TCP
+	// connection cannot, and is noticed at the next failed write as before. nil never fires.
+	var gone <-chan struct{}
+	if cn, ok := conn.(interface{ CloseNotify() <-chan struct{} }); ok {
+		gone = cn.CloseNotify()
+	}
 	if !write(helloFrame(rev, s.version())) {
 		return
 	}
@@ -774,6 +780,8 @@ func (s *Service) runStream(w *bufio.Writer, conn net.Conn, done <-chan struct{}
 	for {
 		select {
 		case <-done:
+			return
+		case <-gone:
 			return
 		case <-es.gone:
 			return

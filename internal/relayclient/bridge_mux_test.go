@@ -71,6 +71,12 @@ type muxRig struct {
 
 func newMuxRig(t *testing.T, b *Bridge, st *relaycrypto.DeviceStore, tok string) *muxRig {
 	t.Helper()
+	return newMuxRigLimits(t, b, st, tok, relaymux.Limits{})
+}
+
+// newMuxRigLimits is newMuxRig with both ends running the same (lowered) limits.
+func newMuxRigLimits(t *testing.T, b *Bridge, st *relaycrypto.DeviceStore, tok string, lim relaymux.Limits) *muxRig {
+	t.Helper()
 	id := mustID(t)
 	srv := relaycrypto.NewServer(id, relaycrypto.Options{Store: st})
 	k, _ := relaycrypto.GenerateDeviceKey(nil)
@@ -92,11 +98,11 @@ func newMuxRig(t *testing.T, b *Bridge, st *relaycrypto.DeviceStore, tok string)
 		t.Fatal(err)
 	}
 	ta, tb := newPipe()
-	c, err := relaymux.NewConn(relaymux.RoleClient, ta, dsess, relaymux.Options{})
+	c, err := relaymux.NewConn(relaymux.RoleClient, ta, dsess, relaymux.Options{Limits: lim})
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := relaymux.NewConn(relaymux.RoleServer, tb, ssess, relaymux.Options{Handler: b.Handler(ssess.DeviceHash())})
+	s, err := relaymux.NewConn(relaymux.RoleServer, tb, ssess, relaymux.Options{Limits: lim, Handler: b.Handler(ssess.DeviceHash())})
 	if err != nil {
 		t.Fatal(err)
 	}

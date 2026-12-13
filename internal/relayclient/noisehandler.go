@@ -36,6 +36,10 @@ type NoiseHandler struct {
 	// Bridge, when set (slice A5, flag --relay-noise), serves every request of an authenticated session
 	// through the mux layer and the HTTP bridge instead of the T1 test document.
 	Bridge *Bridge
+	// MuxLimits are the mux limits of every bridged session (zero: the plan's numbers). They can only be
+	// lowered (relaymux refuses a raised one) and are local configuration: nothing on the wire sets them.
+	// Tests lower them, e.g. the session lifetime of plan 4.5 (A7).
+	MuxLimits relaymux.Limits
 
 	mu sync.Mutex
 	// State is keyed by connection id AND the relay's generation, so a late
@@ -507,7 +511,7 @@ func (t *muxTransport) Close() error { t.once.Do(func() { close(t.done) }); retu
 // the device's close) the relay connection is closed too. h.mu is held.
 func (h *NoiseHandler) newMuxLocked(k connRef, sess *relaycrypto.Session, send func([]byte) error) (*muxState, error) {
 	tr := &muxTransport{in: make(chan []byte, muxInbox), send: send, done: make(chan struct{})}
-	conn, err := relaymux.NewConn(relaymux.RoleServer, tr, sess, relaymux.Options{Handler: h.Bridge.Handler(sess.DeviceHash())})
+	conn, err := relaymux.NewConn(relaymux.RoleServer, tr, sess, relaymux.Options{Limits: h.MuxLimits, Handler: h.Bridge.Handler(sess.DeviceHash())})
 	if err != nil {
 		return nil, err
 	}

@@ -41,9 +41,12 @@ func TestStartNoiseValidatesThenStartsWithoutBlocking(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	began := time.Now()
-	rt, err := StartNoise(ctx, Options{URL: "ws://127.0.0.1:1", StateDir: dir}, noApp)
+	rt, err := StartNoise(ctx, Options{URL: "ws://127.0.0.1:1", StateDir: dir, Stream: noApp}, noApp)
 	if err != nil || rt == nil {
 		t.Fatalf("StartNoise: %v", err)
+	}
+	if rt.Handler.Bridge.Stream == nil {
+		t.Fatal("the stream app (GET /events, A6) is not handed to the bridge")
 	}
 	if time.Since(began) > time.Second {
 		t.Fatal("StartNoise blocked on an unreachable relay")

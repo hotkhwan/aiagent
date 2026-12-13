@@ -828,6 +828,8 @@ type Options struct {
 	Logger   *log.Logger
 	// HandshakeTimeout and ConnIdleTimeout are the Client fields of the same name (0: 10 s and 5 min).
 	HandshakeTimeout, ConnIdleTimeout time.Duration
+	// Stream serves the bridge's stream route GET /events (--relay-noise only, slice A6; nil: 501).
+	Stream AppFunc
 }
 
 // KeyFileName is the server key's file in the state directory.

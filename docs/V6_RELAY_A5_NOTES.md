@@ -15,7 +15,7 @@ and refuses a `--relay-server-id` that is not the identity's own id (leave it em
 - Allowlist, matched byte for byte: `GET /me`, `GET /snapshot`, `GET /events`. The client's bytes never reach the
   app's router; the app is called with a fixed path from the table. Anything else (other method, other path,
   query, trailing slash, encoded or case variants) is 404 `AIAGENT_RELAY_ROUTE`.
-- `/events` is 501 `AIAGENT_RELAY_NOT_IMPLEMENTED` until slice A6 (SSE).
+- `/events` was 501 `AIAGENT_RELAY_NOT_IMPLEMENTED` until slice A6; it is now a live stream (`V6_RELAY_A6_A7_NOTES.md`).
 - Token binding first (`CheckTokenBinding`): the `X-Aiagent-Token` must be the token the Noise session's device
   was paired with, else 403 `AIAGENT_RELAY_DEVICE_MISMATCH`. The root admin token, another device's token, no
   token and a revoked device all end here, before any handler runs. Over plain HTTP nothing changes.

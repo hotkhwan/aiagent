@@ -3,6 +3,7 @@ package relayclient
 import (
 	"context"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -96,4 +97,43 @@ func TestR7NoiseHandlerReportsEstablished(t *testing.T) {
 	if !h.Established(1, 10) || h.Established(1, 11) || h.Established(2, 10) {
 		t.Fatal("Established must be true for exactly the (id, gen) that finished")
 	}
+}
+
+// asyncEstHandler is estHandler that also keeps the sender (as NoiseHandler with a Bridge does).
+type asyncEstHandler struct {
+	estHandler
+	mu   sync.Mutex
+	send func([]byte) error
+}
+
+func (h *asyncEstHandler) OpenGen(id, gen uint32, send func([]byte) error) {
+	h.mu.Lock()
+	h.send = send
+	h.mu.Unlock()
+}
+
+// A6: an open event stream with no events sends only keepalives, server to device. Payload in that direction
+// alone keeps the relayed connection out of the idle timeout; once it stops, the timeout applies again.
+func TestA6OutboundKeepalivesHoldTheConnectionOpen(t *testing.T) {
+	h := &asyncEstHandler{}
+	h.est.Store(true)
+	s, fc := r7Session(t, h, 60*time.Millisecond, 200*time.Millisecond)
+	s.control([]byte(`{"op":"open","conn":8,"gen":1}`))
+	h.mu.Lock()
+	send := h.send
+	h.mu.Unlock()
+	if send == nil {
+		t.Fatal("no sender")
+	}
+	for i := 0; i < 8; i++ { // 8 x 60 ms is well past one idle period, nothing comes from the device
+		time.Sleep(60 * time.Millisecond)
+		if err := send([]byte("keepalive")); err != nil {
+			t.Fatalf("send %d: %v", i, err)
+		}
+		if !s.has(8) {
+			t.Fatalf("a connection with outbound keepalives was closed after %d of them", i)
+		}
+	}
+	waitUntil(t, "the idle timeout once keepalives stop", 2*time.Second, func() bool { return !s.has(8) })
+	fc.waitWritten(t, isCloseOf("8"))
 }

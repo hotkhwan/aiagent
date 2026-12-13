@@ -78,6 +78,9 @@ var (
 	errIDOrder       = errors.New("relaymux: stream id not above the highest used")
 	errQueueFull     = errors.New("relaymux: outbound queue full")
 	errStreamReset   = errors.New("relaymux: stream reset")
+	// ErrSessionLifetime is the cause of an E_LIMIT that ended the session at its age, frame or byte limit
+	// (plan 4.5): reconnect with a fresh handshake.
+	ErrSessionLifetime = errors.New("relaymux: session lifetime reached, reconnect with a fresh handshake")
 )
 
 // RemoteError is an ERROR frame received from the peer.
@@ -167,6 +170,13 @@ type Conn struct {
 	running     int  // server handlers not yet returned (a canceled stream's handler counts until it returns)
 	done        chan struct{}
 	grace       *time.Timer
+	pinger      *time.Timer // PING while any stream is open (plan 4.3)
+	pings       uint64
+	// Lifetime counters (plan 4.5). Only this side moves them; no frame resets them, and they are bounded
+	// by the limits (2^20 + 1 frames, 512 MiB + one frame), so they cannot overflow.
+	sentFrames, recvFrames uint64
+	sentBytes, recvBytes   uint64
+	life                   *time.Timer
 
 	closeOnce sync.Once
 }
@@ -193,6 +203,8 @@ func NewConn(role Role, t Transport, s Sealer, o Options) (*Conn, error) {
 		sig: make(chan struct{}, 1), bcast: make(chan struct{}), done: make(chan struct{}), live: 2,
 	}
 	c.ctx, c.cancel = context.WithCancel(context.Background())
+	c.pinger = time.AfterFunc(lim.PingInterval, c.pingTick)
+	c.life = time.AfterFunc(lim.MaxSessionAge, func() { c.fatal(CodeLimit, ErrSessionLifetime) })
 	go c.readLoop()
 	go c.writeLoop()
 	return c, nil
@@ -206,6 +218,30 @@ func (c *Conn) Err() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.err
+}
+
+// pingTick sends one PING if a stream is open (plan 4.3: a long-lived stream shows the path is alive in both
+// directions every PingInterval), then re-arms. It never takes the reserve the control frames need: with the
+// queue that full the PING is skipped, not the session failed.
+func (c *Conn) pingTick() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return
+	}
+	if len(c.streams) > 0 && c.roomLocked() {
+		c.pings++
+		c.enqueueLocked(Frame{Kind: KindPing, Body: binary.BigEndian.AppendUint64(nil, c.pings)})
+	}
+	c.pinger.Reset(c.lim.PingInterval)
+}
+
+// Running is how many handlers have not returned yet. Each holds one of the MaxStreams slots until it does,
+// whatever happened to its stream (R7-M1); a long-lived stream (SSE) holds its slot for its whole life.
+func (c *Conn) Running() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.running
 }
 
 // Close ends the session without telling the peer why.
@@ -264,6 +300,8 @@ func (c *Conn) closeLocked(cause error) {
 	c.closed = true
 	c.err = cause
 	c.outq = nil
+	c.pinger.Stop()
+	c.life.Stop()
 	c.endAllLocked()
 	c.cancel()
 	c.signal()
@@ -366,6 +404,15 @@ func (c *Conn) writeLoop() {
 		it := c.outq[0]
 		c.outq[0] = outItem{}
 		c.outq = c.outq[1:]
+		w := wireLen(len(it.f.Body))
+		if !it.fatal && c.overLifetimeLocked(w) {
+			// the closing ERROR takes the slot kept for it: it is the last frame of the session
+			c.failLocked(CodeLimit, ErrSessionLifetime)
+			c.mu.Unlock()
+			continue
+		}
+		c.sentFrames++
+		c.sentBytes += uint64(w)
 		if len(c.outq)+1 >= c.lim.MaxQueue-min(c.lim.MaxQueue/4, 2*c.lim.MaxStreams) { // room again for blocked writers
 			c.broadcastLocked()
 		}
@@ -385,6 +432,23 @@ func (c *Conn) writeLoop() {
 			return
 		}
 	}
+}
+
+// wireLen is the size on the wire of a frame with an n-byte body: outer header, mux header, body, AEAD tag.
+func wireLen(n int) int { return len(dataAD) + HeaderLen + n + tagLen }
+
+// overLifetimeLocked: would sending one more ordinary frame of w wire bytes leave no room for the closing
+// ERROR within the frame and byte limits (plan 4.5)?
+func (c *Conn) overLifetimeLocked(w int) bool {
+	return c.sentFrames+2 > uint64(c.lim.MaxSessionFrames) ||
+		c.sentBytes+c.recvBytes+uint64(w)+uint64(wireLen(4)) > uint64(c.lim.MaxSessionBytes)
+}
+
+// Usage is what the session has moved so far: wire bytes sent and received (plan 4.5 counts both).
+func (c *Conn) Usage() (sent, received uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sentBytes, c.recvBytes
 }
 
 func (c *Conn) writeFrame(f Frame) error {
@@ -424,6 +488,17 @@ func (c *Conn) handleWire(msg []byte) bool {
 	// Every check that needs no key comes first and allocates nothing.
 	if len(msg) < len(dataAD)+tagLen || len(msg) > maxWire || msg[0] != dataAD[0] || msg[1] != dataAD[1] {
 		c.fatal(CodeProto, errBadWire)
+		return false
+	}
+	// Lifetime (plan 4.5), before the frame is decrypted: a peer may send its closing ERROR as frame number
+	// MaxSessionFrames, never more.
+	c.mu.Lock()
+	c.recvFrames++
+	c.recvBytes += uint64(len(msg))
+	over := c.recvFrames > uint64(c.lim.MaxSessionFrames) || c.sentBytes+c.recvBytes > uint64(c.lim.MaxSessionBytes)
+	c.mu.Unlock()
+	if over {
+		c.fatal(CodeLimit, ErrSessionLifetime)
 		return false
 	}
 	plain, err := c.sl.OpenAD(msg[:len(dataAD)], msg[len(dataAD):])
