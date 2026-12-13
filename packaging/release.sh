@@ -62,6 +62,9 @@ key="${AIAGENT_RELEASE_KEY:-$HOME/.aiagent-keys/aiagent-release-ed25519.pem}"
 tag="v$ver"
 
 if [ "$build_only" = no ]; then
+	# a checkout that carries a PRIVATE_BUILD marker holds code that is not published: this
+	# script tags and publishes to the PUBLIC repository, so it must never run there
+	[ ! -e "$root/PRIVATE_BUILD" ] || { echo "PRIVATE_BUILD is present: this tree holds unpublished code; releases are cut from the public repository only" >&2; exit 1; }
 	[ "$(git -C "$root" rev-parse --abbrev-ref HEAD)" = main ] || { echo "not on main" >&2; exit 1; }
 	# tracked files must be committed; untracked files only matter if the build
 	# would pick them up (Go sources, go.mod/go.sum, embedded web files)

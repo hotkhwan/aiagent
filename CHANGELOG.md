@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## Unreleased
+
+- chore(release): `packaging/release.sh` refuses to publish from a checkout that carries a `PRIVATE_BUILD` marker file, so a tree with unpublished code can never be tagged and released to the public repository
+
 ## v1.32.20 (2026-12-13)
 
 - fix(models): every Claude Code session aiagent starts now gets `CLAUDE_CODE_SUBAGENT_MODEL` (the small tier, not forced), not only room sessions on Linux; an admin session on the Mac whose main model was Opus used to pass Opus on to the sub-agents it spawned without naming a model (server Go, web and launcher script only; no app, pairing, login, paywall or version change; the owner must deploy the service and hand-install `packaging/agent-loop.sh` on Linux hosts). Covered: sessions opened from the web or by delegation, the background resume, the root keep-alive helper, and the headless worker. Each gets the variable as its own `tmux -e NAME=value` argument (never a shell string), validated like any model id.
