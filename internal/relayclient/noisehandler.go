@@ -40,6 +40,10 @@ type NoiseHandler struct {
 	// lowered (relaymux refuses a raised one) and are local configuration: nothing on the wire sets them.
 	// Tests lower them, e.g. the session lifetime of plan 4.5 (A7).
 	MuxLimits relaymux.Limits
+	// Pairing, when set (slice A3), lets a device pair over the relay with PAIR_M1 (IKpsk2 with the world's
+	// one-time ticket) before it has a key on the allowlist. nil: PAIR_M1 is refused like any other bad
+	// first message.
+	Pairing *PairGate
 
 	mu sync.Mutex
 	// State is keyed by connection id AND the relay's generation, so a late
@@ -124,6 +128,14 @@ func (h *NoiseHandler) ServeGen(connID, gen uint32, payload []byte) ([]byte, err
 	ms := h.muxes[k]
 	h.mu.Unlock()
 	if sess == nil {
+		if h.Pairing != nil {
+			if handled, reply, err := h.Pairing.serve(h, k, payload); handled {
+				if err != nil {
+					h.ClosedGen(connID, gen)
+				}
+				return reply, err
+			}
+		}
 		return h.handshake(k, payload)
 	}
 	if ms != nil { // A5: the mux opens and seals its own frames; nothing is answered here
@@ -155,9 +167,12 @@ func (h *NoiseHandler) ServeGen(connID, gen uint32, payload []byte) ([]byte, err
 // Established implements HandshakeReporter: true once the handshake of (id, gen) finished and its session is
 // installed (until the connection is closed).
 func (h *NoiseHandler) Established(id, gen uint32) bool {
+	k := connRef{id, gen}
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.conns[connRef{id, gen}] != nil
+	ok := h.conns[k] != nil
+	h.mu.Unlock()
+	// a pairing that proved the ticket counts too: the owner may take minutes (idle timeout, not the 10 s deadline)
+	return ok || (h.Pairing != nil && h.Pairing.established(k))
 }
 
 // markClosedLocked remembers that (id, gen) is closed. Generation 0 is the
@@ -189,6 +204,10 @@ func (h *NoiseHandler) handshake(k connRef, msg1 []byte) ([]byte, error) {
 	if _, closed := h.closedGen[k]; closed {
 		h.mu.Unlock()
 		return nil, errors.New("noise handler: connection already closed")
+	}
+	if len(h.pending)+h.Pairing.awaiting() >= maxUnfinished { // plan 4.2: at most 8 unfinished handshakes
+		h.mu.Unlock()
+		return nil, errors.New("noise handler: too many unfinished handshakes")
 	}
 	mark := h.nextGenLocked()
 	if _, dup := h.seen[sum]; dup {
@@ -332,6 +351,9 @@ func (h *NoiseHandler) Closed(connID uint32) {
 		}
 	}
 	h.mu.Unlock()
+	if h.Pairing != nil {
+		h.Pairing.dropID(connID)
+	}
 	for _, ms := range muxes {
 		ms.conn.Close()
 	}
@@ -353,6 +375,9 @@ func (h *NoiseHandler) ClosedGen(connID, gen uint32) {
 	delete(h.pending, k)
 	h.markClosedLocked(k)
 	h.mu.Unlock()
+	if h.Pairing != nil {
+		h.Pairing.drop(k)
+	}
 	if ms != nil {
 		ms.conn.Close()
 	}
@@ -445,7 +470,7 @@ type AsyncOpener interface {
 
 // OpenGen implements AsyncOpener. Only a handler with a Bridge keeps the sender.
 func (h *NoiseHandler) OpenGen(id, gen uint32, send func([]byte) error) {
-	if h.Bridge == nil {
+	if h.Bridge == nil && h.Pairing == nil {
 		return
 	}
 	h.mu.Lock()
@@ -529,4 +554,50 @@ func (h *NoiseHandler) newMuxLocked(k connRef, sess *relaycrypto.Session, send f
 		}
 	}()
 	return ms, nil
+}
+
+// senderFor is the sender the client gave OpenGen for (id, gen), nil if none.
+func (h *NoiseHandler) senderFor(k connRef) func([]byte) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.senders[k]
+}
+
+// pendingCount is the number of IK handshakes in flight.
+func (h *NoiseHandler) pendingCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.pending)
+}
+
+// reserveM1 marks a handshake message as seen; false if it was already. releaseM1 undoes it for a handshake
+// that failed (junk must not flush real entries); keepM1 moves a message that authenticated into the bounded
+// FIFO. The same memory serves IK message 1 and PAIR_M1.
+func (h *NoiseHandler) reserveM1(sum [32]byte) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if _, dup := h.seen[sum]; dup {
+		return false
+	}
+	if h.seen == nil {
+		h.seen = map[[32]byte]struct{}{}
+	}
+	h.seen[sum] = struct{}{}
+	return true
+}
+
+func (h *NoiseHandler) releaseM1(sum [32]byte) {
+	h.mu.Lock()
+	delete(h.seen, sum)
+	h.mu.Unlock()
+}
+
+func (h *NoiseHandler) keepM1(sum [32]byte) {
+	h.mu.Lock()
+	h.order = append(h.order, sum)
+	if len(h.order) > maxSeenM1 {
+		delete(h.seen, h.order[0])
+		h.order = h.order[1:]
+	}
+	h.mu.Unlock()
 }

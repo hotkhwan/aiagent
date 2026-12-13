@@ -29,6 +29,7 @@ type worldFix struct {
 	home     string
 	proc     string
 	app      *fiber.App
+	svc      *world.Service
 	store    *world.Store
 	rootTok  string
 	adminDev world.DeviceToken
@@ -51,7 +52,7 @@ func newWorldFix(t *testing.T) *worldFix {
 	svc := world.NewService(store, col, au)
 	app := fiber.New(fiber.Config{Immutable: true})
 	svc.Mount(app)
-	f := &worldFix{home: home, proc: filepath.Join(dir, "proc"), app: app, store: store}
+	f := &worldFix{home: home, proc: filepath.Join(dir, "proc"), app: app, svc: svc, store: store}
 	if f.rootTok, err = store.Enable("test"); err != nil {
 		t.Fatal(err)
 	}

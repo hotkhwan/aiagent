@@ -1,0 +1,426 @@
+package relayclient
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/hotkhwan/aiagent/internal/relaycrypto"
+)
+
+// Pairing over the relay (V6 relay slice A3, docs/V6_RELAY_PHASE1.md 4.2).
+//
+// Wire: the device's first payload on a pairing connection is PAIR_M1 = 0x01 0x01 || IKpsk2 message 1 (98
+// bytes). The server answers PAIR_M2 = 0x01 0x02 || message 2. The device then sends its key-confirmation
+// frame (the Noise transport frame of relaycrypto, no outer header), and waits. After the owner has typed
+// the 6 digits, the server's only answer is one Noise frame holding {"ok":true,"token":..,"deviceId":..}.
+// An IK first message is exactly 96 bytes with no header (T1), so the two cannot be mistaken for each other.
+//
+// The pre-shared key is the 32 bytes of the world's one-time pairing ticket. The world takes the ticket
+// (PairBackend.TakePairTicket, the same atomic take as the HTTP redeem) at the first handshake message,
+// win or lose, so a ticket pairs once, over HTTP or over the relay, never both.
+
+const (
+	pairVer    = 0x01
+	pairTypeM1 = 0x01
+	pairTypeM2 = 0x02
+	pairM1Len  = 2 + 96 // header + Noise IK message 1 with an empty payload
+
+	// maxHandshakeMsgs is the plan's cap of 4.2: handshake messages from one connection before it is closed.
+	maxHandshakeMsgs = 5
+	// maxUnfinished is the plan's cap of 4.2 on handshakes that have not finished, relay-wide (the relay's
+	// own device cap is the same number).
+	maxUnfinished = 8
+)
+
+// PairBackend is the world's side of a pairing ticket. *world.Service implements it.
+type PairBackend interface {
+	// TakePairTicket consumes ticket once (the same step as the HTTP redeem). ok false: unknown, used,
+	// expired or its page token is gone. mint is called after the owner's confirmation and returns the new
+	// device's id and token.
+	TakePairTicket(ticket string) (mint func(name, platform, model string) (deviceID, token string, err error), ok bool)
+}
+
+var (
+	errPairNoOffer  = errors.New("relay pairing: no ticket is open")
+	errPairBusy     = errors.New("relay pairing: a pairing is already in flight")
+	errPairCap      = errors.New("relay pairing: too many unfinished handshakes")
+	errPairReplay   = errors.New("relay pairing: handshake message replayed")
+	errPairState    = errors.New("relay pairing: unexpected message")
+	errPairTooMany  = errors.New("relay pairing: too many handshake messages on this connection")
+	errPairNothing  = errors.New("relay pairing: nothing is waiting for the owner")
+	errPairNoSender = errors.New("relay pairing: no sender for this connection")
+)
+
+type pairState int
+
+const (
+	pairAwaitConfirm pairState = iota + 1 // M2 sent, the device has not proven it knew the ticket
+	pairAwaitSAS                          // proven; waiting for the owner's 6 digits
+	pairConfirming                        // the owner's attempt is running (one attempt only)
+	pairDone                              // token sent, or the attempt failed; nothing more is accepted
+)
+
+type pairOffer struct {
+	secret  [32]byte
+	expires time.Time
+}
+
+type pairConn struct {
+	state      pairState
+	sp         *relaycrypto.ServerPairing
+	mint       func(name, platform, model string) (string, string, error)
+	send       func([]byte) error
+	sum        [32]byte // hash of PAIR_M1, the replay-memory key
+	deviceHash string
+}
+
+// PairGate runs pairing over the relay for a NoiseHandler. Zero value plus Server and Backend is usable.
+// It implements world.RelayPairing (OfferPairTicket, ConfirmPairSAS).
+type PairGate struct {
+	// Server is the Noise server whose allowlist a paired device joins. It needs a device store.
+	Server *relaycrypto.Server
+	// Backend takes tickets and mints tokens; nil refuses every pairing.
+	Backend PairBackend
+	// Now is the clock for offer expiry; nil is time.Now.
+	Now func() time.Time
+	// OnWindow is told when the relay's pair window must open (until) or close (zero time): Client.SetPairWindow.
+	OnWindow func(until time.Time)
+	// OnAllowChanged tells the relay the allowlist changed: Client.NotifyDevicesChanged.
+	OnAllowChanged func()
+	// Logger gets error classes only, never a ticket, token, key or SAS.
+	Logger interface{ Printf(string, ...any) }
+
+	mu    sync.Mutex
+	h     *NoiseHandler
+	offer *pairOffer
+	conns map[connRef]*pairConn
+	msgs  map[connRef]int
+	await atomic.Int32 // connections in pairAwaitConfirm
+}
+
+func (g *PairGate) now() time.Time {
+	if g.Now != nil {
+		return g.Now()
+	}
+	return time.Now()
+}
+
+func (g *PairGate) logf(format string, args ...any) {
+	if g.Logger != nil {
+		g.Logger.Printf(format, args...)
+	}
+}
+
+// ticketOf is the ticket string of 32 secret bytes (pair.go: pair_ + base64url).
+func ticketOf(secret [32]byte) string {
+	return "pair_" + base64.RawURLEncoding.EncodeToString(secret[:])
+}
+
+// OfferPairTicket records the newest ticket the world issued (world.RelayPairing). The relay is told to
+// open its pair window until the ticket ends. A malformed ticket is ignored. The ticket is not stored by
+// string: only its 32 bytes, which are the pre-shared key.
+func (g *PairGate) OfferPairTicket(ticket string, expires time.Time) {
+	raw, err := base64.RawURLEncoding.DecodeString(trimPairPrefix(ticket))
+	if err != nil || len(raw) != 32 || !g.now().Before(expires) {
+		return
+	}
+	o := &pairOffer{expires: expires}
+	copy(o.secret[:], raw)
+	g.mu.Lock()
+	g.offer = o
+	g.mu.Unlock()
+	if g.OnWindow != nil {
+		g.OnWindow(expires)
+	}
+}
+
+func trimPairPrefix(t string) string {
+	if len(t) > 5 && t[:5] == "pair_" {
+		return t[5:]
+	}
+	return ""
+}
+
+// isPairM1 says whether a first payload is PAIR_M1. The test is the exact length and header, so an IK
+// message 1 (96 bytes) is never taken for one.
+func isPairM1(p []byte) bool {
+	return len(p) == pairM1Len && p[0] == pairVer && p[1] == pairTypeM1
+}
+
+// admitMsg counts one handshake message of connection k and reports whether it is still within the cap.
+func (g *PairGate) admitMsg(k connRef) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.msgs == nil {
+		g.msgs = map[connRef]int{}
+	}
+	g.msgs[k]++
+	return g.msgs[k] <= maxHandshakeMsgs
+}
+
+func (g *PairGate) forgetMsgs(k connRef) {
+	g.mu.Lock()
+	delete(g.msgs, k)
+	g.mu.Unlock()
+}
+
+// awaiting is how many pairings have answered M2 and not yet proven the ticket.
+func (g *PairGate) awaiting() int {
+	if g == nil {
+		return 0
+	}
+	return int(g.await.Load())
+}
+
+// established says whether connection k has proven the ticket: from then the 10 s handshake deadline no
+// longer applies (the owner may take minutes) and the idle timeout does.
+func (g *PairGate) established(k connRef) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	pc := g.conns[k]
+	return pc != nil && pc.state >= pairAwaitSAS
+}
+
+// serve handles a payload of a connection that is not an established IK session. handled false: it is not a
+// pairing message and the caller treats it as IK message 1.
+func (g *PairGate) serve(h *NoiseHandler, k connRef, payload []byte) (handled bool, reply []byte, err error) {
+	g.mu.Lock()
+	g.h = h
+	pc := g.conns[k]
+	g.mu.Unlock()
+	if pc == nil {
+		if !isPairM1(payload) {
+			return false, nil, nil
+		}
+		if !g.admitMsg(k) {
+			return true, nil, errPairTooMany
+		}
+		reply, err = g.begin(h, k, payload)
+		return true, reply, err
+	}
+	if !g.admitMsg(k) {
+		return true, nil, errPairTooMany
+	}
+	g.mu.Lock()
+	st := pc.state
+	g.mu.Unlock()
+	if st != pairAwaitConfirm {
+		return true, nil, errPairState // while the owner decides the device says nothing
+	}
+	if err := pc.sp.Complete(payload); err != nil {
+		return true, nil, err
+	}
+	g.mu.Lock()
+	pc.state = pairAwaitSAS
+	g.mu.Unlock()
+	g.await.Add(-1)
+	h.keepM1(pc.sum)
+	return true, nil, nil
+}
+
+// begin answers PAIR_M1: replay memory, the in-flight and unfinished caps, then the one atomic ticket take,
+// then message 2. Anything that fails before the take leaves the open ticket untouched.
+func (g *PairGate) begin(h *NoiseHandler, k connRef, frame []byte) ([]byte, error) {
+	if g.Backend == nil || g.Server == nil {
+		return nil, errPairNoOffer
+	}
+	sum := sha256.Sum256(frame)
+	send := h.senderFor(k)
+	if send == nil {
+		return nil, errPairNoSender
+	}
+	if !h.reserveM1(sum) {
+		return nil, errPairReplay
+	}
+	release := func() { h.releaseM1(sum) }
+	if h.pendingCount()+g.awaiting() >= maxUnfinished {
+		release()
+		return nil, errPairCap
+	}
+
+	g.mu.Lock()
+	for _, other := range g.conns {
+		if other.state != pairDone {
+			g.mu.Unlock()
+			release()
+			return nil, errPairBusy
+		}
+	}
+	o := g.offer
+	if o == nil || !g.now().Before(o.expires) {
+		g.offer = nil
+		g.mu.Unlock()
+		release()
+		return nil, errPairNoOffer
+	}
+	g.offer = nil // taken: win or lose, this ticket is not offered again
+	pc := &pairConn{state: pairAwaitConfirm, send: send, sum: sum}
+	if g.conns == nil {
+		g.conns = map[connRef]*pairConn{}
+	}
+	g.conns[k] = pc // holds the in-flight slot from here
+	g.mu.Unlock()
+	g.await.Add(1)
+	if g.OnWindow != nil {
+		g.OnWindow(time.Time{}) // the relay's window closes with the ticket
+	}
+
+	fail := func(err error) ([]byte, error) {
+		g.mu.Lock()
+		if g.conns[k] == pc {
+			delete(g.conns, k)
+		}
+		g.mu.Unlock()
+		g.await.Add(-1)
+		release()
+		return nil, err
+	}
+	mint, ok := g.Backend.TakePairTicket(ticketOf(o.secret))
+	if !ok {
+		return fail(relaycrypto.ErrNoPairing)
+	}
+	msg2, sp, err := g.Server.AcceptPairingWith(frame[2:], o.secret[:], o.expires)
+	clear(o.secret[:])
+	if err != nil {
+		return fail(err)
+	}
+	g.mu.Lock()
+	pc.sp, pc.mint, pc.deviceHash = sp, mint, sp.DeviceHash()
+	g.mu.Unlock()
+	return append([]byte{pairVer, pairTypeM2}, msg2...), nil
+}
+
+// drop forgets everything about connection k (closed by either side). A pairing the owner has not decided
+// is cancelled; the allowlist is never touched.
+func (g *PairGate) drop(k connRef) {
+	g.mu.Lock()
+	pc := g.conns[k]
+	h := g.h
+	delete(g.conns, k)
+	delete(g.msgs, k)
+	g.mu.Unlock()
+	if pc == nil {
+		return
+	}
+	switch pc.state {
+	case pairAwaitConfirm:
+		g.await.Add(-1)
+		if h != nil {
+			h.releaseM1(pc.sum)
+		}
+		fallthrough
+	case pairAwaitSAS:
+		if pc.deviceHash != "" && g.Server != nil {
+			g.Server.DropPending(pc.deviceHash)
+		}
+	}
+}
+
+// dropID is drop for every connection with that id (the id-only close path).
+func (g *PairGate) dropID(id uint32) {
+	g.mu.Lock()
+	var ks []connRef
+	for k := range g.conns {
+		if k.id == id {
+			ks = append(ks, k)
+		}
+	}
+	for k := range g.msgs {
+		if k.id == id {
+			ks = append(ks, k)
+		}
+	}
+	g.mu.Unlock()
+	for _, k := range ks {
+		g.drop(k)
+	}
+}
+
+// ConfirmPairSAS is the owner typing the 6 digits (world.RelayPairing). One attempt for the one pairing
+// that is waiting. A match mints the device token (the HTTP redeem's code), persists the binding to its
+// deviceHash, allows the device and sends the token to it inside the Noise session. Every failure closes the
+// pairing connection and returns one error.
+func (g *PairGate) ConfirmPairSAS(sas string) error {
+	g.mu.Lock()
+	var k connRef
+	var pc *pairConn
+	for ck, c := range g.conns {
+		if c.state == pairAwaitSAS {
+			k, pc = ck, c
+			break
+		}
+	}
+	if pc == nil {
+		g.mu.Unlock()
+		return errPairNothing
+	}
+	pc.state = pairConfirming
+	h := g.h
+	g.mu.Unlock()
+
+	var token, devID string
+	short := pc.deviceHash
+	if len(short) > 8 {
+		short = short[:8]
+	}
+	sess, err := g.Server.ConfirmBound(pc.deviceHash, sas, func() (relaycrypto.DeviceBinding, error) {
+		id, tok, err := pc.mint("relay "+short, "", "")
+		if err != nil {
+			return relaycrypto.DeviceBinding{}, err
+		}
+		sum := sha256.Sum256([]byte(tok))
+		token, devID = tok, id
+		return relaycrypto.DeviceBinding{DeviceID: id, Name: "relay " + short, TokenHash: hex.EncodeToString(sum[:])}, nil
+	}, func(b relaycrypto.DeviceBinding) {
+		g.logf("relay pairing: device %.8s could not be stored; its token (id %s) is not delivered, revoke it in the device list", pc.deviceHash, b.DeviceID)
+	})
+	finish := func() {
+		g.mu.Lock()
+		pc.state = pairDone
+		g.mu.Unlock()
+	}
+	if err != nil {
+		finish()
+		g.closeConn(h, k)
+		return err
+	}
+	defer sess.Close() // the pairing session ends here; the device comes back with IK
+	if g.OnAllowChanged != nil {
+		g.OnAllowChanged()
+	}
+	body, _ := json.Marshal(struct {
+		OK       bool   `json:"ok"`
+		Token    string `json:"token"`
+		DeviceID string `json:"deviceId"`
+	}{true, token, devID})
+	frame, err := sess.Seal(body)
+	if err == nil {
+		err = pc.send(frame)
+	}
+	finish()
+	if err != nil {
+		// the device never got its token: take it off the allowlist; the world's record stays visible to the owner
+		g.logf("relay pairing: the token for device %.8s could not be delivered: %v", pc.deviceHash, err)
+		_, _ = g.Server.RevokeDevice(pc.deviceHash)
+		g.closeConn(h, k)
+		return err
+	}
+	return nil
+}
+
+// closeConn ends connection k here and at the relay.
+func (g *PairGate) closeConn(h *NoiseHandler, k connRef) {
+	if h == nil {
+		return
+	}
+	h.ClosedGen(k.id, k.gen)
+	if h.CloseConn != nil {
+		h.CloseConn(k.id, k.gen)
+	}
+}

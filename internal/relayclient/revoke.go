@@ -48,6 +48,53 @@ func (c *Client) CloseConn(id, gen uint32) {
 	s.dropConn(id, cs, true)
 }
 
+// maxPairWindow keeps the window we ask for under the Worker's own limit (10 minutes from its clock), so
+// a little clock difference never makes it refuse the message.
+const maxPairWindow = 590 * time.Second
+
+// SetPairWindow tells the relay that a pairing ticket is open until the given time (a zero time, or one in
+// the past, closes the window). While it is open the relay admits a device socket that is not on the allow
+// list; it closes when the server says so, when its expiry passes, and when this server's socket ends, so
+// the value is sent again at every reconnect while it is still in the future (docs/adr/0003). Safe from any
+// goroutine; never blocks.
+func (c *Client) SetPairWindow(until time.Time) {
+	c.defaults()
+	var u int64
+	if !until.IsZero() {
+		limit := c.Now().Add(maxPairWindow)
+		if until.After(limit) {
+			until = limit
+		}
+		if until.After(c.Now()) {
+			u = until.Unix()
+		}
+	}
+	c.pairEnd.Store(u)
+	if s := c.cur.Load(); s != nil {
+		if err := s.sendPair(true); err != nil {
+			s.cancel()
+		}
+	}
+}
+
+// sendPair writes the current pair window to the relay: open until pairEnd, or closed (until 0). At a
+// reconnect (always false) nothing is sent for a closed window, which is the Worker's default.
+func (s *session) sendPair(always bool) error {
+	u := s.c.pairEnd.Load()
+	if u != 0 && u <= s.c.Now().Unix() {
+		s.c.pairEnd.CompareAndSwap(u, 0)
+		u = 0
+	}
+	if u == 0 && !always {
+		return nil
+	}
+	b, _ := json.Marshal(struct {
+		Op    string `json:"op"`
+		Until int64  `json:"until"`
+	}{"pair", u})
+	return s.write(Text, b)
+}
+
 // allowList is what the relay is told it may admit: AllowFn if set (else Allow), without anything whose
 // removal is still pending, so a stale list can never put a revoked device back. At most MaxDevices valid
 // hashes, no repeats.

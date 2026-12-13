@@ -171,6 +171,7 @@ type Client struct {
 	once    sync.Once
 	wake    chan struct{}           // NotifyDevicesChanged, capacity 1
 	cur     atomic.Pointer[session] // the live relay session, if any
+	pairEnd atomic.Int64            // unix seconds the relay's pair window should stay open until, 0 closed (SetPairWindow)
 	hung    atomic.Int64            // Closed callbacks abandoned after the timeout
 	running atomic.Int32            // Closed callbacks running right now (bounded by maxHungCallbacks)
 }
@@ -393,6 +394,9 @@ func (c *Client) session(ctx context.Context, u, key string) error {
 	c.cur.Store(s)
 	defer c.cur.CompareAndSwap(s, nil)
 	if err := s.sendAllow(); err != nil {
+		return err
+	}
+	if err := s.sendPair(false); err != nil {
 		return err
 	}
 	s.wg.Add(1)
