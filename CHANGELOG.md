@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## Unreleased
+
+- feat(relay): pairing over the V6 relay (slice A3), still off by default behind `--relay-noise` and not for real data (gate G1; server Go only; no app, web UI, login, paywall or Worker change; no mutation route over the relay). A device that is not on any allow list pairs with Noise IKpsk2 using the one-time pairing ticket as the pre-shared key; the ticket is taken by the same single atomic step as the HTTP redeem, so it pairs once, over HTTP or over the relay, never both. The owner types the 6 digits the phone shows into `POST /aiagent/api/connect/pair/confirm` (admin only, answers 404 unless `--relay-noise` is on); only then is the device token minted, by the code the HTTP redeem uses, bound to the device's Noise key, and sent inside the Noise session. The relay's pair window opens with the ticket and closes when it is taken. The handshake caps of plan 4.2 (5 messages per connection, one pairing in flight, 8 unfinished handshakes) are in. AI-assisted work, not an independent cryptographic audit (docs/V6_RELAY_A3_NOTES.md).
+
 ## v1.32.24 (2026-12-13)
 
 - fix(review): the Pass / Needs changes bar and the placeholders in a review page's frame now follow the page language (en, th, ja, ru, zh); the frame takes the labels from its parent window only and stays Thai if none arrive. Web only; no app, pairing, login, paywall or wire change.

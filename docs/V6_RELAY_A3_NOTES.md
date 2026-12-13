@@ -1,0 +1,127 @@
+# V6 relay slice A3: pairing over the relay
+
+Status: branch `feat/relay-a3` (from main 16dc321, v1.32.24). Server side Go only: no Worker change, no web UI,
+no Flutter app, no login or paywall change. Gate G1 is NOT passed: `--relay-noise` stays default off, test
+payloads only, no real customer data. No mutation route is carried over the relay (G2); the relay's route
+allowlist is still `GET /me`, `/snapshot`, `/events`. No production Worker (G3). AI-assisted work, not an
+independent cryptographic audit; the review pack (backlog section 4) has not been run on this slice.
+
+## What it does
+
+A device that is not on any allow list pairs through the relay with Noise IKpsk2, using the same one-time ticket
+the QR code carries as the pre-shared key, and gets a device token minted by the same code the HTTP redeem uses.
+
+```
+owner page --POST /connect/pair--> world: issue ticket (pair.go)  --OfferPairTicket--> PairGate (newest offer only)
+                                                                       |--SetPairWindow(until)--> Worker: pair window opens
+device --WS (aiagent.device.<hash>)--> Worker admits it (window open) --> server
+device --PAIR_M1 (01 01 || IKpsk2 msg1)--> PairGate.begin:
+            replay memory, caps, then ONE atomic take of the ticket in the world (pairState.take, the HTTP redeem's step)
+            window closes at the Worker; AcceptPairingWith(msg1, ticket bytes, expiry)
+device <--PAIR_M2 (01 02 || msg2)--
+device --confirm frame (Noise transport frame, proof it knew the ticket)--> ServerPairing.Complete (parked, NOT allowed)
+device shows the 6-digit SAS (from the handshake hash; the relay cannot compute it)
+owner types it: POST /aiagent/api/connect/pair/confirm {"sas":"123456"} (admin only)
+            -> PairGate.ConfirmPairSAS -> Server.ConfirmBound:
+               SAS match -> world mint (audit line, AddDevice) -> persist binding (deviceHash <-> token hash) -> allow
+device <-- one Noise frame {"ok":true,"token":..,"deviceId":..} (first and only answer; the token never leaves the session)
+device later: IK (no ticket) as before; token bound to its deviceHash (CheckTokenBinding), exactly as A4
+```
+
+| Piece | Where |
+|---|---|
+| `AcceptPairingWith` (caller-owned secret and expiry), `ConfirmBound` (mint only after SAS, persist before allow, unbind on store failure), `DropPending` (forget an unconfirmed device, never touch the allowlist) | `internal/relaycrypto/handshake.go` |
+| `world.RelayPairing` hook, `Service.TakePairTicket`, shared `mintPaired` (used by `handlePairRedeem` too), `POST /connect/pair/confirm` | `internal/world/pair.go`, `pair_relay.go`, `http.go` |
+| `PairGate` (offer, caps, state machine, confirm), `NoiseHandler.Pairing`, `Client.SetPairWindow` (`{"op":"pair","until":N}`, resent at reconnect while still in the future, clamped to 590 s) | `internal/relayclient/pairing.go`, `noisehandler.go`, `revoke.go`, `client.go` |
+| flag wiring: `StartNoise` builds the gate, `wirePairing` joins it to the world (nothing joined with the flag off) | `internal/relayclient/startnoise.go`, `cmd/aiagent/relay_noise.go`, `main.go` |
+
+Wire: PAIR_M1 is exactly 98 bytes (`01 01` + the 96-byte IK message with an empty payload), PAIR_M2 is `01 02` +
+message 2. An IK first message is 96 bytes with no header (T1), so the two cannot be mistaken for each other. The
+confirm frame and the token frame are raw Noise transport frames, as in the prototype and the vectors (no outer
+header, no AD). `vectors.json` is not changed.
+
+## The single ticket take
+
+`PairGate.begin` calls `world.Service.TakePairTicket`, which is `pairState.take` (lookup and delete under one
+mutex, expiry checked) followed by the same "page token still valid" check as the HTTP redeem. Whichever of HTTP
+and relay takes the ticket first wins; the other finds nothing. The take happens at the first handshake message,
+win or lose (plan 4.2 step 3), before the owner has confirmed. Tests: `TestPairOverRelayTicketReusedViaHTTPThenRelay`,
+`TestPairOverRelayTicketReusedViaRelayThenHTTP`, `TestPairOverRelayConcurrentHTTPAndRelayHaveOneWinner` (20 rounds,
+exactly one winner), `TestTakePairTicketIsTheSameSingleUseAsHTTPRedeem` (world).
+
+## Caps of plan 4.2 (what is done and how)
+
+| Plan | Implementation | Test |
+|---|---|---|
+| one pairing in flight | a second PAIR_M1 while any pairing connection is not done is refused **before** the ticket is taken (the refused attempt does not burn the open ticket) | `TestPairOverRelayOnePairingInFlight` |
+| at most 5 handshake messages per connId | `admitMsg` counts every message of a pairing connection; the 6th is refused. In practice the state machine closes earlier: any message other than the confirm frame, and a second confirm frame, ends the connection at message 3 at the latest. The counter is a backstop. | `TestPairOverRelayHandshakeCaps/message_cap...`, `.../a_pairing_connection_is_closed...` |
+| at most 8 unfinished handshakes | `len(pending IK) + pairings that have not proven the ticket` is checked before an IK or a PAIR_M1 starts; the 9th is refused (a refused PAIR_M1 leaves the ticket open) | `.../at_most_8_unfinished_handshakes` (white box: fills `pending`) |
+| handshake finishes in 10 s | already R7 (`HandshakeTimeout`). A pairing is "established" (so exempt from the 10 s deadline, subject to the 5 min idle timeout) only once the device proved the ticket with the confirm frame; a squatter that never confirms is closed at 10 s and frees the slot | `TestPairSquatterThatNeverConfirmsIsForgotten`, `TestPairConfirmedConnectionIsEstablishedForTheIdleTimer` |
+| replay of IKpsk2 message 1 | PAIR_M1 shares the IK replay memory (hash of the frame; reserved at start, released on failure, kept in the 4096 FIFO once the device proved the ticket). A replay is refused **before** the open ticket is taken | `TestPairOverRelayReplayedIKpsk2MessageIsRefused` |
+
+The A6/A7 notes list the 4.2 caps as "not covered"; with A3 they are covered as in the table above.
+
+## Acceptance tests (backlog row) and what else is pinned
+
+| Test | Package | Pins |
+|---|---|---|
+| `TestPairOverRelayHappyPath` | relayclient | full flow through the real world app and the confirm route; nothing minted or allowed before the owner confirms; token has the page's scope, is not the root token, is bound to the deviceHash (root token, another phone's token, no token: `AIAGENT_RELAY_DEVICE_MISMATCH`); relay told about the new device; the ticket is spent for HTTP; IK works afterwards |
+| `TestPairOverRelayWrongTicket` | relayclient | an honest device with a wrong ticket cannot finish the handshake; one that skips the check is refused at the confirm frame; nothing minted |
+| `TestPairOverRelayTicketReusedViaHTTPThenRelay` and the reverse | relayclient | one atomic take shared by both paths |
+| `TestPairOverRelaySASMismatchRefuses` | relayclient | mismatch mints nothing, adds no device, one attempt only, connection closed; one generic 404 `AIAGENT_PAIR_INVALID` for every refusal |
+| `TestPairOverRelayExpiredOrClosedWindowIsRefused` | relayclient | expired offer, no offer, canceled ticket, owner confirming after the window ended |
+| `TestPairOverRealWorker` | relayclient | against `wrangler dev --local`: unknown device refused with no ticket; ticket opens the Worker's pair window; pairing; taking the ticket closes it again (an unknown device is refused); token over Noise; IK reconnect; `GET /me` with the minted token equals HTTP, another phone's token is refused; the recorder sees neither the ticket nor the token |
+| `Test*Pair*` (`pair_relay_test.go`) | world | offer hook, single-use take, mint = redeem path (scope, shared-mode refusal, audit line `aiagent-pair@relay`), page token gone by confirm time, confirm route admin only |
+| `TestAcceptPairingWith*`, `TestConfirmBound*`, `TestDropPending*` | relaycrypto | caller secret and expiry, mint only after SAS, store failure unbinds and does not allow |
+| `TestSetPairWindow*`, `TestPairWindowIs*` | relayclient | the `pair` control message: open, close, clamp, resend at reconnect, not resent when expired |
+| `TestWirePairingJoinsWorldAndRelayOnlyWithTheFlag` | cmd/aiagent | flag off leaves the world without relay pairing |
+
+Mutation checks done by hand (each went red, then restored): replay memory off, one-in-flight check off,
+offer not cleared after use, unfinished cap off, message cap off (and in relaycrypto: bind before the SAS check
+is not written; `TestConfirmBoundSASMismatchMintsNothing` would fail).
+
+## What is NOT covered
+
+- **No UI.** Nothing in `web/` or the app lets the owner type the digits or shows that a phone is waiting. The
+  route `POST /connect/pair/confirm` exists and is tested; a page for it is a later web slice (W2).
+- **The QR/link layout is not changed.** The ticket the phone needs is the existing `pair_...` string; the
+  link that also carries `serverId`, the server keys and the relay URL is owned by phase 0 and W2.
+- **Admin only.** The confirm route is not on a phone's or a user's route list. A ticket issued by a user token
+  can be offered and paired over the relay, but only an admin (not a paired phone) can confirm it; in shared
+  mode the mint is refused for a user, as for the HTTP redeem.
+- **A squatter can burn a ticket.** Any device the Worker admits while the pair window is open can send a
+  well-formed PAIR_M1 and burn the ticket (plan 4.2: the take is win-or-lose; under psk2 the server cannot tell
+  a wrong ticket from message 1). The owner then issues a new code. The relay cannot learn the SAS or the token.
+- **The owner has about 5 minutes** after the device's confirm frame (the idle timeout), not the full 10-minute
+  ticket life, unless the device sends something (it may not: any message while waiting closes the connection).
+- **Newest offer only.** The relay keeps one open ticket, the newest the world issued. An older, still valid
+  ticket can only be redeemed over HTTP. Cancelling a code does not close the Worker's pair window early (the
+  take then finds the ticket gone and the window closes at once); the window ends at the ticket's expiry or at
+  the next take.
+- **The token frame is the only answer.** The pairing connection carries no mux; after the token the device
+  closes it (idle timeout otherwise). If the frame cannot be sent, the device is taken off the allowlist and
+  the minted world device stays in the device list for the owner to revoke.
+- **A revoke of the new world device between the mint and the store write** is not seen by the relay record
+  (it did not exist yet); the token is dead anyway, and the binding check refuses it, but the relay device
+  entry would stay until the next revoke. Window of a few milliseconds; not closed.
+- Not run: the preview Worker, a phone, the browser or Flutter clients, the Worker's vitest suite (no Worker
+  change), a flood of PAIR_M1 against the real Durable Object (R2), cost numbers, the Codex and agy review rounds.
+
+## Decisions the owner should make
+
+1. **IK keeps no outer header; pairing gets `01 01` / `01 02`.** The plan (4.1) puts `ver||type` on every
+   handshake message. T1 shipped IK without it. A3 did not retrofit it (it would change T1, the vectors, the
+   W-B spike and every IK test); a first message of 98 bytes starting `01 01` is PAIR_M1, anything else is IK.
+   Retrofitting `01 03` on IK message 1 is a small, separate slice if you want the plan's uniform framing.
+2. **Take at the first message (plan) or at the confirm frame.** Taking at the confirm frame would stop a
+   squatter from burning the ticket, but the slot and the server work for an unproven M1 stay, and the plan says
+   win-or-lose at AcceptPairing. A3 follows the plan.
+3. **Who may confirm.** Admin only today. Allow a user token to confirm its own tickets, or keep admin-only.
+4. **Confirm window.** 5 minutes of idle after the device's proof, or hold the connection for the whole ticket life.
+5. **Web/app UI for the digits** (W2/M2) and the link layout with the keys.
+
+## Reading order for a reviewer
+
+`internal/relayclient/pairing.go` (the whole state machine, about 300 lines), `internal/relaycrypto/handshake.go`
+(`acceptPairing`, `ConfirmBound`), `internal/world/pair_relay.go`, then the tests above. Review prompt 1 of the
+backlog (handshake misuse) and 3 (replay) apply directly; run them before G1.
