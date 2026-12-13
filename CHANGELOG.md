@@ -3,6 +3,11 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## Unreleased
+
+- feat(relay): `GET /events` over the V6 relay as a live event stream (slice A6), still off by default behind `--relay-noise` and not for real data (gate G1; server Go only; no app, pairing, login, paywall or version change; the owner must deploy the service). Events reach the device as the service writes them, the same bytes plain HTTP `/events` gives the same token; a device that does not read stalls only its own stream and, past 64 KiB held for it, that stream is canceled; CANCEL, revoke and a closed session end the service's subscription at once. An open stream holds one of the 8 stream slots of a session for its whole life, leaving 7 for requests. The mux sends a PING every 30 s while a stream is open. AI-assisted work, not an independent cryptographic audit (docs/V6_RELAY_A6_A7_NOTES.md).
+- feat(relay): a relay Noise session ends after 24 h, 2^20 frames per direction or 512 MiB, whichever first (slice A7, plan 4.5), with a fatal `E_LIMIT`; the device reconnects with a fresh handshake. The limits cannot be raised by configuration or from the network; the crypto session has its own backstop. A test pins the plan's error-code table to the code.
+
 ## v1.32.19 (2026-12-13)
 
 - fix(relay): review round 7 of the V6 relay, which is still off by default and not wired for real data (server Go only; no app, pairing, login, paywall or version change; the owner must deploy the service). A canceled relay stream's handler still counts against the 8-open-stream limit until it returns (a client that cancels and re-opens faster than the handlers return gets E_LIMIT and retries); a relayed connection with no Noise handshake after 10 s, or no traffic for 5 min once established, is closed; and a device removed by `aiagent rotate-token`, `enable` or `disable` from the CLI now ends its relay session in the running service (checked every 2 s). AI-assisted review, not an independent cryptographic audit. Session lifetime limits and the Worker key binding stay open (docs/V6_RELAY_PHASE1_BACKLOG.md).
