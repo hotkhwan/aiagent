@@ -2,7 +2,12 @@
 
 Status: SPIKE on branch `feat/relay-web-spike` (from v1.32.19). Date: 2026-12-13. Test keys and a test token
 only. Nothing here is served by the app, wired into `web/app.js`, or compiled into the `aiagent` binary.
-AI-assisted work, **not an independent cryptographic audit**. The decision belongs to the owner.
+AI-assisted work, **not an independent cryptographic audit**.
+
+**Decision recorded (2026-12-13): the owner chose W-B, with conditions; see `docs/adr/0004-relay-web-client-wb.md`.**
+Browsers without X25519 in WebCrypto are refused (`requireX25519()` in `w-b/webcrypto.mjs`, no raw-key
+fallback); W-A is not kept as a CI oracle; noble is repinned to 2.4.0 (an aged release). The measurements below
+were first taken on noble 2.5.0; the W-B rows marked 2.4.0 were re-measured after the repin.
 
 Inputs: `docs/V6_RELAY_PHASE1.md` 5.2 (W-A, W-B, W-C), `docs/V6_RELAY_PHASE1_BACKLOG.md` rows V2 and W1,
 `docs/V6_VECTORS.md`, `internal/relaycrypto/testdata/vectors.json`, `docs/V6_RELAY_T1_NOTES.md`, `docs/adr/0003`.
@@ -29,9 +34,12 @@ hashes, `npm install --ignore-scripts`, `npm audit`: 0 vulnerabilities):
 
 | Package | Version | Licence | Dependencies | Published | Audit statement (from its README) |
 |---|---|---|---|---|---|
-| `@noble/curves` | 2.5.0 | MIT | `@noble/hashes` | 2026-12-07 | Cure53 2024 (noble libs), an earlier 2023 audit; "changes since audit" not reviewed here |
-| `@noble/ciphers` | 2.5.0 | MIT | none | 2026-12-08 | Cure53 2024 |
-| `@noble/hashes` | 2.5.0 | MIT | none | 2026-12-06 | Cure53 2024 |
+| `@noble/curves` | 2.4.0 | MIT | `@noble/hashes` | 2026-08-27 | Cure53 2024 (noble libs), an earlier 2023 audit; "changes since audit" not reviewed here |
+| `@noble/ciphers` | 2.4.0 | MIT | none | 2026-08-27 | Cure53 2024 |
+| `@noble/hashes` | 2.4.0 | MIT | none | 2026-08-27 | Cure53 2024 |
+
+Pinned to 2.4.0 by the owner's condition: the newest release older than about 4 weeks (2.5.0, published
+2026-12-06 to 2026-12-08, was a week old). The spike was first measured on 2.5.0.
 
 Test runner: `node:test` (Node 24.14.0), no package. Tools used but not installed: esbuild and wrangler 4.135.0
 from the main checkout's `relay/node_modules` (passed with `ESBUILD=` / `WRANGLER=`), Chrome 159 already on the
@@ -50,29 +58,29 @@ a benchmark suite.
 | Live through `wrangler dev --local` + Go server (IK, `GET /me` 200, body byte-equal) | **pass** | **pass** (raw key) and **pass** (WebCrypto non-extractable key) |
 | Live times (handshake / request over the mux), local | 18.2 ms / 3.2 ms | 9.3 ms / 1.3 ms (WebCrypto key: 3.9 ms / 1.0 ms) |
 | Cross-check | W-A device with W-B server: pass | W-B device with W-A (Go) server: pass |
-| Device bundle raw | 4 313 274 B (`relay.wasm` 4 296 282 + `wasm_exec.js` 16 992) | 53 489 B (minified ESM, device only) |
-| gzip -9 | **1 267 730 B (1.27 MB)** | **20 788 B (20.8 KB)** |
-| brotli 11 | 963 187 B | 18 277 B |
+| Device bundle raw | 4 313 274 B (`relay.wasm` 4 296 282 + `wasm_exec.js` 16 992) | 53 489 B (minified ESM, device only); 2.4.0 + `requireX25519`: 52 295 B |
+| gzip -9 | **1 267 730 B (1.27 MB)** | **20 788 B (20.8 KB)**; 2.4.0: 20 195 B |
+| brotli 11 | 963 187 B | 18 277 B; 2.4.0: 17 566 B |
 | Cold start, Node (bytes already in memory: compile + instantiate + `main`) | 23.8 ms | 3.9 ms (module import) |
 | Cold start, Chrome (fetch from localhost + compile + start) | 25 ms | 1.8 to 4.6 ms |
 | Device side of one IK handshake, Node (avg of 200 / first) | 2.05 ms / 5.2 ms | 2.71 ms / 4.6 ms; WebCrypto key 1.54 ms |
 | Same, Chrome (avg of 100) | 1.94 ms | 0.79 to 0.85 ms |
-| DATA seal / open, 65 006-byte frames, Node | 247 / 321 MB/s | 463 / 406 MB/s |
-| Same, Chrome | 289 / 325 MB/s | 382 to 439 / 392 to 399 MB/s |
-| Seal of a 200-byte frame, Node | 13.2 µs | 1.8 µs |
+| DATA seal / open, 65 006-byte frames, Node | 247 / 321 MB/s (rerun: 241 / 280) | 463 / 406 MB/s; 2.4.0: 253 / 278 MB/s |
+| Same, Chrome | 289 / 325 MB/s | 382 to 439 / 392 to 399 MB/s; 2.4.0: 259 to 288 / 289 to 297 MB/s |
+| Seal of a 200-byte frame, Node | 13.2 µs | 1.8 µs; 2.4.0: 5.2 µs |
 | Memory | WASM linear memory 7.3 MB (Node) / 5.2 MB (Chrome) per instance; Node RSS +138 MB for the run (two instances: device and test role) | Node RSS +83 MB for the same run (mostly the benchmark's own buffers); no separate heap |
 | Hand-written code to maintain (non-comment lines) | 492 (`main.go` glue + `relay.mjs` loader); the Noise code is the server's own | 431, of which **217 are a Noise state machine** (the plan's rule 5 exception) |
 | CSP | needs `script-src 'wasm-unsafe-eval'`; Chrome blocked `WebAssembly.instantiate` under `script-src 'self'` (measured) | runs under `script-src 'self'` (measured) |
-| Static device key | raw 32 bytes inside WASM memory (flynn/noise's DH takes raw bytes, and a Go WASM call cannot wait for async WebCrypto); at rest: raw bytes in IndexedDB, at best wrapped by a non-extractable AES-GCM key | **non-extractable X25519 `CryptoKey`** where the browser has X25519 in WebCrypto: generated with `extractable: false`, `exportKey` refused, stored in IndexedDB as the `CryptoKey` and usable after reading it back (all measured in Chrome 159); raw-bytes fallback elsewhere |
-| Supply chain | Go toolchain + `golang.org/x/crypto` + flynn/noise (already in the server build) + Go's `wasm_exec.js` (must match the toolchain version) | 3 npm packages, one author, no transitive dependencies beyond each other, pinned with integrity hashes; 2.5.0 is one week old |
+| Static device key | raw 32 bytes inside WASM memory (flynn/noise's DH takes raw bytes, and a Go WASM call cannot wait for async WebCrypto); at rest: raw bytes in IndexedDB, at best wrapped by a non-extractable AES-GCM key | **non-extractable X25519 `CryptoKey`** where the browser has X25519 in WebCrypto: generated with `extractable: false`, `exportKey` refused, stored in IndexedDB as the `CryptoKey` and usable after reading it back (all measured in Chrome 159); other browsers are refused (ADR 0004) |
+| Supply chain | Go toolchain + `golang.org/x/crypto` + flynn/noise (already in the server build) + Go's `wasm_exec.js` (must match the toolchain version) | 3 npm packages, one author, no transitive dependencies beyond each other, pinned with integrity hashes; now 2.4.0 (15 weeks old) |
 
 ### WebCrypto X25519 (W-C facts)
 
 - Checked with a real headless Chrome 159: `generateKey({name:'X25519'}, false, ['deriveBits'])`, `deriveBits`
   agreement, `exportKey('pkcs8')` refused, IndexedDB round trip of the `CryptoKey`: all true. Node 24 has it too.
 - **Not checked**: Safari (desktop and iOS), Firefox, Android Chrome, older Chrome, any real device. From memory
-  (not verified today): Firefox and Safari added X25519 to WebCrypto in 2024/2025 releases. W2 must test it and
-  keep a raw-key fallback (W-B already supports both behind one `{publicKey, dh}` interface).
+  (not verified today): Firefox and Safari added X25519 to WebCrypto in 2024/2025 releases. W2 must test it. Owner
+  decision: a browser without it is refused (`requireX25519()`), no raw-key fallback.
 - ChaCha20-Poly1305 is still not in WebCrypto, so W-C alone stays insufficient (plan 5.2).
 
 ### Constant time and side channels
@@ -98,9 +106,9 @@ a benchmark suite.
 
 The first row shows a coverage limit: one positive IKpsk2 vector carries the whole pairing path.
 
-## Recommendation (for the owner to decide)
+## Recommendation (the owner accepted it: ADR 0004)
 
-**W-B** (noble + a small Noise IK/IKpsk2 state machine in JavaScript), with W-A kept only as a test oracle.
+**W-B** (noble + a small Noise IK/IKpsk2 state machine in JavaScript). (The spike suggested keeping W-A as a test oracle; the owner decided not to.)
 
 Reasons:
 
@@ -120,8 +128,8 @@ Risks of W-B, stated plainly:
   owner decision. Its evidence is the shared vectors, the Go interop and the mutation checks above, plus an
   AI-assisted review; there is no independent audit. Two implementations (Go and JS) is also why V2 exists.
 - A JS change can silently break interop: the V2 harness must run in CI on every change of `web/relay/`.
-- noble 2.5.0 is one week old; prefer a version that has aged (a cooldown) and pin it.
-- X25519 in WebCrypto is unverified outside Chrome; without it the key is raw bytes (same as W-A).
+- noble 2.5.0 was one week old; done: repinned to 2.4.0 (ADR 0004 condition 3).
+- X25519 in WebCrypto is unverified outside Chrome; a browser without it is refused (owner decision).
 
 When W-A would be the better choice: if the owner does not grant the exception for a JS state machine, W-A is
 the only option that keeps one Noise implementation; then accept 1.27 MB gzip, `'wasm-unsafe-eval'` on a
@@ -136,18 +144,18 @@ dedicated origin, and a raw key at rest wrapped by a non-extractable AES-GCM key
 - A JS mux state machine (streams, windows, WINDOW_UPDATE, PING/PONG, CANCEL, limits of plan 4.3): only the
   stateless frame codec exists here. Then SSE over the mux for W3.
 - Pairing (IKpsk2 + SAS + confirmation frame) from the `pair#...` fragment (phase 0 format), and the "Relay (test)"
-  switch; key in IndexedDB as a non-extractable `CryptoKey`, raw-key fallback wrapped by AES-GCM.
+  switch; key in IndexedDB as a non-extractable `CryptoKey`; `requireX25519()` refuses other browsers.
 - Test X25519 WebCrypto and the vectors in Safari, Firefox and real phones (`bench/chrome.mjs` is Chrome only).
 - CI: `cd web/relay-spike && npm ci && npm test` (W-A needs `npm run build:wa`, so Go) and the live check with
   `AIAGENT_REQUIRE_WRANGLER`-style strictness; more positive IKpsk2 vectors in V1.
 - CSP/SRI for the client origin, the review pack round (agy), and the gate G1 rule: no real data on the web client.
 
-## Open questions
+## Open questions (answered by the owner, ADR 0004)
 
-1. Does the owner grant the hand-written-JS-Noise exception (W-B), or keep one implementation (W-A)?
-2. Is a raw-key fallback acceptable on browsers without X25519 WebCrypto, or should the relay client refuse them?
+1. Does the owner grant the hand-written-JS-Noise exception (W-B), or keep one implementation (W-A)? **W-B, with conditions.**
+2. Is a raw-key fallback acceptable on browsers without X25519 WebCrypto, or should the relay client refuse them? **Refuse them.**
 3. Should W-A stay in the repo as a CI oracle (it needs Go in the web CI job), or is the Go server in the live
-   test enough?
+   test enough? **Not kept; the Go reference vectors and the Go server against the real Worker are enough.**
 
 ## How to run
 
@@ -155,7 +163,7 @@ dedicated origin, and a raw key at rest wrapped by a non-extractable AES-GCM key
 cd web/relay-spike
 npm ci --ignore-scripts
 npm run build:wa                       # W-A into w-a/dist (needs Go)
-npm test                               # node --test: 13 tests
+npm test                               # node --test: 16 tests
 node harness/cli.mjs                   # V2 only, prints every failing vector by name
 ESBUILD=<repo>/relay/node_modules/.bin/esbuild node bench/size.mjs
 node bench/bench.mjs
