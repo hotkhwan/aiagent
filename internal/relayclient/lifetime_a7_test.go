@@ -31,12 +31,19 @@ func (d *devConn) Send(m []byte) error {
 	return err
 }
 
+// Recv delivers what the server sent before the relay closed the socket, as a WebSocket does (frames in
+// order, then the close): the server's closing ERROR must not lose a race with the close.
 func (d *devConn) Recv() ([]byte, error) {
 	select {
 	case m := <-d.in:
 		return m, nil
 	case <-d.done:
-		return nil, io.EOF
+		select {
+		case m := <-d.in:
+			return m, nil
+		default:
+			return nil, io.EOF
+		}
 	}
 }
 
