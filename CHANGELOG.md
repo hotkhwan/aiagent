@@ -3,6 +3,11 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.32.24 (2026-12-13)
+
+- fix(review): the Pass / Needs changes bar and the placeholders in a review page's frame now follow the page language (en, th, ja, ru, zh); the frame takes the labels from its parent window only and stays Thai if none arrive. Web only; no app, pairing, login, paywall or wire change.
+- test: TestListFoldsSubAgentsInBrowser is pinned to its fixtures instead of the wall clock (it failed from 2026-12-13).
+
 ## v1.32.23 (2026-12-13)
 
 - fix(submit): a web send no longer ends with "the text in the agent's input box was incomplete or did not match" (AIAGENT_NOT_SUBMITTED, cleared) when a paste the CLI took late (given up on, more than 2 minutes before) lands together with the edited resend. The box is now emptied and the message typed once, as for a message that arrived twice. Server side only; no app, pairing, login, paywall or wire change.
