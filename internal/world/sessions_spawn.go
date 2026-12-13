@@ -436,6 +436,7 @@ func (c *Collector) createSession(ctx context.Context, req CreateSessionRequest)
 		tmuxArgs = append(tmuxArgs, "-e", ParentSessionEnv+"="+req.Parent)
 	}
 	if prov == "claude" {
+		tmuxArgs = append(tmuxArgs, c.subagentTmuxArgs()...)
 		tmuxArgs = append(append(tmuxArgs, "--"), c.claudeArgv(bin, args...)...)
 	} else {
 		tmuxArgs = append(append(tmuxArgs, "--", bin), args...)

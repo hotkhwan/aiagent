@@ -139,6 +139,9 @@ func (o *OSUsers) defaultsPath() string { return filepath.Join(o.ModelDir, "defa
 func (o *OSUsers) subagentModelPath() string {
 	return filepath.Join(o.ModelDir, "subagent-model")
 }
+func (o *OSUsers) subagentCapPath() string {
+	return filepath.Join(o.ModelDir, "subagent-cap")
+}
 func (o *OSUsers) businessPath() string { return filepath.Join(o.ModelDir, "business.json") }
 func (o *OSUsers) autoApprovePath() string {
 	return filepath.Join(o.ModelDir, "autoapprove")
@@ -170,6 +173,15 @@ func (s *Service) writeRoomModel(model string, defs ModelDefaults) {
 	}
 	if err := writeFileAtomic(s.OSUsers.subagentModelPath(), []byte(small+"\n"), 0o644); err != nil {
 		log.Printf("room subagent model: %v", err)
+	}
+	// The cap ("" = off) goes next to it; the launcher then forces it on every
+	// sub-agent. Always written, so turning the cap off empties the file.
+	capModel := ""
+	if modelIDRE.MatchString(pol.Tiers.ClaudeSubagentCap) {
+		capModel = pol.Tiers.ClaudeSubagentCap
+	}
+	if err := writeFileAtomic(s.OSUsers.subagentCapPath(), []byte(capModel+"\n"), 0o644); err != nil {
+		log.Printf("room subagent cap: %v", err)
 	}
 	if raw, err := json.Marshal(roomDefaults{ModelDefaults: defs, Tiers: &pol.Tiers, DeleteMergedBranches: pol.DeleteMergedBranches}); err != nil {
 		log.Printf("room defaults: %v", err)

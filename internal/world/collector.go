@@ -89,6 +89,9 @@ type Collector struct {
 	// ModelDefaults returns the four admin-configured default models
 	// (claudeAdmin, claudeNew, agy, codex).
 	ModelDefaults func() ModelDefaults
+	// SubagentEnv is the CLAUDE_CODE_SUBAGENT_MODEL* environment every Claude
+	// Code session this instance starts gets (subagentEnv of the policy).
+	SubagentEnv func() []string
 	// AutoApprove reports the admin's autoApproveStart switch (policy.json);
 	// nil means on (autoapprove.go).
 	AutoApprove func() bool

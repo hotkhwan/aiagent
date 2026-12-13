@@ -35,9 +35,15 @@ Then, in this order:
 
 ## Subagents
 
-- In every room, Claude Code starts with `CLAUDE_CODE_SUBAGENT_MODEL` set to
-  the small model, so a subagent runs on it unless the call says otherwise.
-  This is enforced by the launcher, not left to you.
+- Every Claude Code session aiagent starts (rooms, shared mode, admin and
+  resumed sessions) gets `CLAUDE_CODE_SUBAGENT_MODEL` set to the small model,
+  so a subagent runs on it unless the call says otherwise. This is enforced by
+  the launcher, not left to you.
+- The admin may also set a **sub-agent cap** (for example `sonnet`). While it
+  is on, the same variable holds the cap and `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`
+  is set: every subagent runs exactly the cap model, and a `model:` on the call
+  does not change that (a call that asks for haiku also gets the cap). The cap
+  is a ceiling and a floor. It applies when the session starts or restarts.
 - Two agents are shared with every room, both on the small model: `finder`
   (search and read only) and `runner` (run a test, build or command and report
   the tail). Use them by name (`subagent_type`) for that work.

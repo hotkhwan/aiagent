@@ -16,6 +16,7 @@
 package world
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -35,6 +36,48 @@ type ModelTiers struct {
 	CodexSmall  string `json:"codexSmall"`
 	AgyTop      string `json:"agyTop"`
 	AgySmall    string `json:"agySmall"`
+	// ClaudeSubagentCap is the sub-agent cap (owner, 2026-12-13): "" = off,
+	// otherwise a Claude alias or id. On, every Claude Code session aiagent
+	// starts gets CLAUDE_CODE_SUBAGENT_MODEL=<cap> with
+	// CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1, so every sub-agent runs exactly that
+	// model: a ceiling and a floor, whatever a call or an agent file asks for.
+	ClaudeSubagentCap string `json:"claudeSubagentCap"`
+}
+
+const (
+	subagentModelEnv = "CLAUDE_CODE_SUBAGENT_MODEL"
+	subagentForceEnv = "CLAUDE_CODE_SUBAGENT_MODEL_FORCE"
+)
+
+// subagentEnv is the environment every Claude Code session aiagent starts
+// gets, as NAME=value pairs for tmux -e (one argv element each, never a shell
+// string). Cap off: the small tier as the default, not forced, so a call that
+// names a model still wins. Cap on: the cap, forced. A value that is not a
+// model id is never passed on.
+func subagentEnv(t ModelTiers) []string {
+	if modelIDRE.MatchString(t.ClaudeSubagentCap) {
+		return []string{subagentModelEnv + "=" + t.ClaudeSubagentCap, subagentForceEnv + "=1"}
+	}
+	small := t.ClaudeSmall
+	if !modelIDRE.MatchString(small) {
+		small = DefaultClaudeSmallModel
+	}
+	return []string{subagentModelEnv + "=" + small}
+}
+
+// subagentTmuxArgs is subagentEnv as tmux new-session -e arguments.
+func (c *Collector) subagentTmuxArgs() []string {
+	var env []string
+	if c != nil && c.SubagentEnv != nil {
+		env = c.SubagentEnv()
+	} else {
+		env = subagentEnv(ModelTiers{})
+	}
+	out := make([]string, 0, 2*len(env))
+	for _, kv := range env {
+		out = append(out, "-e", kv)
+	}
+	return out
 }
 
 func (t *ModelTiers) fields() []*string {
@@ -54,6 +97,9 @@ func (t *ModelTiers) clean() {
 	}
 	if t.ClaudeSmall == "" {
 		t.ClaudeSmall = DefaultClaudeSmallModel
+	}
+	if !modelIDRE.MatchString(t.ClaudeSubagentCap) {
+		t.ClaudeSubagentCap = "" // off
 	}
 }
 
@@ -141,6 +187,12 @@ func (s *Service) SetModelTiers(t ModelTiers) (Policy, error) {
 			return Policy{}, err
 		}
 	}
+	t.ClaudeSubagentCap = strings.TrimSpace(t.ClaudeSubagentCap)
+	if t.ClaudeSubagentCap != "" {
+		if err := s.validateModel("claude", t.ClaudeSubagentCap); err != nil {
+			return Policy{}, err
+		}
+	}
 	policyMu.Lock()
 	p := s.LoadPolicy()
 	now := time.Now().UTC()
@@ -161,8 +213,19 @@ func (s *Service) handleSetModelTiers(c fiber.Ctx) error {
 	if err := c.Bind().Body(&t); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(failEnv("AIAGENT_BAD_REQUEST", "ข้อมูลที่ส่งมาไม่ใช่ JSON ที่ถูกต้อง"))
 	}
-	return s.mutate(c, "aiagent.modelTiers", append([]string{}, t.ClaudeTop, t.ClaudeSmall, t.CodexTop, t.CodexSmall, t.AgyTop, t.AgySmall), func() (any, error) {
+	// a page that does not know the cap leaves it as it is
+	var probe struct {
+		Cap *string `json:"claudeSubagentCap"`
+	}
+	if json.Unmarshal(c.Body(), &probe) == nil && probe.Cap == nil {
+		t.ClaudeSubagentCap = s.LoadPolicy().Tiers.ClaudeSubagentCap
+	}
+	return s.mutate(c, "aiagent.modelTiers", append([]string{}, t.ClaudeTop, t.ClaudeSmall, t.CodexTop, t.CodexSmall, t.AgyTop, t.AgySmall, t.ClaudeSubagentCap), func() (any, error) {
 		p, err := s.SetModelTiers(t)
 		return fiber.Map{"policy": p}, err
 	})
 }
+
+// SubagentEnv is the sub-agent model environment of the stored policy, for
+// the launchers outside this package's own tmux calls (the headless worker).
+func (s *Service) SubagentEnv() []string { return subagentEnv(s.LoadPolicy().Tiers) }

@@ -278,6 +278,9 @@ func NewService(store *Store, col *Collector, auditor *audit.Logger) *Service {
 	if col != nil && col.ModelDefaults == nil && store != nil {
 		col.ModelDefaults = func() ModelDefaults { return s.LoadPolicy().Defaults }
 	}
+	if col != nil && col.SubagentEnv == nil && store != nil {
+		col.SubagentEnv = func() []string { return subagentEnv(s.LoadPolicy().Tiers) }
+	}
 	return s
 }
 

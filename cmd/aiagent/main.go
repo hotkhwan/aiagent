@@ -314,7 +314,7 @@ func serve(args []string) {
 			if err != nil {
 				log.Fatalf("worker: home directory: %v", err)
 			}
-			svc.Orch.Headless = &world.Headless{Repo: *workerRepo, TestCommand: strings.Fields(*workerTest), StateDir: dir, Home: home}
+			svc.Orch.Headless = &world.Headless{Repo: *workerRepo, TestCommand: strings.Fields(*workerTest), StateDir: dir, Home: home, SubagentEnv: svc.SubagentEnv}
 		}
 		// The central PM: a headless claude call on the subscription login,
 		// with no tools. It only proposes; without its log its routes stay off.

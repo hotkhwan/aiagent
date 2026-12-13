@@ -4104,10 +4104,21 @@ async function policyBox () {
   const tiers = p.tiers || {}
   const tierIn = (key, list) => h('input', { type: 'text', list, maxlength: 64, value: tiers[key] || '', 'data-tier': key })
   const tierIns = [tierIn('claudeTop', 'mainModelOpts'), tierIn('claudeSmall', 'mainModelOpts'), tierIn('codexTop', 'codexModelOpts'), tierIn('codexSmall', 'codexModelOpts'), tierIn('agyTop', 'agyModelOpts'), tierIn('agySmall', 'agyModelOpts')]
+  // sub-agent cap: Off / Sonnet / Haiku / a custom id, shown only when chosen
+  const capNow = tiers.claudeSubagentCap || ''
+  const capSel = h('select', { 'data-cap': 'select' }, h('option', { value: '' }, tr('ไม่ใช้เพดาน')), h('option', { value: 'sonnet' }, 'Sonnet'), h('option', { value: 'haiku' }, 'Haiku'), h('option', { value: '*' }, tr('กำหนดเอง')))
+  const capCustom = h('input', { type: 'text', list: 'mainModelOpts', maxlength: 64, value: '', 'data-cap': 'custom' })
+  capSel.value = ['', 'sonnet', 'haiku'].includes(capNow) ? capNow : '*'
+  if (capSel.value === '*') capCustom.value = capNow
+  const syncCap = () => { capCustom.style.display = capSel.value === '*' ? '' : 'none' }
+  capSel.onchange = syncCap
+  syncCap()
+  const capValue = () => capSel.value === '*' ? capCustom.value.trim() : capSel.value
   const saveTiers = async () => {
     try {
       const body = {}
       tierIns.forEach(i => { body[i.getAttribute('data-tier')] = i.value.trim() })
+      body.claudeSubagentCap = capValue()
       const res = await api('/policy/tiers', { method: 'POST', body })
       if (st.policy && res && res.policy) st.policy = Object.assign({}, st.policy, { policy: res.policy })
       st.models = null
@@ -4118,6 +4129,8 @@ async function policyBox () {
     h('label', { class: 'polRow' }, h('span', null, tr('Claude: ตัวบน / ตัวเล็ก →')), tierIns[0], tierIns[1]),
     h('label', { class: 'polRow' }, h('span', null, tr('Codex: ตัวบน / ตัวเล็ก →')), tierIns[2], tierIns[3]),
     h('label', { class: 'polRow' }, h('span', null, tr('Antigravity: ตัวบน / ตัวเล็ก →')), tierIns[4], tierIns[5]),
+    h('label', { class: 'polRow capRow' }, h('span', null, tr('เพดาน model ของ sub-agent (Claude) →')), capSel, capCustom),
+    h('p', { class: 'note' }, tr('เมื่อเปิด ทุก sub-agent ของทุก session Claude ที่ aiagent เริ่มจะรันด้วย model นี้ตรง ๆ แม้คำสั่งขอ model อื่นหรือขอตัวเล็กกว่า จึงเป็นทั้งเพดานและพื้น · มีผลเมื่อ session เริ่มหรือเริ่มใหม่ · ปิดไว้คือใช้ model ตัวเล็กเป็นค่าเริ่มต้นโดยไม่บังคับ')),
     h('p', { class: 'note' }, tr('ตัวกลางคือ model เริ่มต้นด้านบน · session ที่ถูกยกขึ้นเกินค่าเริ่มต้นจะกลับค่าเริ่มต้นเมื่อล้าง context หรือส่งงานเข้ารีวิวเท่านั้น ไม่มีการจับเวลา · ช่องที่เว้นว่างคือยังไม่กำหนด')),
     h('button', { type: 'button', class: 'pri', onclick: saveTiers }, tr('บันทึก')))
   const aa = h('input', { type: 'checkbox' })
