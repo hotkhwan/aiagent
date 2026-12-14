@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## Unreleased
+
+- fix(web): the toast after a send ("ส่ง agent แล้ว: ...", and the CI, quota and error toasts) now sits just under the top bar instead of over it, so the tabs and header buttons can be pressed right after sending; success and info toasts let clicks fall through. Web only; no app, pairing, login, paywall or wire change.
+
 ## v1.32.25 (2026-12-14)
 
 - test: the world tests no longer race (Mount's background loops stop when a test ends; the channelPeer test hook is atomic) and TestWirePairingJoinsWorldAndRelayOnlyWithTheFlag no longer fails TempDir cleanup. No product behaviour change.

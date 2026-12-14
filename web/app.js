@@ -6420,6 +6420,9 @@ function toast (msg, bad) {
   t.className = 'topToast' + (bad ? ' bad' : '')
   t.setAttribute('role', bad ? 'alert' : 'status')
   t.textContent = (bad ? '⚠ ' : '✓ ') + msg
+  // just under the top bar, so no tab or header button is covered (the bar is two rows on a phone)
+  const bar = document.querySelector('header.top')
+  if (bar) t.style.top = Math.ceil(bar.getBoundingClientRect().bottom) + 10 + 'px'
   try {
     if (t.matches(':popover-open')) t.hidePopover()
     t.showPopover() // shown again each time, so it is above a dialog opened since
