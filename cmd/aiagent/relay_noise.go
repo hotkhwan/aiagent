@@ -2,6 +2,10 @@ package main
 
 import (
 	"context"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -65,3 +69,52 @@ func wirePairing(rt *relayclient.NoiseRuntime, svc *world.Service) {
 	rt.Pairing.Backend = svc
 	svc.RelayPairing = rt.Pairing
 }
+
+// relayTestOrigin is the origin the page's "Relay (test)" client may connect to: the relay URL's host (and port)
+// with the scheme made a WebSocket one. Only wss:// is accepted; ws:// only to a loopback host (the local test
+// Worker). The host must be a plain DNS name, IPv4 or bracketed IPv6 literal and the port 1..65535, so no
+// wildcard, ';', ',', quote, whitespace or credentials can reach the CSP. Anything else gives "": the CSP
+// stays as it was. Empty also when the relay noise path is off.
+func relayTestOrigin(rt *relayclient.NoiseRuntime, relayURL string) string {
+	if rt == nil {
+		return ""
+	}
+	u, err := url.Parse(relayURL)
+	if err != nil || u.Host == "" || u.User != nil {
+		return ""
+	}
+	host := u.Hostname()
+	if !relayHostRE.MatchString(host) {
+		return ""
+	}
+	if p := u.Port(); p != "" {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != p {
+			return ""
+		}
+	}
+	loopback := host == "localhost" || host == "127.0.0.1" || host == "::1"
+	var scheme string
+	switch u.Scheme {
+	case "wss", "https":
+		scheme = "wss"
+	case "ws", "http":
+		if !loopback {
+			return ""
+		}
+		scheme = "ws"
+	default:
+		return ""
+	}
+	h := host
+	if strings.Contains(host, ":") {
+		h = "[" + host + "]"
+	}
+	if p := u.Port(); p != "" {
+		h += ":" + p
+	}
+	return scheme + "://" + h
+}
+
+// relayHostRE: letters, digits, dots and hyphens (a DNS name or an IPv4 literal), or an IPv6 literal's hex and colons.
+var relayHostRE = regexp.MustCompile(`^(?:[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?|[0-9A-Fa-f:]+)$`)

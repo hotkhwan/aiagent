@@ -3,6 +3,18 @@
 // the token-gated API. Every value from the server goes through textContent,
 // nothing is ever injected as HTML.
 
+// A "Relay (test)" pairing link opened as this page's own fragment is read ONCE, here at load, and removed from the
+// address bar and the history entry at once, whether or not the switch is on and whoever is signed in (it is
+// never sent to a server). It reaches the Relay (test) panel only when the switch is on, and never pairs without a
+// click on the panel (see relayTestBoot).
+let relayPendingFragment = ''
+try {
+  if (/(^#|&)v=1(&|$)/.test(location.hash) && /(^#|&)t=pair_/.test(location.hash)) {
+    relayPendingFragment = location.hash
+    history.replaceState(null, '', location.pathname + location.search)
+  }
+} catch (e) { /* no history API: the fragment stays where it is */ }
+
 const tokenKey = 'aiagentToken'
 const roleKey = 'aiagentRole'
 const pollMs = 4000
@@ -350,6 +362,8 @@ async function poll () {
       st.tasks = undefined; st.pm = undefined; st.policy = undefined; st.revAt = 0; st.taskDetailFor = ''
       showMenu(st.me.role)
       showPreview()
+      resetRelayTest() // another identity on this page: nothing of the previous user's relay client stays
+      relayTestBoot()
       safeSet(roleKey, st.me.role, safeLocal(tokenKey))
       if (isUser() && (st.view === 'pm' || st.view === 'tasks')) setView('list')
     }
@@ -4867,6 +4881,7 @@ $('accLogout').addEventListener('click', async () => {
 // Sign this tab out: forget the token here (both storages) and show the login.
 // The token itself stays valid; revoking it is done on the tokens page.
 function signOut () {
+  resetRelayTest() // the Relay (test) client, its connection and its in-memory state belong to the signed-in user
   st.token = ''
   st.me = null
   st.snap = null
@@ -6088,12 +6103,60 @@ document.addEventListener('click', e => { const p = document.querySelector('.men
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu() })
 const menuRow = (ic, label, onclick, extra) => h('button', { type: 'button', class: 'mi', onclick: () => { closeMenu(); onclick() } }, ic, h('span', null, label), extra || null)
 
+// ---------- Relay (test), V6 slice W2 ----------
+// A test path for the browser's end-to-end encrypted relay client. OFF by default, remembered per user in this
+// browser, and the client (relay/relay-client.js, relay/relay-ui.js) is only fetched while it is on. Test data
+// only (gate G1); it reads /me and /snapshot through the relay and carries no mutation.
+function relayIdentity () {
+  const me = st.me || {}
+  return [me.role, me.name, me.osUser].map(x => x || '').join(':')
+}
+function relayTestKey () { return 'aiagentRelayTest:' + relayIdentity() }
+function relayTestOn () { try { return localStorage.getItem(relayTestKey()) === '1' } catch (e) { return false } }
+function setRelayTest (on) {
+  try { if (on) localStorage.setItem(relayTestKey(), '1'); else localStorage.removeItem(relayTestKey()) } catch (e) { /* private mode: the switch stays off */ }
+  if (!on) resetRelayTest()
+}
+let relayTestLoading = null
+function loadRelayTest () {
+  if (window.AiagentRelayUI) return Promise.resolve()
+  if (!relayTestLoading) {
+    const load = f => new Promise((resolve, reject) => {
+      const el = document.createElement('script')
+      el.src = '/aiagent/relay/' + f
+      el.onload = resolve
+      el.onerror = () => reject(new Error(f))
+      document.head.append(el)
+    })
+    relayTestLoading = load('relay-client.js').then(() => load('relay-ui.js')).catch(e => { relayTestLoading = null; throw e })
+  }
+  return relayTestLoading
+}
+function openRelayTest (fragment) {
+  const who = relayIdentity()
+  loadRelayTest().then(() => window.AiagentRelayUI.start(who, fragment || '')).catch(() => toast(tr('โหลดไคลเอนต์รีเลย์ทดสอบไม่ได้'), true))
+}
+// Closes the client's connection, drops its in-memory state and its panel (sign-out, another user, switch off).
+function resetRelayTest () {
+  if (window.AiagentRelayUI) window.AiagentRelayUI.reset()
+}
+// A pairing link opened in this browser starts the panel when the switch is on, with the link ONLY as something
+// to confirm (the panel shows the server id and relay host and waits for a click). Off: the link is dropped.
+function relayTestBoot () {
+  const frag = relayPendingFragment
+  relayPendingFragment = ''
+  if (frag && relayTestOn()) openRelayTest(frag)
+}
+
 // Help: the usage page in the service (/guide); its foot has the manuals to download.
 function helpMenu () {
   const row = (label, href, extra) => h('button', { type: 'button', class: 'ghost', onclick: () => { closeMenu(); window.open(href, '_blank', 'noopener') } }, icon('docs', 'sm'), h('span', null, label), extra || null)
   openMenu($('helpBtn'), 'helpPop',
     row(tr('วิธีใช้งาน'), '/guide?lang=' + currentLang()),
-    ...(isUser() ? [] : [h('b', null, tr('สำหรับผู้ดูแล')), row(tr('วิธีใช้งาน'), '/guide?lang=' + currentLang() + '#admin', h('span', { class: 'roleBadge role-admin' }, 'admin'))]))
+    ...(isUser() ? [] : [h('b', null, tr('สำหรับผู้ดูแล')), row(tr('วิธีใช้งาน'), '/guide?lang=' + currentLang() + '#admin', h('span', { class: 'roleBadge role-admin' }, 'admin'))]),
+    h('button', { type: 'button', class: 'ghost', id: 'relayTestSwitch', role: 'switch', 'aria-checked': relayTestOn() ? 'true' : 'false', onclick: () => { closeMenu(); const on = !relayTestOn(); setRelayTest(on); if (on) openRelayTest() } },
+      icon('docs', 'sm'), h('span', null, 'Relay (test)'), h('span', { class: 'roleBadge' }, relayTestOn() ? tr('เปิดอยู่') : tr('ปิดอยู่'))),
+    ...(relayTestOn() ? [h('button', { type: 'button', class: 'ghost', id: 'relayTestOpen', onclick: () => { closeMenu(); openRelayTest() } }, icon('docs', 'sm'), h('span', null, tr('เปิดแผง Relay (test)')))] : []))
 }
 $('helpBtn').addEventListener('click', e => { e.stopPropagation(); helpMenu() })
 

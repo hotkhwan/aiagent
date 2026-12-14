@@ -94,6 +94,16 @@ jobs:
         run: cd relay && npm test
       - name: Worker e2e through the Go client
         run: go test -race -count=1 -run 'E2E' ./internal/relayclient
+      # Slice V2/W2: the JavaScript relay client. The vector harness replays
+      # internal/relaycrypto/testdata/vectors.json (a failing vector fails CI), the client runs against a
+      # fake relay, and the committed bundle must equal what build.mjs makes from src/.
+      - name: install the JS relay client dependencies
+        run: cd web/relay && npm ci --ignore-scripts
+      - name: JS relay client (V2 vectors, client, bundle)
+        run: cd web/relay && npm test
+      # the JS client's tests under go test, and the JS <-> Go Noise cross-check (needs node and web/relay/node_modules)
+      - name: JS relay client under go test, JS to Go Noise cross-check
+        run: go test -count=1 ./web ./internal/relaycrypto
 
   # Releases are cut by packaging/release.sh on the owner's Mac, where the
   # signing key lives; nothing here signs or publishes. This only proves every
