@@ -501,3 +501,13 @@ func (g *PairGate) closeConn(h *NoiseHandler, k connRef) {
 		h.CloseConn(k.id, k.gen)
 	}
 }
+
+// PairLink builds the fragment of the pairing link for ticket (pair_...) and the relay origin, from this
+// server's own public keys (world.RelayPairLinker). The ticket is the only secret in it; nothing is logged.
+func (g *PairGate) PairLink(ticket, relayOrigin string) (string, error) {
+	if g.Server == nil {
+		return "", errors.New("relay: no server identity")
+	}
+	x, e := g.Server.PublicKeys()
+	return relaycrypto.PairLinkFragment(x, e, ticket, relayOrigin)
+}

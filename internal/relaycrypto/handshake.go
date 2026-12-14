@@ -645,3 +645,9 @@ func (h *DevicePairing) Finish(msg2 []byte) (*Session, string, []byte, error) {
 
 // Finish (reconnect) reads IK message 2.
 func (h *DeviceReconnect) Finish(msg2 []byte) (*Session, error) { return h.finish(msg2) }
+
+// PublicKeys returns the server's X25519 (Noise) and Ed25519 (relay challenge) public keys, which the pairing
+// link carries (PairLinkFragment). Public values only.
+func (s *Server) PublicKeys() (x25519Pub, ed25519Pub []byte) {
+	return s.id.StaticPublic(), s.id.SigningPublic()
+}

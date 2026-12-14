@@ -225,12 +225,16 @@ func (s *Service) handleConnectPair(c fiber.Ctx) error {
 		return s.fail(c, err)
 	}
 	img.Scale = 6
-	return c.JSON(okEnv(fiber.Map{
+	out := fiber.Map{
 		"id":        id,
 		"code":      code,
 		"expiresAt": expires.UTC().Format(time.RFC3339),
 		"qr":        "data:image/png;base64," + base64.StdEncoding.EncodeToString(img.PNG()),
-	}))
+	}
+	if who := identity(c); who.Role == RoleAdmin {
+		s.addRelayLink(out, body.Origin, ticket)
+	}
+	return c.JSON(okEnv(out))
 }
 
 // handleConnectPairCancel ends the code a dialog showed when it closes, so a

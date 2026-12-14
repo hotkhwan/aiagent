@@ -82,10 +82,9 @@ is not written; `TestConfirmBoundSASMismatchMintsNothing` would fail).
 
 ## What is NOT covered
 
-- **No UI.** Nothing in `web/` or the app lets the owner type the digits or shows that a phone is waiting. The
-  route `POST /connect/pair/confirm` exists and is tested; a page for it is a later web slice (W2).
-- **The QR/link layout is not changed.** The ticket the phone needs is the existing `pair_...` string; the
-  link that also carries `serverId`, the server keys and the relay URL is owned by phase 0 and W2.
+- **No UI** *(superseded by the pairlink slice: the web dialog now has the digits step; the app still has none; it does not show that a device is waiting)*. The
+  route `POST /connect/pair/confirm` exists and is tested.
+- **The QR/link layout is not changed** *(superseded: the server now returns `relayLink`, see `docs/V6_RELAY_PAIRLINK_NOTES.md`; the phone's `aiagent://pair` QR is unchanged)*. The ticket the phone needs is the existing `pair_...` string.
 - **Admin only.** The confirm route is not on a phone's or a user's route list. A ticket issued by a user token
   can be offered and paired over the relay, but only an admin (not a paired phone) can confirm it; in shared
   mode the mint is refused for a user, as for the HTTP redeem.
@@ -119,7 +118,9 @@ is not written; `TestConfirmBoundSASMismatchMintsNothing` would fail).
    win-or-lose at AcceptPairing. A3 follows the plan.
 3. **Who may confirm.** Admin only today. Allow a user token to confirm its own tickets, or keep admin-only.
 4. **Confirm window.** 5 minutes of idle after the device's proof, or hold the connection for the whole ticket life.
+   *Update (pairlink slice): unchanged and still open. The owner's page now shows the 6-digit step, but the server still closes an idle pairing after about 5 minutes; the page does not warn about that window.*
 5. **Web/app UI for the digits** (W2/M2) and the link layout with the keys.
+   *Update (pairlink slice): the web part is done. The owner's pairing dialog has the step, and `POST /connect/pair` returns the link (`docs/V6_RELAY_PAIRLINK_NOTES.md`). The phone app (M2) still has neither.*
 
 ## Reading order for a reviewer
 
