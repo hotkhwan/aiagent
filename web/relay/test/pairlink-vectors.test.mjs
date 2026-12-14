@@ -41,3 +41,20 @@ for (const c of v.parserRefuses) {
     });
   });
 }
+
+// the relay origin rules are shared too: the same strings Go's PairLinkRelayOrigin refuses are refused by the parser
+test('the relay origin vectors: every refusal is refused, every accept parses to itself', () => {
+  assert.ok(v.relayRefuses.length >= 30 && v.relayAccepts.length >= 5);
+  const base = v.valid[0].fragment.replace(/&r=.*$/, '&r=');
+  for (const r of v.relayRefuses) {
+    assert.throws(() => parsePairLink(base + r), (e) => e.class === 'bad_link', JSON.stringify(r));
+  }
+  for (const r of v.relayAccepts) assert.equal(parsePairLink(base + r).relayUrl, r);
+});
+
+test('the encoder refusals that are about the relay are refused by the parser too', () => {
+  const base = v.valid[0].fragment.replace(/&r=.*$/, '&r=');
+  for (const c of v.encoderRefuses.filter((c) => c.name.startsWith('relay_') && c.relay)) {
+    assert.throws(() => parsePairLink(base + c.relay), (e) => e.class === 'bad_link', c.name);
+  }
+});

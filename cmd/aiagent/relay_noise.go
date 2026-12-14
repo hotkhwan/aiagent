@@ -83,7 +83,7 @@ func relayTestOrigin(rt *relayclient.NoiseRuntime, relayURL string) string {
 	if err != nil || u.Host == "" || u.User != nil {
 		return ""
 	}
-	host := u.Hostname()
+	host := strings.ToLower(u.Hostname()) // one spelling: the page's CSP and the pairing link name the same origin
 	if !relayHostRE.MatchString(host) {
 		return ""
 	}

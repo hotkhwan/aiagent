@@ -50,27 +50,35 @@ type RelayPairLinker interface {
 // valid relay origin (RelayTestOrigin, the one the CSP names). The link is the page's own address with the
 // fragment, so the browser that opens it handles it; it carries the ticket, never a token. Any failure adds
 // nothing: the phone's code is unaffected. With the relay off nothing is added and the answer is what it was.
-func (s *Service) addRelayLink(out fiber.Map, origin, ticket string) {
+func (s *Service) addRelayLink(out fiber.Map, origin, ticket string) bool {
 	l, ok := s.RelayPairing.(RelayPairLinker)
 	if !ok || s.RelayTestOrigin == "" {
-		return
+		return false
 	}
 	o, err := ParsePushRelay(origin)
 	if err != nil || o == "" {
-		return
+		return false
 	}
 	frag, err := l.PairLink(ticket, s.RelayTestOrigin)
 	if err != nil {
-		return
+		return false
 	}
 	link := o + "/#" + frag
 	img, err := qr.Encode(link, qr.M)
 	if err != nil {
-		return
+		return false
 	}
 	img.Scale = 4
 	out["relayLink"] = link
 	out["relayQr"] = "data:image/png;base64," + base64.StdEncoding.EncodeToString(img.PNG())
+	return true
+}
+
+// canRelayLink says whether a pairing dialog can get a relay link at all: the relay is on, can build links and
+// has a relay origin. Then the issue makes a second, relayOnly ticket for the link.
+func (s *Service) canRelayLink() bool {
+	_, ok := s.RelayPairing.(RelayPairLinker)
+	return ok && s.RelayTestOrigin != ""
 }
 
 func (s *Service) withdrawRelay(id string) {
@@ -99,7 +107,7 @@ func (s *Service) TakePairTicket(ticket string) (mint func(name, platform, model
 	if !s.Store.Enabled() || !pairCodeRE.MatchString(ticket) {
 		return nil, false
 	}
-	pageToken, ok := s.pair.take(ticket, s.pair.clock())
+	pageToken, _, ok := s.pair.take(ticket, s.pair.clock(), true)
 	if !ok {
 		return nil, false
 	}

@@ -117,7 +117,7 @@ export function createFakeRelay({ token = 'TEST-TOKEN-0123456789', body = { hell
       const k = new Uint8Array(64);
       k.set(sPub);
       k.set(edPub, 32);
-      return `https://www.joinanny.com/pair#v=1&s=${serverId}&k=${b64u(k)}&t=pair_${b64u(t)}&r=${encodeURIComponent(relay)}`;
+      return `https://www.joinanny.com/pair#v=1&s=${serverId}&k=${b64u(k)}&t=pair_${b64u(t)}&r=${relay}`;
     },
     // the owner types the digits at the server: right ones mint the token and send it as the first Noise
     // frame, wrong ones close the connection and mint nothing

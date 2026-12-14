@@ -60,6 +60,12 @@ var (
 type pairTicket struct {
 	token   string
 	expires time.Time
+	// relayOnly marks the ticket inside a relay pairing link: only the relay's pairing path (the owner types the
+	// 6 digits) may take it. The HTTP redeem treats it as unknown, so a leaked link never opens a token alone.
+	relayOnly bool
+	// peer is the other ticket of the same dialog (phone ticket <-> relay ticket); both end together.
+	peer    [32]byte
+	hasPeer bool
 }
 
 // pairState is the live tickets and the failed redeems per address.
@@ -83,12 +89,37 @@ func (p *pairState) clock() time.Time {
 // with the same token each pair their own phone; a token holds at most
 // pairMaxPerToken, and its oldest goes first.
 func (p *pairState) issue(token string, now time.Time) (string, string, time.Time, error) {
+	t, id, _, _, exp, err := p.issueN(token, now, false)
+	return t, id, exp, err
+}
+
+// issueWithRelay stores the phone ticket and, beside it, a second ticket for the relay pairing link (relayOnly,
+// ended together with the first). It returns the phone ticket and its id, then the relay ticket and its id.
+func (p *pairState) issueWithRelay(token string, now time.Time) (string, string, string, string, time.Time, error) {
+	return p.issueN(token, now, true)
+}
+
+func newPairTicket() (string, [32]byte, error) {
 	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {
-		return "", "", time.Time{}, err
+		return "", [32]byte{}, err
 	}
 	ticket := pairPrefix + base64.RawURLEncoding.EncodeToString(raw[:])
-	expires := now.Add(pairTTL)
+	return ticket, sha256.Sum256([]byte(ticket)), nil
+}
+
+func (p *pairState) issueN(token string, now time.Time, withRelay bool) (ticket, id, rticket, rid string, expires time.Time, err error) {
+	ticket, sum, err := newPairTicket()
+	if err != nil {
+		return
+	}
+	var rsum [32]byte
+	if withRelay {
+		if rticket, rsum, err = newPairTicket(); err != nil {
+			return
+		}
+	}
+	expires = now.Add(pairTTL)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.tickets == nil {
@@ -98,19 +129,45 @@ func (p *pairState) issue(token string, now time.Time) (string, string, time.Tim
 	for k, v := range p.tickets {
 		if !now.Before(v.expires) {
 			delete(p.tickets, k)
-		} else if v.token == token {
+		} else if v.token == token && !v.relayOnly {
 			mine++
 		}
 	}
 	for ; mine >= pairMaxPerToken; mine-- {
-		p.dropOldest(func(v pairTicket) bool { return v.token == token })
+		p.dropOldest(func(v pairTicket) bool { return v.token == token && !v.relayOnly })
 	}
-	for len(p.tickets) >= pairMaxTickets {
+	need := 1
+	if withRelay {
+		need = 2
+	}
+	for len(p.tickets) > 0 && len(p.tickets)+need > pairMaxTickets {
 		p.dropOldest(func(pairTicket) bool { return true })
 	}
+	t := pairTicket{token: token, expires: expires}
+	if withRelay {
+		t.peer, t.hasPeer = rsum, true
+		p.tickets[rsum] = pairTicket{token: token, expires: expires, relayOnly: true, peer: sum, hasPeer: true}
+		rid = hex.EncodeToString(rsum[:])
+	}
+	p.tickets[sum] = t
+	return ticket, hex.EncodeToString(sum[:]), rticket, rid, expires, nil
+}
+
+// dropTicket forgets one ticket (and its peer) without any check; the issuing handler uses it when the second
+// ticket turned out not to be needed.
+func (p *pairState) dropTicket(ticket string) {
 	sum := sha256.Sum256([]byte(ticket))
-	p.tickets[sum] = pairTicket{token: token, expires: expires}
-	return ticket, hex.EncodeToString(sum[:]), expires, nil
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if v, ok := p.tickets[sum]; ok {
+		delete(p.tickets, sum)
+		if v.hasPeer {
+			if w, ok := p.tickets[v.peer]; ok {
+				w.hasPeer = false
+				p.tickets[v.peer] = w
+			}
+		}
+	}
 }
 
 // dropOldest removes the oldest ticket that match accepts. Every ticket lives
@@ -123,36 +180,54 @@ func (p *pairState) dropOldest(match func(pairTicket) bool) {
 			oldest, at = k, v.expires
 		}
 	}
+	if v, ok := p.tickets[oldest]; ok && v.hasPeer {
+		delete(p.tickets, v.peer) // the two tickets of a dialog end together
+	}
 	delete(p.tickets, oldest)
 }
 
-// cancel ends the code named id, only if token asked for it: a caller ends
-// its own dialog's code, never another browser's or another token's.
-func (p *pairState) cancel(token string, id [32]byte) bool {
+// cancel ends the code named id, only if token asked for it: a caller
+// ends its own dialog's code, never another browser's or another token's.
+// The dialog's relay ticket ends with it; peerID is that ticket's id (hex), so the relay can forget it, even if
+// the relay ticket was taken already.
+func (p *pairState) cancel(token string, id [32]byte) (removed bool, peerID string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if v, ok := p.tickets[id]; ok && subtle.ConstantTimeCompare([]byte(v.token), []byte(token)) == 1 {
-		delete(p.tickets, id)
-		return true
+	v, ok := p.tickets[id]
+	if !ok || subtle.ConstantTimeCompare([]byte(v.token), []byte(token)) != 1 {
+		return false, ""
 	}
-	return false
+	delete(p.tickets, id)
+	if v.hasPeer {
+		delete(p.tickets, v.peer)
+		peerID = hex.EncodeToString(v.peer[:])
+	}
+	return true, peerID
 }
 
 // take removes the ticket and returns its token if it was still live. The
-// lookup and the delete are one step, so two redeems never both win.
-func (p *pairState) take(ticket string, now time.Time) (string, bool) {
+// lookup and the delete are one step, so two redeems never both win. viaRelay
+// says who asks: the relay's pairing path may take any ticket, the HTTP redeem
+// never a relayOnly one (it answers exactly as for an unknown ticket, and
+// leaves the ticket alone, so a guess cannot burn the link's ticket). Taking a
+// phone ticket over HTTP ends the dialog's relay ticket too; peerID names it.
+func (p *pairState) take(ticket string, now time.Time, viaRelay bool) (token, peerID string, ok bool) {
 	sum := sha256.Sum256([]byte(ticket))
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	v, ok := p.tickets[sum]
-	if !ok {
-		return "", false
+	v, found := p.tickets[sum]
+	if !found || (v.relayOnly && !viaRelay) {
+		return "", "", false
 	}
 	delete(p.tickets, sum)
-	if !now.Before(v.expires) {
-		return "", false
+	if v.hasPeer && !viaRelay {
+		delete(p.tickets, v.peer)
+		peerID = hex.EncodeToString(v.peer[:])
 	}
-	return v.token, true
+	if !now.Before(v.expires) {
+		return "", "", false
+	}
+	return v.token, peerID, true
 }
 
 func (p *pairState) limited(ip string, now time.Time) bool {
@@ -211,7 +286,18 @@ func (s *Service) handleConnectPair(c fiber.Ctx) error {
 	}
 	// the header points into a reused buffer; the ticket outlives the request
 	token := strings.Clone(c.Get(TokenHeader))
-	ticket, id, expires, err := s.pair.issue(token, s.pair.clock())
+	// only an admin page can confirm the 6 digits, so only an admin page gets (and offers) a relay ticket
+	admin := identity(c).Role == RoleAdmin
+	var (
+		ticket, id, rticket string
+		expires             time.Time
+		err                 error
+	)
+	if admin && s.canRelayLink() {
+		ticket, id, rticket, _, expires, err = s.pair.issueWithRelay(token, s.pair.clock())
+	} else {
+		ticket, id, expires, err = s.pair.issue(token, s.pair.clock())
+	}
 	if err != nil {
 		return s.fail(c, err)
 	}
@@ -219,7 +305,6 @@ func (s *Service) handleConnectPair(c fiber.Ctx) error {
 	if err != nil {
 		return s.fail(c, err)
 	}
-	s.offerRelay(ticket, expires)
 	img, err := qr.Encode(code, qr.M)
 	if err != nil {
 		return s.fail(c, err)
@@ -231,8 +316,15 @@ func (s *Service) handleConnectPair(c fiber.Ctx) error {
 		"expiresAt": expires.UTC().Format(time.RFC3339),
 		"qr":        "data:image/png;base64," + base64.StdEncoding.EncodeToString(img.PNG()),
 	}
-	if who := identity(c); who.Role == RoleAdmin {
-		s.addRelayLink(out, body.Origin, ticket)
+	switch {
+	case rticket != "" && s.addRelayLink(out, body.Origin, rticket):
+		// the relay is offered the link's own ticket (relayOnly); the phone's ticket stays HTTP and QR only
+		s.offerRelay(rticket, expires)
+	case rticket != "":
+		s.pair.dropTicket(rticket) // no link could be made: the answer is the phone's, as before
+		s.offerRelay(ticket, expires)
+	case admin:
+		s.offerRelay(ticket, expires) // a relay with no link support (or no relay origin): as slice A3
 	}
 	return c.JSON(okEnv(out))
 }
@@ -253,8 +345,11 @@ func (s *Service) handleConnectPairCancel(c fiber.Ctx) error {
 	if _, err := hex.Decode(id[:], []byte(body.ID)); err != nil {
 		return s.fail(c, ErrBadRequest(`expected {"id": "<the code's id>"}`))
 	}
-	if s.pair.cancel(c.Get(TokenHeader), id) {
+	if removed, peer := s.pair.cancel(c.Get(TokenHeader), id); removed {
 		s.withdrawRelay(body.ID)
+		if peer != "" {
+			s.withdrawRelay(peer)
+		}
 	}
 	return c.JSON(okEnv(fiber.Map{}))
 }
@@ -293,10 +388,13 @@ func (s *Service) handlePairRedeem(c fiber.Ctx) error {
 	if json.Unmarshal(c.Body(), &body) != nil || !pairCodeRE.MatchString(body.Code) {
 		return miss()
 	}
-	token, ok := s.pair.take(body.Code, now)
+	token, peer, ok := s.pair.take(body.Code, now, false)
 	if ok {
 		sum := sha256.Sum256([]byte(body.Code))
 		s.withdrawRelay(hex.EncodeToString(sum[:])) // the ticket is spent here: the relay's window goes with it
+		if peer != "" {
+			s.withdrawRelay(peer)
+		}
 	}
 	var page Identity
 	if ok {
@@ -385,7 +483,7 @@ func (s *Service) handleTokenPair(c fiber.Ctx) error {
 	if err != nil {
 		return s.fail(c, err)
 	}
-	s.offerRelay(ticket, expires)
+	// no relay offer here: the relay's offer belongs to the admin's own pairing dialog; this ticket is for HTTP
 	img, err := qr.Encode(code, qr.M)
 	if err != nil {
 		return s.fail(c, err)

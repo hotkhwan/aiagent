@@ -27,6 +27,8 @@ type pairLinkVectors struct {
 		Ticket  string `json:"ticket"`
 		Relay   string `json:"relay"`
 	} `json:"encoderRefuses"`
+	RelayRefuses  []string `json:"relayRefuses"`
+	RelayAccepts  []string `json:"relayAccepts"`
 	ParserRefuses []struct {
 		Name     string `json:"name"`
 		Fragment string `json:"fragment"`
@@ -88,5 +90,24 @@ func TestPairLinkFragmentRefusals(t *testing.T) {
 				t.Fatalf("encoded %q", got)
 			}
 		})
+	}
+}
+
+// the same relay origin rules as the JavaScript parser: every spelling the file lists as refused is refused here,
+// every accepted one passes unchanged
+func TestPairLinkRelayOriginSharedVectors(t *testing.T) {
+	v := loadPairLinkVectors(t)
+	if len(v.RelayRefuses) < 30 || len(v.RelayAccepts) < 5 {
+		t.Fatalf("only %d refusals and %d accepts", len(v.RelayRefuses), len(v.RelayAccepts))
+	}
+	for _, r := range v.RelayRefuses {
+		if o, err := PairLinkRelayOrigin(r); err == nil {
+			t.Errorf("accepted %q -> %q", r, o)
+		}
+	}
+	for _, r := range v.RelayAccepts {
+		if o, err := PairLinkRelayOrigin(r); err != nil || o != r {
+			t.Errorf("refused %q: %v", r, err)
+		}
 	}
 }

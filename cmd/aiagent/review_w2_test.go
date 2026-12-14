@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/hotkhwan/aiagent/internal/relayclient"
+	"github.com/hotkhwan/aiagent/internal/relaycrypto"
 )
 
 // Review round (W2 finding M1, Low): an operator-supplied --relay-url must not be able to put a wildcard, a
@@ -17,5 +18,18 @@ func TestRelayTestOriginRefusesCSPInjection(t *testing.T) {
 		if got != "" {
 			t.Errorf("relayTestOrigin(%q) = %q, want it refused (empty)", in, got)
 		}
+	}
+}
+
+// PL review L3: the CSP origin and the pairing link name the relay in one spelling, so an upper-case host in
+// --relay-url does not give a CSP entry and no link.
+func TestReviewPLRelayTestOriginIsLowerCaseAndTheLinkAcceptsIt(t *testing.T) {
+	rt := &relayclient.NoiseRuntime{}
+	got := relayTestOrigin(rt, "wss://RELAY.Example.com:8443/x")
+	if got != "wss://relay.example.com:8443" {
+		t.Fatalf("relayTestOrigin = %q", got)
+	}
+	if o, err := relaycrypto.PairLinkRelayOrigin(got); err != nil || o != got {
+		t.Fatalf("the link refuses the origin the CSP names: %v", err)
 	}
 }

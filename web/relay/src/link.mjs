@@ -2,7 +2,7 @@
 //   https://www.joinanny.com/pair#v=1&s=<serverId>&k=<base64url, 64 bytes: X25519 public || Ed25519 public>&t=<pair_ ticket>&r=<relay URL>
 // Everything is in the fragment, which a browser never sends to a server. The ticket is the IKpsk2
 // pre-shared key and the only secret in it. Errors never repeat any part of the link.
-import { RelayError } from './relay.mjs';
+import { RelayError, serverId as relayServerId } from './relay.mjs';
 
 const bad = (why) => {
   throw new RelayError('bad_link', `This pairing link is not valid (${why}).`);
@@ -32,66 +32,81 @@ function unb64url(s, n) {
   return out;
 }
 
-// relayOrigin accepts wss://, and ws:// only to a loopback host (a local test Worker).
+// relayOrigin takes the origin of the link in ONE canonical spelling and nothing else (the same rules as Go's
+// PairLinkRelayOrigin, shared vectors in internal/relaycrypto/testdata/pairlink.json):
+//   wss://<lower-case DNS name>[:port]  (2+ labels, last label starts with a letter, no xn-- label, no IP literal,
+//                                        no trailing dot, port 1..65535 without a leading zero and not 443)
+//   ws://localhost:<port>, ws://127.0.0.1:<port>, ws://[::1]:<port>  (a local test Worker; port written, not 80)
+// No path (not even '/'), query, credentials, '%', '+', space, control or non-ASCII character. It is parsed by
+// hand: the URL class would silently repair spellings (0x7f.1, uppercase, tabs, %2e) into a different host.
 function relayOrigin(raw) {
-  let u;
-  try {
-    u = new URL(raw);
-  } catch {
-    bad('relay address');
+  const m = /^(wss|ws):\/\/(\[::1\]|[a-z0-9.-]+)(?::([0-9]{1,5}))?$/.exec(raw);
+  if (!m) bad('relay address');
+  const [, scheme, host, port] = m;
+  if (port !== undefined && (port[0] === '0' || Number(port) > 65535)) bad('relay address');
+  if (scheme === 'ws') {
+    if (port === undefined || port === '80' || !['localhost', '127.0.0.1', '[::1]'].includes(host)) bad('relay address');
+    return raw;
   }
-  const loop = ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname);
-  if (!(u.protocol === 'wss:' || (u.protocol === 'ws:' && loop))) bad('relay address');
-  if (u.username || u.password || u.search || u.hash || (u.pathname !== '/' && u.pathname !== '')) bad('relay address');
-  return u.origin.replace(/^http/, 'ws');
+  if (port === '443' || !dnsName(host)) bad('relay address');
+  return raw;
 }
 
-// splitLink returns the parameters of a pairing link or fragment. Anything before '#' must be empty or an
-// https URL without credentials; duplicate parameters are refused.
-function params(input) {
-  if (typeof input !== 'string' || input.length > 2048) bad('size');
-  const at = input.indexOf('#');
-  const prefix = at >= 0 ? input.slice(0, at).trim() : '';
-  if (prefix) {
-    let u;
-    try {
-      u = new URL(prefix);
-    } catch {
-      bad('address');
-    }
-    if (u.protocol !== 'https:' || u.username || u.password) bad('address');
+function dnsName(h) {
+  if (h.length > 253) return false;
+  const labels = h.split('.');
+  if (labels.length < 2) return false;
+  for (const l of labels) {
+    if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(l) || l.startsWith('xn--')) return false;
   }
-  const q = new URLSearchParams(at >= 0 ? input.slice(at + 1) : input.trim());
-  const seen = new Set();
-  for (const k of q.keys()) {
-    if (seen.has(k)) bad('duplicate field');
-    seen.add(k);
-  }
-  return q;
+  return /^[a-z]/.test(labels[labels.length - 1]);
 }
 
-// parsePairLink takes the whole link, or only its fragment.
-export function parsePairLink(input) {
-  const q = params(input);
-  if (q.get('v') !== '1') bad('version');
-  const serverId = q.get('s') || '';
-  if (!/^[a-z2-7]{26}$/.test(serverId)) bad('server id');
-  const keys = unb64url(q.get('k') || '', 64);
-  const t = q.get('t') || '';
-  if (!/^pair_[A-Za-z0-9_-]{43}$/.test(t)) bad('ticket');
+// A link in its only spelling: [prefix#]v=1&s=..&k=..&t=..&r=.. in this order, no other field, nothing percent
+// encoded. The prefix, when there is one, is an origin (https, or http to a loopback host) with an optional
+// path of '/' or '/pair'; nothing in it matters except that it is not a way to smuggle anything.
+const FIELDS = /^v=1&s=([a-z2-7]{26})&k=([A-Za-z0-9_-]{86})&t=(pair_[A-Za-z0-9_-]{43})&r=([^&#]+)$/;
+const PREFIX = /^(?:https:\/\/[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?|http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?)(?:\/|\/pair)?$/;
+
+function fields(input) {
+  if (typeof input !== 'string') bad('size');
+  const text = input.trim();
+  if (text.length > 2048) bad('size');
+  if (/[\u0000-\u0020\u007f-\uffff%+\\]/.test(text)) bad('characters');
+  const at = text.indexOf('#');
+  const prefix = at >= 0 ? text.slice(0, at) : '';
+  if (prefix && !PREFIX.test(prefix)) bad('address');
+  const m = FIELDS.exec(at >= 0 ? text.slice(at + 1) : text);
+  if (!m) bad('fields');
+  return m;
+}
+
+// parsePairLink takes the whole link, or only its fragment. {expectServerId}: the page's own server id (GET
+// /me); a link made for another server is refused, because the relay accepts the first key set to claim a
+// server id and nothing else ties the keys in a link to the server that served the page.
+export function parsePairLink(input, opts) {
+  const m = fields(input);
+  const serverId = m[1];
+  const keys = unb64url(m[2], 64);
+  const serverPublic = keys.slice(0, 32);
+  const serverSigningPublic = keys.slice(32);
+  if (relayServerId(serverPublic, serverSigningPublic) !== serverId) bad('server id');
+  if (opts && 'expectServerId' in opts && opts.expectServerId !== serverId) {
+    throw new RelayError('wrong_server', 'This pairing link is for another server.');
+  }
   return {
     serverId,
-    serverPublic: keys.slice(0, 32),
-    serverSigningPublic: keys.slice(32),
-    secret: unb64url(t.slice(5), 32),
-    relayUrl: relayOrigin(q.get('r') || ''),
+    serverPublic,
+    serverSigningPublic,
+    secret: unb64url(m[3].slice(5), 32),
+    relayUrl: relayOrigin(m[4]),
   };
 }
 
 // previewPairLink is what the person is shown before anything is sent: the server id and the relay host. The
 // ticket and keys are parsed (to validate the link) and dropped.
-export function previewPairLink(input) {
-  const l = parsePairLink(input);
+export function previewPairLink(input, opts) {
+  const l = parsePairLink(input, opts);
   l.secret.fill(0);
-  return { serverId: l.serverId, relayHost: new URL(l.relayUrl.replace(/^ws/, 'http')).host };
+  return { serverId: l.serverId, relayHost: l.relayUrl.replace(/^wss?:\/\//, '') };
 }

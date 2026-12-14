@@ -97,9 +97,9 @@ func TestRelayLinkIsBuiltFromTheTicketOriginAndConfiguredRelay(t *testing.T) {
 	if strings.Contains(link, "joinanny") {
 		t.Fatal("hard-coded host")
 	}
-	// the ticket the link carries is the one the QR for the phone app carries
-	if !strings.Contains(d["code"].(string), "c="+ticket) {
-		t.Fatal("link and code carry different tickets")
+	// the link has a ticket of its own: the phone app's QR ticket is a different one, and only the link's is offered
+	if strings.Contains(d["code"].(string), "c="+ticket) || strings.Contains(link, strings.TrimPrefix(d["code"].(string), "aiagent://pair?c=")[:20]) {
+		t.Fatal("link and QR code must carry different tickets")
 	}
 	// a loopback http origin (the local test page) keeps its scheme
 	_, d = issueRaw(t, e, admin, "http://127.0.0.1:8080")

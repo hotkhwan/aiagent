@@ -42,6 +42,7 @@ func TestPairLinkInBrowser(t *testing.T) {
 	f.store.OnDevicesRevoked = rt.DevicesRevoked
 	rt.Pairing.Backend = f.svc
 	f.svc.RelayPairing = rt.Pairing
+	f.svc.RelayServerID = rt.ServerID()
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -202,13 +203,26 @@ func TestPairLinkInBrowser(t *testing.T) {
 	openOnDevice(link)
 	sas := devSAS()
 	shot(dev, "2-device-sas")
-	time.Sleep(time.Second)
+	// the device's confirm frame has parked the pairing at the owner's digits (no fixed sleep)
+	waitUntil(t, "the pairing to wait for the owner", 20*time.Second, func() bool {
+		rt.Pairing.mu.Lock()
+		defer rt.Pairing.mu.Unlock()
+		for _, pc := range rt.Pairing.conns {
+			if pc.state == pairAwaitSAS {
+				return true
+			}
+		}
+		return false
+	})
 	typeDigits(fmt.Sprintf("%06d", (atoi(sas)+1)%1000000))
 	owner.waitFor(t, "a refusal", "document.getElementById('relayOwnerMsg').classList.contains('bad')")
 	if m := ownerMsg(); !strings.Contains(m, "not accepted") || !strings.Contains(m, "one try") {
 		t.Fatalf("refusal text: %q", m)
 	}
 	waitDev("wrong digits", "failed")
+	if _, _, devs := f.http(t, "/connect/devices", f.rootTok); strings.Contains(devs, `"relay `) {
+		t.Fatalf("wrong digits minted a device: %s", devs)
+	}
 	var typed string
 	owner.eval(t, `document.getElementById('relayOwnerSas').value`, &typed)
 	if typed != "" {
@@ -232,9 +246,52 @@ func TestPairLinkInBrowser(t *testing.T) {
 	openOnDevice(tampered)
 	waitDev("a tampered ticket", "failed")
 
-	// 4. a tampered key: the device recomputes the server id and refuses before it sends anything, so the
-	// untouched link still works afterwards
+	// 4. a link pasted into the address bar of an already open page (no reload) is taken at once, shown for a
+	// click and removed from the address bar; cancelling sends nothing, so the link stays good
 	link = newLink()
+	frag := link[strings.Index(link, "#")+1:]
+	dev.call(t, "Page.navigate", map[string]any{"url": page + "/aiagent/?lang=en"})
+	dev.waitFor(t, "the device's page", "document.readyState === 'complete' && st.me && st.snap")
+	dev.eval(t, fmt.Sprintf(`(() => { location.hash = %q; return true })()`, "#"+frag), nil)
+	dev.waitFor(t, "the confirmation from a pasted fragment", "document.getElementById('relayConfirmPair')")
+	var after string
+	dev.eval(t, `location.hash + '|' + location.href`, &after)
+	if strings.Contains(after, "pair_") || strings.Contains(after, "v=1") {
+		t.Fatalf("a link pasted into an open tab stayed in the address bar: %s", after)
+	}
+	var own struct{ ID, Page string }
+	dev.eval(t, `({ID: document.getElementById('relayPendingId').textContent, Page: document.getElementById('relayOwnId').textContent})`, &own)
+	if own.ID != rt.ServerID() || own.Page != rt.ServerID() {
+		t.Fatalf("the confirmation must show the link's id and the page's own id: %+v", own)
+	}
+	click(dev, "relayCancelPair")
+
+	// 4b. a link for ANOTHER server (valid keys and id, the genuine relay): refused before anything is sent, with
+	// a message that says so; the page's own server id comes from GET /me
+	vb, _ := os.ReadFile("../relaycrypto/testdata/pairlink.json")
+	var vec struct {
+		Valid []struct{ Fragment string }
+	}
+	if err := json.Unmarshal(vb, &vec); err != nil || len(vec.Valid) == 0 {
+		t.Fatal("no vectors")
+	}
+	part := func(f, key string) string {
+		return regexp.MustCompile(`(^|&)` + key + `=([^&]*)`).FindStringSubmatch(f)[2]
+	}
+	other := regexp.MustCompile(`&s=[^&]*&k=[^&]*`).ReplaceAllLiteralString(link, "&s="+part(vec.Valid[0].Fragment, "s")+"&k="+part(vec.Valid[0].Fragment, "k"))
+	if other == link {
+		t.Fatal("splice did nothing")
+	}
+	dev.call(t, "Page.navigate", map[string]any{"url": "about:blank"})
+	dev.call(t, "Page.navigate", map[string]any{"url": other})
+	dev.waitFor(t, "the device's page", "document.readyState === 'complete' && st.me && st.snap")
+	dev.waitFor(t, "the refusal", "document.getElementById('relayDlg') && document.getElementById('relayDlg').innerText.includes('another server')")
+	if dev.eval(t, `!!document.getElementById('relayConfirmPair')`, &has); has {
+		t.Fatal("a link for another server offered to pair")
+	}
+
+	// 4c. a tampered key: the device recomputes the server id and refuses before it sends anything, so the
+	// untouched link still works afterwards
 	badKey := regexp.MustCompile(`(&k=.{10})(.)`).ReplaceAllStringFunc(link, func(s string) string {
 		c := s[len(s)-1]
 		n := byte('A')
@@ -243,8 +300,14 @@ func TestPairLinkInBrowser(t *testing.T) {
 		}
 		return s[:len(s)-1] + string(n)
 	})
-	openOnDevice(badKey)
-	waitDev("a tampered key", "failed")
+	dev.call(t, "Page.navigate", map[string]any{"url": "about:blank"})
+	dev.call(t, "Page.navigate", map[string]any{"url": badKey})
+	dev.waitFor(t, "the device's page", "document.readyState === 'complete' && st.me && st.snap")
+	dev.waitFor(t, "the refusal", "document.getElementById('relayDlg') && document.getElementById('relayDlg').innerText.includes('not valid')")
+	dev.eval(t, `!!document.getElementById('relayConfirmPair')`, &has)
+	if has {
+		t.Fatal("a link whose server id does not match its keys offered to pair")
+	}
 
 	// 5. the good flow: the link, the digits typed in the owner's page, then /snapshot over the relay
 	openOnDevice(link)
@@ -301,6 +364,46 @@ func TestPairLinkInBrowser(t *testing.T) {
 	if gone.Box || gone.Ref {
 		t.Fatalf("closing the dialog must remove the step and drop the input: %+v", gone)
 	}
+	// 10b. the relay step fails closed: no /me yet (null) or a user page gets no step, an admin page does
+	var closed struct{ Null, User, Admin bool }
+	owner.eval(t, `(() => { const me = st.me; const p = {relayLink: 'https://x.example/#v=1', relayQr: ''}; const end = Date.now() + 1e5
+  st.me = null; const a = relayOwnerBox(p, end) === null
+  st.me = Object.assign({}, me, {role: 'user'}); const b = relayOwnerBox(p, end) === null
+  st.me = me; const c = relayOwnerBox(p, end) !== null; clearRelayOwner()
+  return {Null: a, User: b, Admin: c} })()`, &closed)
+	if !closed.Null || !closed.User || !closed.Admin {
+		t.Fatalf("the relay step must fail closed: %+v", closed)
+	}
+
+	// 11. digits typed but not sent are emptied when the switch goes off; sign-out with the dialog open ends the
+	// code on the server (both tickets) before the token is cleared, and nothing of the dialog stays on screen
+	click(owner, "connectBtn")
+	owner.waitFor(t, "a fresh relay step", "document.getElementById('relayOwnerLink') && document.getElementById('relayOwnerLink').value")
+	fresh := ownerLink()
+	ti := strings.Index(fresh, "t=pair_")
+	liveTicket := fresh[ti+2 : ti+2+48]
+	if !rt.Pairing.hasOffer(liveTicket) {
+		t.Fatal("the link's ticket is not offered to the relay")
+	}
+	owner.eval(t, `(() => { document.getElementById('relayOwnerSas').value = '112233'; return true })()`, nil)
+	click(owner, "helpBtn")
+	owner.waitFor(t, "the switch", "document.getElementById('relayTestSwitch')")
+	click(owner, "relayTestSwitch") // off
+	var cleared struct {
+		V   string
+		Ref bool
+	}
+	owner.eval(t, `({V: document.getElementById('relayOwnerSas') ? document.getElementById('relayOwnerSas').value : '', Ref: relayOwnerSas !== null})`, &cleared)
+	if cleared.V != "" || cleared.Ref {
+		t.Fatalf("switching Relay (test) off must empty and drop the digits input: %+v", cleared)
+	}
+	owner.eval(t, `(() => { signOut(); return true })()`, nil)
+	// the dialog's close event runs a moment after close(): wait for it, then nothing of the dialog may remain
+	owner.waitFor(t, "the pairing dialog to be gone after sign-out", "!document.getElementById('connectDlg').open && !document.getElementById('relayOwner')")
+	waitUntil(t, "the cancel to reach the server", 10*time.Second, func() bool {
+		return !rt.Pairing.hasOffer(liveTicket)
+	})
+
 	for _, p := range []*cdpPage{owner, dev} {
 		if m := regexp.MustCompile(`kaw_[A-Za-z0-9_-]{43}`).FindAllString(p.consoleText(), -1); len(m) > 0 {
 			t.Errorf("a token reached the console")

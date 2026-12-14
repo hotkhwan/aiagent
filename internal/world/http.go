@@ -146,6 +146,9 @@ type Service struct {
 	// RelayTestOrigin is the one ws:// or wss:// origin the page's "Relay (test)" client may open a WebSocket to
 	// (slice W2). Empty (the default, and always with the relay off) leaves the page CSP exactly as it was.
 	RelayTestOrigin string
+	// RelayServerID is this server's relay id (cmd/aiagent sets it with --relay-noise; "" otherwise). GET /me
+	// carries it so the page can refuse a pairing link made for another server.
+	RelayServerID string
 	// AllowSharedUsers lets a user identity be made without --os-users
 	// (AIAGENT_ALLOW_SHARED_USERS=1, sharedmode.go); off by default.
 	AllowSharedUsers bool

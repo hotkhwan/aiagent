@@ -1786,6 +1786,8 @@ var EN = {
   'Remote workspaces (host · path · label)': 'Remote workspaces (host · path · label)',
   'รายการว่าง = ไม่มี · agent ของห้องต่อ ssh ไปทำงานเอง ด้วย key ของผู้ใช้ เซิร์ฟเวอร์ไม่ได้ต่อ ssh เอง': 'An empty list = none. The room\'s agent connects over ssh itself with the user\'s own key; the server never connects.',
   // Relay (test) pairing link, owner side (machine translation)
+  'ลิงก์นี้ทำไว้สำหรับเซิร์ฟเวอร์อื่น ไม่ใช่เซิร์ฟเวอร์ที่ให้หน้านี้ จึงไม่จับคู่': 'This link was made for another server, not the one serving this page, so it is not used.',
+  'รหัสเซิร์ฟเวอร์ของหน้านี้': 'This page\'s server ID',
   'ลิงก์จับคู่รีเลย์ (ทดสอบเท่านั้น)': 'Relay pairing link (test only)',
   'เปิดลิงก์นี้ในเบราว์เซอร์อีกเครื่องที่ล็อกอินแล้ว และเปิดสวิตช์ Relay (test) ใช้ได้ครั้งเดียว หมดอายุพร้อมรหัสด้านบน ใช้กับข้อมูลทดสอบเท่านั้น': 'Open this link in another browser that is already signed in, with the Relay (test) switch on. It works once and ends with the code above. Test data only.',
   'QR ลิงก์จับคู่รีเลย์': 'QR of the relay pairing link',

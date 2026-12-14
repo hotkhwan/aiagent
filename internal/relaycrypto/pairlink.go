@@ -3,7 +3,6 @@ package relaycrypto
 import (
 	"encoding/base64"
 	"errors"
-	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -19,50 +18,84 @@ import (
 
 var (
 	pairLinkTicketRE = regexp.MustCompile(`^pair_[A-Za-z0-9_-]{43}$`)
-	pairLinkHostRE   = regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?|[0-9a-f:]+)$`)
 )
 
-// PairLinkRelayOrigin checks a relay origin for a link: wss://host[:port], or ws:// to a loopback host only; no
-// path, query, credentials, or any character the page's CSP or a URL parser could read differently. It returns
-// the origin unchanged.
+// PairLinkRelayOrigin checks a relay origin for a link and returns it unchanged. One spelling per origin, the
+// same rules as the JavaScript parser (web/relay/src/link.mjs; shared vectors in testdata/pairlink.json):
+//
+//   - wss://<DNS name>[:port]: lower-case labels of [a-z0-9-] (not starting or ending with '-'), two or more
+//     labels, the last one starting with a letter (so no dotted-number or 0x7f.1 forms), no "xn--" label (no
+//     IDN), no trailing dot, no empty label; never an IP literal; port 1..65535 without a leading zero and not
+//     the default 443 (leave it out);
+//   - ws://localhost:<port>, ws://127.0.0.1:<port>, ws://[::1]:<port>: a local test Worker only, the port
+//     written out and not 80;
+//   - no path (not even "/"), query, fragment, credentials, space, control or non-ASCII character.
 func PairLinkRelayOrigin(raw string) (string, error) {
-	u, err := url.Parse(raw)
-	if err != nil || u.User != nil || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
-		return "", errors.New("relaycrypto: relay origin is not a plain ws(s) origin")
+	bad := errors.New("relaycrypto: relay origin is not a canonical wss:// (or loopback ws://) origin")
+	scheme, rest, ok := strings.Cut(raw, "://")
+	if !ok || (scheme != "wss" && scheme != "ws") || len(raw) > 300 {
+		return "", bad
 	}
-	host := u.Hostname()
-	if !pairLinkHostRE.MatchString(host) {
-		return "", errors.New("relaycrypto: relay host")
+	host, port := rest, ""
+	if strings.HasPrefix(rest, "[") {
+		end := strings.Index(rest, "]")
+		if end < 0 {
+			return "", bad
+		}
+		host = rest[:end+1]
+		switch tail := rest[end+1:]; {
+		case tail == "":
+		case strings.HasPrefix(tail, ":"):
+			port = tail[1:]
+		default:
+			return "", bad
+		}
+	} else if h, p, cut := strings.Cut(rest, ":"); cut {
+		host, port = h, p
+		if strings.Contains(p, ":") {
+			return "", bad
+		}
 	}
-	port := u.Port()
 	if port != "" {
 		n, err := strconv.Atoi(port)
 		if err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
-			return "", errors.New("relaycrypto: relay port")
+			return "", bad
 		}
 	}
-	loop := host == "localhost" || host == "127.0.0.1" || host == "::1"
-	switch u.Scheme {
-	case "wss":
-	case "ws":
-		if !loop {
-			return "", errors.New("relaycrypto: ws:// only to a loopback host")
+	if scheme == "ws" {
+		if port == "" || port == "80" || (host != "localhost" && host != "127.0.0.1" && host != "[::1]") {
+			return "", bad
 		}
-	default:
-		return "", errors.New("relaycrypto: relay origin must be wss://")
+		return raw, nil
 	}
-	h := host
-	if strings.Contains(host, ":") {
-		h = "[" + host + "]"
-	}
-	canon := u.Scheme + "://" + h
-	if port != "" {
-		canon += ":" + port
-	}
-	if canon != raw {
-		return "", errors.New("relaycrypto: relay origin is not in canonical form")
+	if port == "443" || !pairLinkDNSName(host) {
+		return "", bad
 	}
 	return raw, nil
+}
+
+// pairLinkDNSName: a lower-case DNS name with two or more labels, the last one starting with a letter.
+func pairLinkDNSName(h string) bool {
+	if len(h) == 0 || len(h) > 253 {
+		return false
+	}
+	labels := strings.Split(h, ".")
+	if len(labels) < 2 {
+		return false
+	}
+	for _, l := range labels {
+		if len(l) == 0 || len(l) > 63 || l[0] == '-' || l[len(l)-1] == '-' || strings.HasPrefix(l, "xn--") {
+			return false
+		}
+		for i := 0; i < len(l); i++ {
+			c := l[i]
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+				return false
+			}
+		}
+	}
+	last := labels[len(labels)-1]
+	return last[0] >= 'a' && last[0] <= 'z'
 }
 
 // PairLinkFragment builds the fragment (without '#'). The server id is derived from both public keys here, so
@@ -73,6 +106,9 @@ func PairLinkFragment(x25519Pub, ed25519Pub []byte, ticket, relayOrigin string) 
 	}
 	if !pairLinkTicketRE.MatchString(ticket) {
 		return "", errors.New("relaycrypto: not a pairing ticket")
+	}
+	if _, err := base64.RawURLEncoding.Strict().DecodeString(ticket[5:]); err != nil {
+		return "", errors.New("relaycrypto: not a canonical pairing ticket") // one secret, one spelling
 	}
 	r, err := PairLinkRelayOrigin(relayOrigin)
 	if err != nil {

@@ -38,13 +38,25 @@ host through to the CSP, the link encoder refuses it, so such a configuration gi
 
 Only the response of `POST /connect/pair` to an **admin page** that asked for the ticket (the creator). It is never
 returned again (cancel, the device list and every other route are tested to carry none) and a second ticket has its
-own link. A user page gets none (a user cannot confirm the digits, which is admin only). `POST /tokens/<id>/pair` (an
-admin issuing a code for a user) does not return a link. With the flag off (no `RelayPairing`), no relay origin, a
+own link. A user page gets none and offers nothing to the relay (a user cannot confirm the digits, which is admin
+only). `POST /tokens/<id>/pair` (an admin issuing a code for a user) returns no link and offers nothing to the
+relay (it used to replace the admin's open offer). With the flag off (no `RelayPairing`), no relay origin, a
 `RelayPairing` that cannot build links, or an encoder refusal, the answer has exactly the four fields of before
 (`TestRelayLinkIsInTheIssueAnswerOnlyWhenTheRelayIsOn`); an encoder refusal never breaks the phone's code.
 
-Lifetime: the link is the ticket, so it lives as long as the ticket: 10 minutes, once. "New code", closing the dialog
-or a redeem cancels it (the relay's pair window closes with it).
+### The link has its own ticket (review finding H1)
+
+A relay ticket is the pre-shared key of the Noise handshake and the only secret in a link, but a link is made to
+travel (chat, clipboard, history), so it must not open a token by itself. The dialog therefore issues **two**
+tickets: the phone ticket in the `aiagent://pair` QR (HTTP redeem, exactly as before) and, when a link is made, a
+second one flagged `relayOnly`, which is the one in the link and the only one offered to the relay.
+`POST /aiagent/pair` treats a relayOnly ticket as unknown (the same 404 `AIAGENT_PAIR_INVALID`, the same failure
+count, and the ticket is not consumed, so a guess cannot burn it); only the relay's pairing path
+(`TakePairTicket`, then the owner's 6 digits) takes it. Both tickets are single use. They end together: cancel of
+the dialog's id, "New code", dialog close, sign-out (before the token is cleared), a phone redeem of the dialog's
+ticket, the 10-minute expiry. The relay is told both ids on cancel. `id` in the answer is the phone ticket's.
+
+Lifetime: both tickets live 10 minutes, once.
 
 ## Decisions
 
@@ -63,9 +75,39 @@ or a redeem cancels it (the relay's pair window closes with it).
    generic 404 `AIAGENT_PAIR_INVALID`, on purpose (A3: no oracle), and a wrong try ends that pairing. So the page
    cannot say "N tries remain": there is exactly one try per code, and it says so. It knows one reason by itself
    (the ticket's clock ran out) and says "expired" without sending anything.
-5. **The digits.** The input has `autocomplete=off`, is read once at submit, emptied in a `finally`, dropped on dialog
+5. **The page's own server id.** With `--relay-noise`, `GET /me` carries `relayServerId` (absent otherwise). The page
+   refuses a link whose `s` differs (and any link at all when it has none), shows both ids in the confirmation, and
+   the parser recomputes `s` from `k`. This check is what stops an attacker-made link: the Worker accepts the first
+   key set to claim a free serverId (R2 notes, first-key-wins), so a link naming the genuine relay with the
+   attacker's own keys is a valid link as far as the relay is concerned.
+6. **The digits.** The input has `autocomplete=off`, is read once at submit, emptied in a `finally`, dropped on dialog
    close and on sign-out/switch off (`clearRelayOwner`); never in `st`, storage, URL, DOM text or console (the browser
    test checks all of them after typing).
+
+## Review findings and fixes
+
+AI-assisted review, not an independent cryptographic audit. agy neon (Gemini 4 Neon High) reviewed the first
+commit (a96c996); a verifier confirmed findings with failing tests (private notes; proof tests copied in as
+`review_pl_test.go` files and `web/relay/test/review-pl*.test.mjs`, each seen red before its fix). Severities as
+verified: High 1, Medium 3, Low 4 (plus weak tests and info).
+
+| Finding | Fix | Test |
+|---|---|---|
+| H1 (High): the ticket in a link redeems over `POST /aiagent/pair` with no SAS and returns an admin-scope token | second, `relayOnly` ticket for the link; HTTP redeem refuses it as unknown; both end together; `/tokens/<id>/pair` and user pages offer nothing | `TestReviewPLLeakedLinkRedeemsOverHTTPWithoutSAS`, `TestReviewPL_H1_LinkTicketIsRelayOnlyPhoneTicketStillWorksOverHTTP`, `..._OnlyTheLinkTicketIsOffered`, `..._CancelEndsBothTicketsAndTellsTheRelay`, `..._PhoneRedeemEndsTheDialogsRelayTicket`, `TestReviewPL_ExpiryEndsBothTickets` (world) |
+| M1 (Medium): nothing ties `s`/`k` of a link to the server that served the page | `GET /me` `relayServerId`; the parser/preview/pair refuse another server, recompute `s` from `k`; preview shows the page's own id next to the link's | `TestReviewPL_M1_MeNamesTheServersRelayIDOnlyWhenTheRelayIsOn`; `web/relay/test/review-pl-m1.test.mjs`; browser step 4b (a link for another server is refused with a message) and 4c (tampered key) |
+| M2 (Medium): sign-out with the dialog open cleared the token before the cancel (401), the code lived on | `cancelPairCode()` first in `signOut()`; `showLogin` closes the dialog | `TestReviewPLSignOutWithDialogOpenEndsTheLink` (browser: the relay's offer is gone, no HTTP redeem), browser step 11; mutation (cancel removed) turns both red |
+| M3 (Medium): a pairing parked at the 6 digits blocked "New code" for about 5 minutes and its digits were still accepted | `OfferPairTicket` and `WithdrawPairTicket` drop unconfirmed parked pairings (`Server.DropPending` and close); a pairing the owner is confirming is left alone | `TestReviewPLNewCodeRecoversFromAParkedPairing`, `TestReviewPLConfirmChecksTheOldParkedPairing`, `TestReviewPLWithdrawEndsTheParkedPairingOfThatTicket`; `TestPairOverRelayOnePairingInFlight` now pins the busy rule with a pairing in the confirming step |
+| M4 / L (Low): parser and encoder accepted different spellings (percent encoding, `+`, case, `:443`, trailing dot, IDN, `0x7f.1`, order, extra fields, a `relay..x` host in Go) | hand parser in a fixed order with a canonical origin; Go `PairLinkRelayOrigin` rewritten with the same rules; strict canonical ticket in the encoder; shared vectors (`relayRefuses` 43, `relayAccepts` 6, 29 parser refusals, 21 encoder refusals) | `TestReviewPLRelayOriginRefusals`, `TestPairLinkRelayOriginSharedVectors`, `TestPairLinkFragmentRefusals`; `review-pl.test.mjs` PL-1..PL-7, `pairlink-vectors.test.mjs` |
+| A (Low): any token holder replaced the relay's single offer (a user's code killed the admin's link) | offers per ticket (map by ticket id, the newest live one is used, withdrawing one leaves the others, the window follows the live offers); a user page and `/tokens/<id>/pair` never offer | `TestReviewPLUserTicketReplacesAdminsRelayOffer`, `TestReviewPLOffersArePerTicket`, `TestReviewPLWindowStaysOpenWhileAnotherOfferLives`, `TestRelayOfferIsMadeForTheAdminsDialogTicketOnly` |
+| L1 (Low): a link pasted into an open tab stayed in the address bar | `hashchange` listener takes the fragment and clears it | browser step 4 (pasted fragment: shown for a click, gone from the address bar). Not run in Safari or Firefox |
+| L2 (Low): `isUser()` is false while `/me` is not known (fail open) | the relay step shows only when `st.me.role === 'admin'` | browser step 10b (null, user, admin) |
+| L3 (Low): `RelayTestOrigin` kept an upper-case host the link refuses | `relayTestOrigin` lower-cases the host | `TestReviewPLRelayTestOriginIsLowerCaseAndTheLinkAcceptsIt`. Not covered: an explicit `:443` is a valid CSP origin and refused by the link (leave the port out) |
+| L4 (weak tests) | step 2 waits for a condition (the pairing parked at the digits) instead of a fixed sleep and checks no device was minted; removing `clearRelayOwner()` from `resetRelayTest` is caught (digits typed, switch off); sign-out step; `/connect/devices`, `/me` and `/tokens/<id>/pair` checked for secrets | `TestPairLinkInBrowser` steps 2, 10b, 11; `TestReviewPL_L4_NoOtherRouteCarriesALinkOrATicket`. Not done: decoding the `relayQr` PNG, a zero-POST check of the local expiry |
+
+Residual, truthfully: with two live relay tickets (two admin tabs) a PAIR_M1 uses the newest, because under psk2 the
+server cannot tell which ticket a device used before it takes one; a device with the older ticket fails and the
+newest ticket is burned (win or lose, as in A3). L1 (hashchange) and L3 are tested only in Chrome and in Go; the
+Worker's first-key-wins was read in the R2 notes, not run against a real Worker in this slice.
 
 ## Tests (what ran)
 

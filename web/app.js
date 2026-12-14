@@ -8,12 +8,21 @@
 // never sent to a server). It reaches the Relay (test) panel only when the switch is on, and never pairs without a
 // click on the panel (see relayTestBoot).
 let relayPendingFragment = ''
-try {
-  if (/(^#|&)v=1(&|$)/.test(location.hash) && /(^#|&)t=pair_/.test(location.hash)) {
-    relayPendingFragment = location.hash
-    history.replaceState(null, '', location.pathname + location.search)
-  }
-} catch (e) { /* no history API: the fragment stays where it is */ }
+// takeRelayFragment reads a pairing link out of the address bar and removes it at once; true when there was one.
+function takeRelayFragment () {
+  try {
+    if (/(^#|&)v=1(&|$)/.test(location.hash) && /(^#|&)t=pair_/.test(location.hash)) {
+      relayPendingFragment = location.hash
+      history.replaceState(null, '', location.pathname + location.search)
+      return true
+    }
+  } catch (e) { /* no history API: the fragment stays where it is */ }
+  return false
+}
+takeRelayFragment()
+// a link pasted into the address bar of a tab that is already open (no reload) is taken the same way: shown for
+// a click when the switch is on, dropped otherwise, and never left in the address bar or the history
+window.addEventListener('hashchange', () => { if (takeRelayFragment() && st.me) relayTestBoot() })
 
 const tokenKey = 'aiagentToken'
 const roleKey = 'aiagentRole'
@@ -4914,6 +4923,9 @@ $('accLogout').addEventListener('click', async () => {
 // Sign this tab out: forget the token here (both storages) and show the login.
 // The token itself stays valid; revoking it is done on the tokens page.
 function signOut () {
+  // the pairing code of an open dialog ends on the server while the token is still ours to ask with (after the
+  // token is cleared the cancel would answer 401 and the code, with its relay link, would live out its 10 minutes)
+  cancelPairCode()
   stopEvents() // every stream, the relay one included (CANCEL, lock, timers), before the relay client is reset
   resetRelayTest() // the Relay (test) client, its connection and its in-memory state belong to the signed-in user
   st.token = ''
@@ -6173,7 +6185,7 @@ function loadRelayTest () {
 }
 function openRelayTest (fragment) {
   const who = relayIdentity()
-  loadRelayTest().then(() => window.AiagentRelayUI.start(who, fragment || '')).catch(() => toast(tr('โหลดไคลเอนต์รีเลย์ทดสอบไม่ได้'), true))
+  loadRelayTest().then(() => window.AiagentRelayUI.start(who, fragment || '', (st.me && st.me.relayServerId) || '')).catch(() => toast(tr('โหลดไคลเอนต์รีเลย์ทดสอบไม่ได้'), true))
 }
 // Closes the client's connection, drops its in-memory state and its panel (sign-out, another user, switch off).
 function resetRelayTest () {
@@ -6195,7 +6207,8 @@ function clearRelayOwner () {
   relayOwnerSas = null
 }
 function relayOwnerBox (p, ends) {
-  if (!p.relayLink || isUser() || !relayTestOn()) return null
+  // fails closed: nothing until /me says this page is an admin's (a null st.me is not an admin)
+  if (!p.relayLink || !st.me || st.me.role !== 'admin' || !relayTestOn()) return null
   const msg = h('p', { class: 'note relayOwnerMsg', id: 'relayOwnerMsg', role: 'status', 'aria-live': 'polite' })
   const link = h('input', { type: 'text', class: 'relayOwnerLink', id: 'relayOwnerLink', readonly: '', value: p.relayLink, 'aria-label': tr('ลิงก์จับคู่รีเลย์ (ทดสอบเท่านั้น)') })
   const copy = h('button', { type: 'button', class: 'ghost copy', onclick: e => { copyText(p.relayLink, e.currentTarget, true) } }, tr('คัดลอก'))
@@ -6999,6 +7012,7 @@ function showLogin (msg) {
   clearTimeout(st.timer)
   stopEvents()
   resetRelayTest() // a login screen means no signed-in user: the relay client and its token go too (sign-out, a refused token)
+  { const pd = $('connectDlg'); if (pd.open) pd.close() } // no pairing code or link stays on screen behind the sign-in
   const d = $('login')
   $('loginErr').textContent = msg || ''
   const petals = $('loginPetals')
