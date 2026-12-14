@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## Unreleased
+
+- fix(review): text on a light row, cell, code block or badge in a review page is readable again when the page's own text colour is light (white on white in a table with zebra rows). The frame's own table, code and quote backgrounds now set a dark text colour, and a small script in the frame (after load and after DOM changes, rate-limited) sets a near-black or near-white text colour on any element under 4.5:1 contrast against its background; elements that already read, images, canvas, svg and gradient backgrounds are left alone and layout does not change. The send-review skill now tells agents to set a text colour whenever they set a background. Web/frame only; no app, pairing, login, paywall or wire change.
+
 ## v1.32.26 (2026-12-14)
 
 - fix(web): the toast after a send ("ส่ง agent แล้ว: ...", and the CI, quota and error toasts) now sits just under the top bar instead of over it, so the tabs and header buttons can be pressed right after sending; success and info toasts let clicks fall through. Web only; no app, pairing, login, paywall or wire change.

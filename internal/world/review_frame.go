@@ -255,6 +255,96 @@ const verdictCSS = `button.aiagent-verdict{font:600 15px/1.2 ` + maliStack + `;m
 	`button.aiagent-verdict.ok[aria-pressed=true]::before{content:'\2713\00a0'}` +
 	`button.aiagent-verdict.fix[aria-pressed=true]::before{content:'\270E\00a0'}`
 
+// reviewContrastScript keeps text readable on any background a page paints.
+// A page that sets light text on a dark body and then light rows, cells, code
+// or badges without a text colour draws light on light. After load and after
+// DOM changes (rate-limited) it finds each element with text of its own whose
+// colour is under 4.5:1 (WCAG AA) against its effective background (the
+// layers above it, semi-transparent ones composited) and sets an inline text
+// colour, near-black or near-white, whichever reads better. An element that
+// already passes is left alone; so are images, canvas, svg and anything on a
+// gradient or picture, where the background is unknown. Only colour changes,
+// never layout.
+const reviewContrastScript = `(function () {
+  var MIN = 4.5, LIMIT = 4000, SKIP = /^(SCRIPT|STYLE|NOSCRIPT|IMG|CANVAS|SVG|VIDEO|AUDIO|IFRAME|OBJECT|EMBED|HEAD|META|LINK|TITLE)$/;
+  var orig = new WeakMap(), timer = 0, busy = false;
+  function parse(s) {
+    var m = /rgba?\(([^)]+)\)/.exec(s || '');
+    if (!m) return null;
+    var p = m[1].split(/[ ,\/]+/).filter(Boolean).map(Number);
+    return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 };
+  }
+  function over(f, b) {
+    return { r: f.r * f.a + b.r * (1 - f.a), g: f.g * f.a + b.g * (1 - f.a), b: f.b * f.a + b.b * (1 - f.a), a: 1 };
+  }
+  function lum(c) {
+    function f(v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+    return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
+  }
+  function ratio(a, b) {
+    var x = lum(a), y = lum(b);
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  }
+  // the colour behind el, or null when it cannot be known (a picture or
+  // gradient on the way up, or nothing opaque at all: the dialog shows through)
+  function backdrop(el) {
+    var layers = [], e, opaque = false;
+    for (e = el; e && e.nodeType === 1; e = e.parentElement) {
+      var cs = getComputedStyle(e);
+      if (cs.backgroundImage && cs.backgroundImage !== 'none') return null;
+      var c = parse(cs.backgroundColor);
+      if (c && c.a > 0) { layers.push(c); if (c.a >= 1) { opaque = true; break; } }
+    }
+    if (!opaque) return null;
+    var base = layers.pop();
+    while (layers.length) base = over(layers.pop(), base);
+    return base;
+  }
+  function hasText(el) {
+    if (/^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(el.tagName)) return true;
+    for (var n = el.firstChild; n; n = n.nextSibling) {
+      if (n.nodeType === 3 && /\S/.test(n.nodeValue)) return true;
+    }
+    return false;
+  }
+  function check(el) {
+    if (SKIP.test(el.tagName.toUpperCase()) || !hasText(el) || el.closest('svg')) return;
+    if (orig.has(el)) {
+      var o = orig.get(el);
+      if (o) el.style.setProperty('color', o.v, o.p); else el.style.removeProperty('color');
+      orig.delete(el);
+    }
+    var cs = getComputedStyle(el);
+    if (cs.visibility === 'hidden' || cs.display === 'none') return;
+    var bg = backdrop(el), fg = parse(cs.color);
+    if (!bg || !fg) return;
+    if (ratio(over(fg, bg), bg) >= MIN) return;
+    var dark = { r: 17, g: 20, b: 33, a: 1 }, light = { r: 255, g: 255, b: 255, a: 1 };
+    var pick = ratio(dark, bg) >= ratio(light, bg) ? 'rgb(17, 20, 33)' : 'rgb(255, 255, 255)';
+    var had = el.style.getPropertyValue('color');
+    orig.set(el, had ? { v: had, p: el.style.getPropertyPriority('color') } : null);
+    el.style.setProperty('color', pick, 'important');
+  }
+  function run() {
+    timer = 0;
+    if (!document.body) return;
+    busy = true;
+    var all = document.body.getElementsByTagName('*'), n = Math.min(all.length, LIMIT);
+    for (var i = 0; i < n; i++) check(all[i]);
+    if (obs) obs.takeRecords();
+    busy = false;
+  }
+  function soon() { if (!timer && !busy) timer = setTimeout(run, 120); }
+  var obs = null;
+  if (typeof MutationObserver === 'function') {
+    obs = new MutationObserver(soon);
+    obs.observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
+  }
+  run();
+  window.addEventListener('load', soon);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(soon);
+})();`
+
 // pageCSS is the reading base: size, spacing, headings, links, quotes, code
 // and tables that scroll sideways instead of widening the page. Element
 // selectors only, so any rule of the agent's own wins.
@@ -271,7 +361,8 @@ const pageCSS = `body{max-width:72ch;margin:0 auto;padding:16px;box-sizing:borde
 	`img,video{max-width:100%;height:auto}` +
 	`table{display:block;overflow-x:auto;max-width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}` +
 	`th,td{border:1px solid #D9DDEA;padding:8px 10px;text-align:left;vertical-align:top}` +
-	`th{font-weight:700;background:#E8ECF6}tr:nth-child(even) td{background:#F7F8FC}`
+	`th{font-weight:700;background:#E8ECF6}tr:nth-child(even) td{background:#F7F8FC}` +
+	`th,tr:nth-child(even) td,blockquote,code,pre{color:#1B1F2E}`
 
 // maliStyle is the base style of every review page: the product's Mali font
 // (embedded as data: URLs, the only font source the frame's CSP allows) as the
@@ -298,7 +389,7 @@ var maliStyle = sync.OnceValue(func() []byte {
 // withReviewFrame returns the page, light only, with the verdict script before </body>.
 func withReviewFrame(page []byte) []byte {
 	page = lightOnly(page)
-	tag := []byte("<script>" + reviewFrameScript + "</script>")
+	tag := []byte("<script>" + reviewFrameScript + "</script><script>" + reviewContrastScript + "</script>")
 	i := bytes.LastIndex(bytes.ToLower(page), []byte("</body>"))
 	if i < 0 {
 		return append(append([]byte{}, page...), tag...)
