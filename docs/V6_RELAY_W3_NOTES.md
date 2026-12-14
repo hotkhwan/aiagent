@@ -138,7 +138,9 @@ connection. The browser test now reaches `revoked` and opens no further socket. 
 * **No long-running soak.** A real 24 h session, 2^20 frames and 512 MiB were only reached with lowered limits (A7, Go) and
   with a faked ERROR in JS. The 30 minute server max-age END was simulated, not waited for. Keepalive timing (20 s) and the
   75 s idle watchdog were tested on a fake clock, not in real time; the browser test ran under a minute per scenario.
-* **The JavaScript is not independently audited**; one AI-assisted review of W2 exists, none of W3 (no review page filed).
+* **The JavaScript is not independently audited**; AI-assisted reviews exist: agy neon on W2, and agy neon round 1 on W3
+  (see "Review findings and fixes (round 1)" below, fixes in f78a710). No Codex round and no independent review of W3, and no
+  review page was filed.
   The SSE parser follows the WHATWG text but is tested against its own table and splits, not against a browser's parser.
 * The 1013 close was produced by a frame flood from the page, which also sends garbage to the Go server on that connection;
   the real budget-exceeded cases (a slow reader seen from the Worker, a Worker restart) are not reproduced.

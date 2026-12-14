@@ -33,7 +33,7 @@ over HTTP and bridge on the real world; root, other-device and revoked-device re
 `e2e_bridge_test.go` (real Worker, `wrangler dev --local`; `AIAGENT_REQUIRE_WRANGLER=1` makes a skip a failure),
 `cmd/aiagent/relay_noise_test.go` (flag off opens no connection and adds no hook).
 
-## Round 7 (AI-assisted review, not an independent cryptographic audit)
+## Round 7 (AI-assisted review, not an independent cryptographic audit; reviewer not recorded in this file or in the commits)
 
 Report: no High, 2 Medium, 2 Low. Each finding below was checked against the code, then given a failing test
 before the fix. The relay is still not wired for real data (gate G1; `--relay-noise` default off).

@@ -142,8 +142,9 @@ Screenshots at 360, 768 and 1280 px were taken with `RELAY_PAIRLINK_SHOTS=<dir>`
 - `joinanny.com/pair` does not handle this link (above); a link opened there would be refused.
 - The QR of the link was not scanned by a camera; its content is the same string as the text field.
 - The idle limit (about 5 minutes after the device's confirm frame, A3 decision 4) is not shown to the owner.
-- No review round (Codex, agy) ran on this slice; no review page was filed. The review pack items 4 and 11 of the
-  backlog apply (key confusion, web client).
+- One AI-assisted review round ran on this slice after it was written: agy neon on a96c996, fixed in 24c2f71 (see
+  "Review findings and fixes" above). No Codex round ran, no independent review, and no review page was filed. The
+  review pack items 4 and 11 of the backlog still apply (key confusion, web client).
 - The CSP and the CDP-driven tests assume the relay URL in `--relay-url` is the one the page may reach.
 
 ## Decisions for the owner
