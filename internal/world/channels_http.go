@@ -15,6 +15,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -55,12 +56,27 @@ func (s *Service) channelGate(h func(fiber.Ctx, *ChannelHub) error) fiber.Handle
 }
 
 func directLoopback(c fiber.Ctx) bool {
-	return channelPeer(c.IP(), c.Get("Cf-Connecting-Ip"), c.Get("X-Forwarded-For"), c.Get("Forwarded"))
+	peer := channelPeerAllowed
+	if f := channelPeerHook.Load(); f != nil {
+		peer = *f
+	}
+	return peer(c.IP(), c.Get("Cf-Connecting-Ip"), c.Get("X-Forwarded-For"), c.Get("Forwarded"))
 }
 
-// channelPeer decides on plain values; tests swap it because fiber's in-memory
-// test connection has no loopback peer.
-var channelPeer = channelPeerAllowed
+// channelPeerHook, when set, replaces channelPeerAllowed. Only tests set it,
+// because fiber's in-memory test connection has no loopback peer; it is atomic
+// because a request goroutine on a real listener can outlive the test that
+// swaps it back.
+var channelPeerHook atomic.Pointer[func(peer, cfConnectingIP, forwardedFor, forwarded string) bool]
+
+// setChannelPeer installs (or, with nil, clears) the test hook.
+func setChannelPeer(f func(peer, cfConnectingIP, forwardedFor, forwarded string) bool) {
+	if f == nil {
+		channelPeerHook.Store(nil)
+		return
+	}
+	channelPeerHook.Store(&f)
+}
 
 // channelPeerAllowed admits a loopback peer that names no other visitor: the
 // tunnel and reverse proxies all arrive from loopback but add their header.

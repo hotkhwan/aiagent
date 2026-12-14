@@ -47,8 +47,8 @@ func newDlgEnv(t *testing.T) *dlgEnv {
 	if err := os.WriteFile(filepath.Join(e.store.dir, protectedFile), []byte(`{"sessions":["`+dlgAdminOnly+`"]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	channelPeer = func(_, cf, xff, fwd string) bool { return channelPeerAllowed("127.0.0.1", cf, xff, fwd) }
-	t.Cleanup(func() { channelPeer = channelPeerAllowed })
+	setChannelPeer(func(_, cf, xff, fwd string) bool { return channelPeerAllowed("127.0.0.1", cf, xff, fwd) })
+	t.Cleanup(func() { setChannelPeer(nil) })
 	d := &dlgEnv{env: e, tok: tok}
 	e.svc.EnableAgentMCP(mcpTestKey)
 	e.svc.agentSendFn = func(_ context.Context, sid, text, origin string) (string, error) {
