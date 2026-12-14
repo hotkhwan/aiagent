@@ -16,6 +16,9 @@ type NoiseRuntime struct {
 	Server  *relaycrypto.Server
 	Handler *NoiseHandler
 	Client  *Client
+	// Pairing is the pairing gate of slice A3. cmd/aiagent joins it to the world (Backend, and the world's
+	// RelayPairing); until then it refuses every pairing.
+	Pairing *PairGate
 	revoker *DeviceRevoker
 	id      *relaycrypto.ServerIdentity
 }
@@ -71,14 +74,16 @@ func StartNoise(ctx context.Context, o Options, app AppFunc) (*NoiseRuntime, err
 		return nil, err
 	}
 	srv := relaycrypto.NewServer(id, relaycrypto.Options{Store: st})
-	h := &NoiseHandler{Server: srv, Bridge: &Bridge{App: app, Stream: o.Stream, Store: st, Logger: o.Logger}}
+	pg := &PairGate{Server: srv, Logger: o.Logger}
+	h := &NoiseHandler{Server: srv, Pairing: pg, Bridge: &Bridge{App: app, Stream: o.Stream, Store: st, Logger: o.Logger}}
 	c := &Client{
 		URL: o.URL, ServerID: id.ServerID(), KeyPath: filepath.Join(o.StateDir, KeyFileName),
 		Handler: h, AllowFn: st.ActiveHashes, Revocations: st, Logger: o.Logger,
 		HandshakeTimeout: o.HandshakeTimeout, ConnIdleTimeout: o.ConnIdleTimeout,
 	}
 	h.CloseConn = c.CloseConn
-	rt := &NoiseRuntime{Store: st, Server: srv, Handler: h, Client: c, id: id,
+	pg.OnWindow, pg.OnAllowChanged = c.SetPairWindow, c.NotifyDevicesChanged
+	rt := &NoiseRuntime{Store: st, Server: srv, Handler: h, Client: c, Pairing: pg, id: id,
 		revoker: &DeviceRevoker{Store: st, Handler: h, Notify: c.NotifyDevicesChanged, Logger: o.Logger}}
 	go func() {
 		if err := c.Run(ctx); err != nil && ctx.Err() == nil {

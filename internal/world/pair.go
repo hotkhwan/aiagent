@@ -31,6 +31,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"regexp"
 	"strings"
@@ -127,12 +128,14 @@ func (p *pairState) dropOldest(match func(pairTicket) bool) {
 
 // cancel ends the code named id, only if token asked for it: a caller ends
 // its own dialog's code, never another browser's or another token's.
-func (p *pairState) cancel(token string, id [32]byte) {
+func (p *pairState) cancel(token string, id [32]byte) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if v, ok := p.tickets[id]; ok && subtle.ConstantTimeCompare([]byte(v.token), []byte(token)) == 1 {
 		delete(p.tickets, id)
+		return true
 	}
+	return false
 }
 
 // take removes the ticket and returns its token if it was still live. The
@@ -216,6 +219,7 @@ func (s *Service) handleConnectPair(c fiber.Ctx) error {
 	if err != nil {
 		return s.fail(c, err)
 	}
+	s.offerRelay(ticket, expires)
 	img, err := qr.Encode(code, qr.M)
 	if err != nil {
 		return s.fail(c, err)
@@ -245,7 +249,9 @@ func (s *Service) handleConnectPairCancel(c fiber.Ctx) error {
 	if _, err := hex.Decode(id[:], []byte(body.ID)); err != nil {
 		return s.fail(c, ErrBadRequest(`expected {"id": "<the code's id>"}`))
 	}
-	s.pair.cancel(c.Get(TokenHeader), id)
+	if s.pair.cancel(c.Get(TokenHeader), id) {
+		s.withdrawRelay(body.ID)
+	}
 	return c.JSON(okEnv(fiber.Map{}))
 }
 
@@ -284,6 +290,10 @@ func (s *Service) handlePairRedeem(c fiber.Ctx) error {
 		return miss()
 	}
 	token, ok := s.pair.take(body.Code, now)
+	if ok {
+		sum := sha256.Sum256([]byte(body.Code))
+		s.withdrawRelay(hex.EncodeToString(sum[:])) // the ticket is spent here: the relay's window goes with it
+	}
 	var page Identity
 	if ok {
 		// a token revoked or reissued since the code was made opens nothing
@@ -293,21 +303,35 @@ func (s *Service) handlePairRedeem(c fiber.Ctx) error {
 		_ = s.auditPair(ip, "denied")
 		return miss()
 	}
-	// a user's phone is a new user identity: refused in shared mode
-	if page.Role == RoleUser && s.sharedRefusesUsers() {
-		return s.fail(c, errSharedMode())
-	}
-	// on record before the token leaves: no audit line, no token
-	if err := s.auditPair(ip, "ok"); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(failEnv("AIAGENT_AUDIT_FAILED", "audit log unavailable — action not performed"))
-	}
 	// the phone gets a token of its own with the page's scope, never the
 	// page's token: a lost phone is then one revoke (devices.go)
-	_, phone, err := s.Store.AddDevice(page, DeviceInfo{Name: body.Name, Platform: body.Platform, Model: body.Model, PairedFrom: ip})
+	_, phone, err := s.mintPaired(page, DeviceInfo{Name: body.Name, Platform: body.Platform, Model: body.Model}, ip)
+	if errors.Is(err, errPairAudit) {
+		return c.Status(fiber.StatusInternalServerError).JSON(failEnv("AIAGENT_AUDIT_FAILED", "audit log unavailable — action not performed"))
+	}
 	if err != nil {
 		return s.fail(c, err)
 	}
 	return c.JSON(okEnv(fiber.Map{"token": phone}))
+}
+
+// errPairAudit is the audit log refusing a redeem's line: no line, no token.
+var errPairAudit = errors.New("world: pairing audit unavailable")
+
+// mintPaired is the one place a pairing ticket turns into a phone token, for the HTTP redeem and for the
+// relay (pair_relay.go): the page's scope, the shared-mode refusal, the audit line written before the token
+// exists, and AddDevice. from says where the redeem came from (a client address, or "relay").
+func (s *Service) mintPaired(page Identity, info DeviceInfo, from string) (DeviceToken, string, error) {
+	// a user's phone is a new user identity: refused in shared mode
+	if page.Role == RoleUser && s.sharedRefusesUsers() {
+		return DeviceToken{}, "", errSharedMode()
+	}
+	// on record before the token leaves: no audit line, no token
+	if err := s.auditPair(from, "ok"); err != nil {
+		return DeviceToken{}, "", errPairAudit
+	}
+	info.PairedFrom = from
+	return s.Store.AddDevice(page, info)
 }
 
 // auditPair records a redeem by where it came from, never the code or token.
@@ -357,6 +381,7 @@ func (s *Service) handleTokenPair(c fiber.Ctx) error {
 	if err != nil {
 		return s.fail(c, err)
 	}
+	s.offerRelay(ticket, expires)
 	img, err := qr.Encode(code, qr.M)
 	if err != nil {
 		return s.fail(c, err)

@@ -203,7 +203,21 @@ func (s *Server) AcceptPairing(msg1 []byte) ([]byte, *ServerPairing, error) {
 		return nil, nil, err
 	}
 	defer clear(w.secret)
-	hs, err := s.responder(w.secret)
+	return s.acceptPairing(msg1, w.secret, w.expires)
+}
+
+// AcceptPairingWith is AcceptPairing for a secret the caller owns (slice A3: the secret is the world's
+// pairing ticket, whose single use the caller has already taken). It does not touch the server's own
+// pairing window. The caller's secret is not kept; a secret already past expires is refused.
+func (s *Server) AcceptPairingWith(msg1, secret []byte, expires time.Time) ([]byte, *ServerPairing, error) {
+	if len(secret) != keyLen || !s.now().Before(expires) {
+		return nil, nil, ErrNoPairing
+	}
+	return s.acceptPairing(msg1, secret, expires)
+}
+
+func (s *Server) acceptPairing(msg1, secret []byte, expires time.Time) ([]byte, *ServerPairing, error) {
+	hs, err := s.responder(secret)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -222,7 +236,7 @@ func (s *Server) AcceptPairing(msg1 []byte) ([]byte, *ServerPairing, error) {
 	dh := DeviceHash(pub)
 	h := hs.ChannelBinding()
 	return msg2, &ServerPairing{
-		srv: s, deviceHash: dh, devicePub: pub, sas: deriveSAS(h), expires: w.expires,
+		srv: s, deviceHash: dh, devicePub: pub, sas: deriveSAS(h), expires: expires,
 		session: newSession(cs2, cs1, h, dh),
 	}, nil
 }
@@ -276,6 +290,64 @@ func (s *Server) Confirm(deviceHash, sas string) (*Session, error) {
 	s.allow[deviceHash] = p.pub
 	s.trackLocked(deviceHash, p.session)
 	return p.session, nil
+}
+
+// ConfirmBound is Confirm for a server with a device store (slice A3): the owner typed the 6 digits, and
+// only a match calls bind, which mints the device token and returns its binding. The binding is then
+// persisted and the device allowed, in that order (an entry that could not be stored is not allowed). If the
+// store refuses, unbind (may be nil) is called with the binding so the caller can take the token back.
+// One attempt only: the pending device is gone whatever happens. A mismatch, an expired window or an
+// unknown device never calls bind.
+func (s *Server) ConfirmBound(deviceHash, sas string, bind func() (DeviceBinding, error), unbind func(DeviceBinding)) (*Session, error) {
+	if s.store == nil {
+		return nil, errors.New("relaycrypto: ConfirmBound needs a device store")
+	}
+	s.mu.Lock()
+	p := s.pending[deviceHash]
+	if p == nil {
+		s.mu.Unlock()
+		return nil, ErrUnknownDevice
+	}
+	delete(s.pending, deviceHash)
+	s.mu.Unlock()
+	if !s.now().Before(p.expires) {
+		p.session.Close()
+		return nil, ErrPairingExpired
+	}
+	if subtle.ConstantTimeCompare([]byte(sas), []byte(p.sas)) != 1 {
+		p.session.Close()
+		return nil, ErrSASMismatch
+	}
+	// bind runs without s.mu: it calls into the world, which may call back into a revoke.
+	b, err := bind()
+	if err != nil {
+		p.session.Close()
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.store.Put(deviceHash, DeviceRecord{PublicKey: hex.EncodeToString(p.pub), DeviceID: b.DeviceID, Name: b.Name, TokenHash: b.TokenHash}); err != nil {
+		p.session.Close()
+		if unbind != nil {
+			unbind(b)
+		}
+		return nil, err
+	}
+	s.allow[deviceHash] = p.pub
+	s.trackLocked(deviceHash, p.session)
+	return p.session, nil
+}
+
+// DropPending forgets a device that finished the handshake but was never confirmed (its connection ended).
+// Unlike Revoke it never touches the allowlist, so a device that is already paired is left alone.
+func (s *Server) DropPending(deviceHash string) {
+	s.mu.Lock()
+	p := s.pending[deviceHash]
+	delete(s.pending, deviceHash)
+	s.mu.Unlock()
+	if p != nil {
+		p.session.Close()
+	}
 }
 
 // AllowDevice puts a device's X25519 public key on the allowlist without a
