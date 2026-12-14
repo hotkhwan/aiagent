@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"net/url"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -64,4 +65,25 @@ func wirePairing(rt *relayclient.NoiseRuntime, svc *world.Service) {
 	}
 	rt.Pairing.Backend = svc
 	svc.RelayPairing = rt.Pairing
+}
+
+// relayTestOrigin is the origin the page's "Relay (test)" client may connect to: the relay URL's scheme and
+// host with http(s) turned into ws(s). Empty when the relay noise path is off, so the page CSP stays as it was.
+func relayTestOrigin(rt *relayclient.NoiseRuntime, relayURL string) string {
+	if rt == nil {
+		return ""
+	}
+	u, err := url.Parse(relayURL)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	switch u.Scheme {
+	case "ws", "wss":
+		return u.Scheme + "://" + u.Host
+	case "http":
+		return "ws://" + u.Host
+	case "https":
+		return "wss://" + u.Host
+	}
+	return ""
 }

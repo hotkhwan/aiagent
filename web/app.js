@@ -350,6 +350,7 @@ async function poll () {
       st.tasks = undefined; st.pm = undefined; st.policy = undefined; st.revAt = 0; st.taskDetailFor = ''
       showMenu(st.me.role)
       showPreview()
+      relayTestBoot()
       safeSet(roleKey, st.me.role, safeLocal(tokenKey))
       if (isUser() && (st.view === 'pm' || st.view === 'tasks')) setView('list')
     }
@@ -6088,12 +6089,47 @@ document.addEventListener('click', e => { const p = document.querySelector('.men
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu() })
 const menuRow = (ic, label, onclick, extra) => h('button', { type: 'button', class: 'mi', onclick: () => { closeMenu(); onclick() } }, ic, h('span', null, label), extra || null)
 
+// ---------- Relay (test), V6 slice W2 ----------
+// A test path for the browser's end-to-end encrypted relay client. OFF by default, remembered per user in this
+// browser, and the client (relay/relay-client.js, relay/relay-ui.js) is only fetched while it is on. Test data
+// only (gate G1); it reads /me and /snapshot through the relay and carries no mutation.
+function relayTestKey () { return 'aiagentRelayTest:' + ((st.me && (st.me.name || st.me.role)) || 'user') }
+function relayTestOn () { try { return localStorage.getItem(relayTestKey()) === '1' } catch (e) { return false } }
+function setRelayTest (on) {
+  try { if (on) localStorage.setItem(relayTestKey(), '1'); else localStorage.removeItem(relayTestKey()) } catch (e) { /* private mode: the switch stays off */ }
+}
+let relayTestLoading = null
+function loadRelayTest () {
+  if (window.AiagentRelayUI) return Promise.resolve()
+  if (!relayTestLoading) {
+    const load = f => new Promise((resolve, reject) => {
+      const el = document.createElement('script')
+      el.src = '/aiagent/relay/' + f
+      el.onload = resolve
+      el.onerror = () => reject(new Error(f))
+      document.head.append(el)
+    })
+    relayTestLoading = load('relay-client.js').then(() => load('relay-ui.js')).catch(e => { relayTestLoading = null; throw e })
+  }
+  return relayTestLoading
+}
+function openRelayTest () {
+  loadRelayTest().then(() => window.AiagentRelayUI.start()).catch(() => toast(tr('โหลดไคลเอนต์รีเลย์ทดสอบไม่ได้'), true))
+}
+// A pairing link opened in this browser (its fragment) starts the panel by itself, but only when the switch is on.
+function relayTestBoot () {
+  if (relayTestOn() && /(^#|&)v=1(&|$)/.test(location.hash) && /(^#|&)t=pair_/.test(location.hash)) openRelayTest()
+}
+
 // Help: the usage page in the service (/guide); its foot has the manuals to download.
 function helpMenu () {
   const row = (label, href, extra) => h('button', { type: 'button', class: 'ghost', onclick: () => { closeMenu(); window.open(href, '_blank', 'noopener') } }, icon('docs', 'sm'), h('span', null, label), extra || null)
   openMenu($('helpBtn'), 'helpPop',
     row(tr('วิธีใช้งาน'), '/guide?lang=' + currentLang()),
-    ...(isUser() ? [] : [h('b', null, tr('สำหรับผู้ดูแล')), row(tr('วิธีใช้งาน'), '/guide?lang=' + currentLang() + '#admin', h('span', { class: 'roleBadge role-admin' }, 'admin'))]))
+    ...(isUser() ? [] : [h('b', null, tr('สำหรับผู้ดูแล')), row(tr('วิธีใช้งาน'), '/guide?lang=' + currentLang() + '#admin', h('span', { class: 'roleBadge role-admin' }, 'admin'))]),
+    h('button', { type: 'button', class: 'ghost', id: 'relayTestSwitch', role: 'switch', 'aria-checked': relayTestOn() ? 'true' : 'false', onclick: () => { closeMenu(); const on = !relayTestOn(); setRelayTest(on); if (on) openRelayTest() } },
+      icon('docs', 'sm'), h('span', null, 'Relay (test)'), h('span', { class: 'roleBadge' }, relayTestOn() ? tr('เปิดอยู่') : tr('ปิดอยู่'))),
+    ...(relayTestOn() ? [h('button', { type: 'button', class: 'ghost', id: 'relayTestOpen', onclick: () => { closeMenu(); openRelayTest() } }, icon('docs', 'sm'), h('span', null, tr('เปิดแผง Relay (test)')))] : []))
 }
 $('helpBtn').addEventListener('click', e => { e.stopPropagation(); helpMenu() })
 

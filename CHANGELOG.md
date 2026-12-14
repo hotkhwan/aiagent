@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## Unreleased
+
+- feat(web): a "Relay (test)" switch in the Help menu (off by default, remembered per user in this browser) loads the browser end of the V6 relay (slice W2; JavaScript Noise on noble 2.4.0, ADR 0004) and lets a browser pair from a `pair#...` link (6-digit code confirmed by the owner), reconnect with the stored keys and read `/me` and `/snapshot` through the relay. Test path only (gate G1: test data, no mutation route, no production Worker, not wired to the app); browsers without X25519 in WebCrypto are refused. The page's CSP gains the one relay origin only when `serve` runs with `--relay-noise`. The V2 vector harness (`web/relay/vectors.test.mjs`, 68/68) runs in `go test ./web` and in CI. AI-assisted, not an independent cryptographic audit; strings in ja, ru, zh are machine translation.
+
 ## v1.32.26 (2026-12-14)
 
 - fix(web): the toast after a send ("ส่ง agent แล้ว: ...", and the CI, quota and error toasts) now sits just under the top bar instead of over it, so the tabs and header buttons can be pressed right after sending; success and info toasts let clicks fall through. Web only; no app, pairing, login, paywall or wire change.

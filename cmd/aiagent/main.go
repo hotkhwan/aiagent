@@ -382,6 +382,7 @@ func serve(args []string) {
 		log.Fatalf("relay: %v", err)
 	}
 	wirePairing(rt, svc)
+	svc.RelayTestOrigin = relayTestOrigin(rt, *relayURL)
 
 	scheme := "http"
 	if tls {

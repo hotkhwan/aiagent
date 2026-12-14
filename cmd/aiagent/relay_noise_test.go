@@ -142,3 +142,25 @@ func TestWirePairingJoinsWorldAndRelayOnlyWithTheFlag(t *testing.T) {
 		t.Fatal("the gate is not joined to the handler, the client and the Noise server")
 	}
 }
+
+// Slice W2: the page may open a WebSocket only to the relay the operator configured, and only with the noise
+// path on; with it off the origin is empty and the CSP is unchanged.
+func TestRelayTestOrigin(t *testing.T) {
+	rt := &relayclient.NoiseRuntime{}
+	for in, want := range map[string]string{
+		"wss://relay.example.com/x": "wss://relay.example.com",
+		"ws://127.0.0.1:8787":       "ws://127.0.0.1:8787",
+		"https://relay.example.com": "wss://relay.example.com",
+		"http://127.0.0.1:1":        "ws://127.0.0.1:1",
+		"ftp://relay.example.com":   "",
+		"":                          "",
+		"://bad":                    "",
+	} {
+		if got := relayTestOrigin(rt, in); got != want {
+			t.Errorf("relayTestOrigin(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := relayTestOrigin(nil, "wss://relay.example.com"); got != "" {
+		t.Errorf("noise off: %q", got)
+	}
+}

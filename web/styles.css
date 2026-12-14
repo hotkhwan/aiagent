@@ -2249,3 +2249,19 @@ dialog.screenPop.devicesDlg { width: min(460px, calc(100vw - 32px)); max-width: 
 .apiKeyName { font-weight: 600; overflow-wrap: anywhere; min-width: 0 }
 .apiAdd { flex-wrap: wrap }
 .apiAdd select, .apiAdd input { min-width: 0; flex: 1 1 140px; box-sizing: border-box; background: var(--sky); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; color: inherit; font: inherit }
+
+/* Relay (test) panel (slice W2): the dialog fits 360 px, nothing sits on a picture */
+dialog.screenPop.relayDlg { width: min(520px, calc(100vw - 32px)); max-width: calc(100vw - 32px); height: fit-content; max-height: calc(100vh - 48px); margin: auto; inset: 0; border-radius: 22px }
+.relayBody { display: flex; flex-direction: column; gap: 10px }
+.relayRow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
+.relayField { display: flex; flex-direction: column; gap: 4px; font-size: 13px }
+.relayLink { width: 100%; box-sizing: border-box; min-height: 40px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: transparent; color: inherit; font: inherit }
+.relayMsg { margin: 0; overflow-wrap: anywhere }
+.relayMsg.bad { color: var(--rose) }
+.relayState { display: inline-block; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); font-size: 12px; font-weight: 700 }
+.relayState-connected { border-color: var(--brand); color: var(--brand) }
+.relayState-revoked, .relayState-failed, .relayState-unsupported { border-color: var(--rose); color: var(--rose) }
+.relaySas { margin: 0; font-size: 34px; font-weight: 800; letter-spacing: 6px; font-variant-numeric: tabular-nums; text-align: center }
+.relayResult { margin: 0; max-height: 40vh; overflow: auto; padding: 8px; border: 1px solid var(--line); border-radius: 10px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere }
+.relayPair, .relayGet { min-height: 40px; padding: 8px 16px; border-radius: 999px; border: 0; background: var(--brand); color: var(--brandInk); font-weight: 700; cursor: pointer }
+.relayPair[disabled], .relayGet[disabled] { opacity: .5; cursor: default }

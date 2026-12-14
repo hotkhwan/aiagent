@@ -143,6 +143,9 @@ type Service struct {
 	rootClaudeAt time.Time
 	// RelayPairing is the relay's side of pairing over the relay (pair_relay.go); nil with the relay off.
 	RelayPairing RelayPairing
+	// RelayTestOrigin is the one ws:// or wss:// origin the page's "Relay (test)" client may open a WebSocket to
+	// (slice W2). Empty (the default, and always with the relay off) leaves the page CSP exactly as it was.
+	RelayTestOrigin string
 	// AllowSharedUsers lets a user identity be made without --os-users
 	// (AIAGENT_ALLOW_SHARED_USERS=1, sharedmode.go); off by default.
 	AllowSharedUsers bool
@@ -487,10 +490,19 @@ func (s *Service) indexPage(c fiber.Ctx) error {
 }
 
 func (s *Service) pageHeaders(c fiber.Ctx) {
-	c.Set("Content-Security-Policy", securityHeader)
+	c.Set("Content-Security-Policy", s.pageCSP())
 	c.Set("X-Content-Type-Options", "nosniff")
 	c.Set("Referrer-Policy", "no-referrer")
 	c.Set("X-Frame-Options", "DENY")
+}
+
+// pageCSP is securityHeader, plus the relay origin in connect-src when the operator started the relay test path
+// (RelayTestOrigin). Nothing else changes: still no inline script or style, no other origin.
+func (s *Service) pageCSP() string {
+	if s.RelayTestOrigin == "" {
+		return securityHeader
+	}
+	return strings.Replace(securityHeader, "connect-src 'self'", "connect-src 'self' "+s.RelayTestOrigin, 1)
 }
 
 func (s *Service) asset(name, typ string) fiber.Handler {
@@ -572,6 +584,9 @@ func (s *Service) Mount(app *fiber.App) {
 	app.Get("/aiagent/guide", s.guidePage)
 	app.Get("/aiagent/guide.js", s.asset("guide.js", "js"))
 	app.Get("/aiagent/app.js", s.asset("app.js", "js"))
+	// The "Relay (test)" client (slice W2), loaded by app.js only when that switch is on. Static files, no token.
+	app.Get("/aiagent/relay/relay-client.js", s.asset("relay/relay-client.js", "js"))
+	app.Get("/aiagent/relay/relay-ui.js", s.asset("relay/relay-ui.js", "js"))
 	app.Get("/aiagent/styles.css", s.asset("styles.css", "css"))
 	// The manifest is what makes this installable to a home screen. It is not
 	// secret, but it still answers 404 while the switch is off like everything
