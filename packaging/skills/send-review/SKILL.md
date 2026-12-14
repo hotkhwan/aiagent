@@ -41,6 +41,7 @@ puts the pass / needs-fix buttons under each and saves the verdicts itself.
   (`position:fixed; inset:0`, closed by ✕ and Esc), not the Fullscreen API.
 - A script of yours reads a section's verdict from its bar's `data-verdict`
   or the buttons' `aria-pressed`, not from their style.
+- Whenever you set a `background` (zebra rows, a cell, a badge, a code block), set the text `color` in the same rule. Text colour is inherited, so a light background under a dark page's light text is white on white. The frame repairs text under 4.5:1 contrast as a safety net; do not rely on it.
 
 UTF-8 HTML, at most 3 MB, in `~/work` (or the work folder). No save, copy-result
 or restore panels of your own, no secrets, no whole files.

@@ -103,6 +103,13 @@ func TestReviewFrameTextIsReadableInBrowser(t *testing.T) {
 				b, _ := base64.StdEncoding.DecodeString(s.Data)
 				_ = os.WriteFile(filepath.Join(shots, fmt.Sprintf("%s-%s.png", tag, size.name)), b, 0o644)
 			}
+			// text that already read is left alone: no inline colour, and the
+			// page keeps its own layout
+			var plain string
+			p.eval(t, `document.querySelector('p').getAttribute('style') || ''`, &plain)
+			if plain != "" {
+				t.Errorf("a paragraph that already passed was restyled: %q", plain)
+			}
 			for _, b := range got.Bad {
 				t.Errorf("unreadable text: %s", b)
 			}
