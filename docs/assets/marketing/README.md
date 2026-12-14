@@ -19,5 +19,12 @@ capture. No tokens, pairing QR codes or real paths appear.
 these images share its licence: © JOINANNY, [CC BY 4.0](../../../LICENSE-ASSETS.md),
 AI-generated. See [docs/ASSETS.md](../../ASSETS.md).
 
+The "by joinanny" line in `readme-hero.png` and `sponsor-banner.png` uses
+the official joinanny wordmark (cream letters on the dark ink, pink n with the
+cat ear, teal n, amber smile), drawn at 190 px wide from the owner's brand file.
+The wordmark is a JOINANNY brand mark, not part of the CC BY 4.0 grant above:
+no licence is claimed for it here beyond the owner's own use; the owner's concept
+board images are AI-generated and have no recorded licence.
+
 They are composed with the JOINANNY brand colours and the app's own character
 sprites by scripts kept outside this repository.
