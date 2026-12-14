@@ -17,6 +17,8 @@ import {
   dev,
   frameToServer,
   freshServerId,
+  FLOOD_MS,
+  FLOOD_TEST_MS,
 } from './helpers';
 
 const nowSec = () => Math.floor(Date.now() / 1000);
@@ -27,6 +29,10 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const isBin = (m: string | ArrayBuffer): m is ArrayBuffer => m instanceof ArrayBuffer;
 const connOf = (m: ArrayBuffer) => new DataView(m).getUint32(0, false);
 /** Binary frames a server received for one connId. */
+/** Waits until the server was told (op "closed") that these connections are gone: frames forwarded before that were delivered before it. */
+const closedSeen = (s: Client, conns: number[]) =>
+  s.until(() => conns.every((c) => texts(s).some((t) => t.op === 'closed' && t.conn === c)), FLOOD_MS);
+
 const framesFor = (s: Client, conn: number) => s.inbox.filter((m) => isBin(m) && connOf(m) === conn).length;
 const texts = (c: Client) => c.inbox.filter((m): m is string => typeof m === 'string').map((m) => JSON.parse(m) as Record<string, unknown>);
 
@@ -259,14 +265,14 @@ describe('R2 floods inside one room are capped per socket and never reach anothe
     const [db] = await connectAll(B.id, B.s, [1]);
     const m1 = crypto.getRandomValues(new Uint8Array(96)); // opaque to the relay: it only counts
     for (let i = 0; i < BUDGET_FRAMES + 100; i++) da.c.ws.send(m1.slice().buffer);
-    expect((await da.c.waitClosed()).code).toBe(1013);
-    await A.s.until(() => framesFor(A.s, da.conn) >= BUDGET_FRAMES);
-    await sleep(100);
+    expect((await da.c.waitClosed(FLOOD_MS)).code).toBe(1013);
+    await A.s.until(() => framesFor(A.s, da.conn) >= BUDGET_FRAMES, FLOOD_MS);
+    await closedSeen(A.s, [da.conn]);
     expect(framesFor(A.s, da.conn)).toBe(BUDGET_FRAMES);
     await roundTrip(B.s, db.c, db.conn, 9);
     expect(B.s.inbox.filter(isBin).length).toBe(1); // only B own round-trip frame, nothing of A
     expect(db.c.closed).toBeNull();
-  });
+  }, FLOOD_TEST_MS);
 
   it('all 8 sockets of one device replaying IK_M1 together reach the server with at most 8 x BUDGET_FRAMES frames, and B still works', async () => {
     const A = await tenant(KEY_A, [1]);
@@ -275,14 +281,14 @@ describe('R2 floods inside one room are capped per socket and never reach anothe
     const [db] = await connectAll(B.id, B.s, [1]);
     const m1 = new Uint8Array(96).fill(0x42);
     for (let i = 0; i < BUDGET_FRAMES + 20; i++) for (const s of socks) s.c.ws.send(m1.slice().buffer);
-    for (const s of socks) expect((await s.c.waitClosed()).code).toBe(1013);
-    await sleep(200);
+    for (const s of socks) expect((await s.c.waitClosed(FLOOD_MS)).code).toBe(1013);
+    await closedSeen(A.s, socks.map((s) => s.conn));
     const total = socks.reduce((n, s) => n + framesFor(A.s, s.conn), 0);
     expect(total).toBeLessThanOrEqual(MAX_DEVICES * BUDGET_FRAMES);
     expect(total).toBeLessThanOrEqual(SERVER_BUDGET_FRAMES);
     expect(A.s.closed).toBeNull(); // the sum of the device budgets is the server budget: the server socket survives
     await roundTrip(B.s, db.c, db.conn, 10);
-  });
+  }, FLOOD_TEST_MS);
 
   it('handshake garbage (random binary of every size, text frames, empty frames) is forwarded as opaque bytes or ignored, never parsed, and costs the budget', async () => {
     const A = await tenant(KEY_A, [1]);
@@ -301,8 +307,8 @@ describe('R2 floods inside one room are capped per socket and never reach anothe
     expect(sizesSeen).toEqual(sizes);
     // a long garbage run is then closed at the budget
     for (let i = 0; i < BUDGET_FRAMES; i++) d.c.ws.send(crypto.getRandomValues(new Uint8Array(64)).slice().buffer);
-    expect((await d.c.waitClosed()).code).toBe(1013);
-  });
+    expect((await d.c.waitClosed(FLOOD_MS)).code).toBe(1013);
+  }, FLOOD_TEST_MS);
 
   it('PAIR_M1 flood while a pair window is OPEN: every frame is relayed as opaque bytes up to the per-socket budget, then 1013; B refuses the same devices', async () => {
     const A = await tenant(KEY_A);
@@ -313,15 +319,15 @@ describe('R2 floods inside one room are capped per socket and never reach anothe
     pairM1[1] = 1; // ver || type as in docs A3
     const socks = await connectAll(A.id, A.s, [11, 12, 13]);
     for (let i = 0; i < BUDGET_FRAMES + 30; i++) for (const s of socks) s.c.ws.send(pairM1.slice().buffer);
-    for (const s of socks) expect((await s.c.waitClosed()).code).toBe(1013);
-    await sleep(200);
+    for (const s of socks) expect((await s.c.waitClosed(FLOOD_MS)).code).toBe(1013);
+    await closedSeen(A.s, socks.map((s) => s.conn));
     for (const s of socks) expect(framesFor(A.s, s.conn)).toBe(BUDGET_FRAMES);
     expect(A.s.closed).toBeNull();
     expect((await connectDevice(B.id, dev(11))).res.status).toBe(403);
     expect(B.s.inbox.length).toBe(0);
     // The window itself is not consumed by the flood: that is the Go server's job (ticket take), see the notes.
     expect(await store<number>(A.id, 'pairUntil')).toBeGreaterThan(nowSec());
-  });
+  }, FLOOD_TEST_MS);
 
   it('PAIR_M1 flood with the window CLOSED: the upgrade is 403 every time, no frame can be sent, the server hears nothing', async () => {
     const A = await tenant(KEY_A);

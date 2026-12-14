@@ -94,10 +94,10 @@ describe('device admission', () => {
   it('the pairing window expires on its own', async () => {
     const id = freshServerId();
     const s = (await connectServer(id)).c!;
-    s.ws.send(JSON.stringify({ op: 'pair', until: nowSec() + 1 }));
+    // whole seconds: + 3 leaves 2 to 3 s to see the window open on a slow machine (+ 1 could end before the first poll)
+    s.ws.send(JSON.stringify({ op: 'pair', until: nowSec() + 3 }));
     await expect.poll(async () => (await connectDevice(id, dev(7))).res.status).toBe(101);
-    await new Promise((r) => setTimeout(r, 2200));
-    expect((await connectDevice(id, dev(8))).res.status).toBe(403);
+    await expect.poll(async () => (await connectDevice(id, dev(8))).res.status, { timeout: 15_000 }).toBe(403);
   });
   it('a pair window beyond now+600 is ignored', async () => {
     const id = freshServerId();

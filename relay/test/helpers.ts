@@ -20,6 +20,16 @@ export async function http(path: string, init: RequestInit = {}, envOverride: Re
 /** The subprotocol offer a device makes (R1, ADR 0003): a fixed marker plus one device entry. */
 export const deviceProtocols = (device: string) => `aiagent.relay.v1, aiagent.device.${device}`;
 
+/**
+ * How long a test waits for the relay to finish a flood of ~2000 frames. Under CPU load the Durable
+ * Object handles about 3 ms per frame (measured: 2058 frames took 6.5 to 8 s with 4 busy loops on a
+ * machine at load 30), so the default 3 s of `until` is a coin flip there. The wait is on a condition,
+ * so a healthy run still returns at once; this is only the failure bound. Use it with a per-test timeout
+ * above it (`it(name, fn, FLOOD_TEST_MS)`).
+ */
+export const FLOOD_MS = 30_000;
+export const FLOOD_TEST_MS = 60_000;
+
 export class Client {
   ws: WebSocket;
   inbox: (string | ArrayBuffer)[] = [];
@@ -68,8 +78,8 @@ export class Client {
     return JSON.parse(m);
   }
 
-  async waitClosed(): Promise<{ code: number; reason: string }> {
-    await this.until(() => this.closed !== null);
+  async waitClosed(ms = 3000): Promise<{ code: number; reason: string }> {
+    await this.until(() => this.closed !== null, ms);
     return this.closed!;
   }
 }

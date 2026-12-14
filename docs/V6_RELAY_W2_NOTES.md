@@ -109,9 +109,10 @@ Screenshots (360, 768, 1280 px; local, not committed) were taken by the browser 
   is unchecked; they are refused if they do not.
 - **The JavaScript Noise implementation has not been independently audited** and is a second implementation next to Go's.
   Only the vectors, the fake relay and the live Go server say it interoperates. The condition "more than one
-  positive IKpsk2 vector in `vectors.json`" (ADR 0004 condition 2) is **not done**: the Go generator was not touched,
-  so one vector still carries the whole pairing path (the W1 mutation check). Condition 4 (JS Noise in the review pack
-  before G1) is still open: no review page was filed here.
+  positive IKpsk2 vector in `vectors.json`" (ADR 0004 condition 2) **was not done in the slice as first written** (one
+  vector carried the whole pairing path) and **is done now**: the review round below added 3 further key sets and 64
+  faults (see agy M6 in that table, `docs/V6_VECTORS.md`, ADR 0004). Condition 4 (JS Noise in the review pack before
+  G1) is still open: an agy neon round on W2 exists, but no review page was filed and no independent read.
 - **Replay and tamper**: replay of a DATA frame, a flipped byte and wrong-direction frames are vector cases and a
   node test (tampered frame closes the session). A replayed IKpsk2 message 1 is covered by the Go side (A3); in the
   browser the replay case is "the same link a second time", which the server refuses.

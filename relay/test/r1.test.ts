@@ -135,10 +135,12 @@ describe('pair window follows the server', () => {
   it('closes by expiry', async () => {
     const id = freshServerId();
     const s = (await connectServer(id)).c!;
-    s.ws.send(JSON.stringify({ op: 'pair', until: nowSec() + 1 }));
+    // `until` is whole seconds, so nowSec() + 3 leaves 2 to 3 s: enough to see the window open even when the machine is
+    // slow (with + 1 it could end before the first poll got through, the race this replaces). Then wait for the end by
+    // condition, not by a fixed sleep.
+    s.ws.send(JSON.stringify({ op: 'pair', until: nowSec() + 3 }));
     await expect.poll(async () => (await connectDevice(id, dev(5))).res.status).toBe(101);
-    await new Promise((r) => setTimeout(r, 2200));
-    expect((await connectDevice(id, dev(5))).res.status).toBe(403);
+    await expect.poll(async () => (await connectDevice(id, dev(5))).res.status, { timeout: 15_000 }).toBe(403);
   });
 
   it('is not honoured once the server is gone: a closed server socket ends the window', async () => {

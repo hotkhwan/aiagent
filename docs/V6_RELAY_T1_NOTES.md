@@ -187,6 +187,12 @@ server also fails because the keys differ); it is covered at unit level by Codex
 
 ## Known gaps vs the plan (nothing here is production)
 
+*Superseded in part (checked against the code and the merges): pairing came with A3 (`internal/relayclient/pairing.go`),
+the mux with A2 and A6 (`internal/relaymux`), revocation wiring with A4 (`internal/relayclient/revoke.go`), and the bridge
+with a token store and the routes `GET /me`, `/snapshot`, `/events` with A5 (`internal/relayclient/bridge.go`). The list
+below is what T1 had when it was written. Still true: nothing is production, the replay memory is in process, the
+preview Worker run and the Node/Dart interop (X1) are not done.*
+
 - No pairing (IKpsk2 + SAS): keys are provisioned by the test via `AllowDevice`.
 - No mux: one request per round trip; no streams, no flow control, no SSE.
 - No revocation wiring: `Server.Revoke` exists in relaycrypto but nothing calls it from the handler, and
