@@ -8,11 +8,28 @@ const bad = (why) => {
   throw new RelayError('bad_link', `This pairing link is not valid (${why}).`);
 };
 
+const B64URL = /^[A-Za-z0-9_-]+$/;
+const ALPHA = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+// unb64url decodes canonical unpadded base64url of exactly n bytes: the unused trailing bits must be zero, so
+// one secret has one spelling.
 function unb64url(s, n) {
-  if (!/^[A-Za-z0-9_-]+$/.test(s)) bad('encoding');
-  const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/'));
-  if (bin.length !== n) bad('length');
-  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  if (!B64URL.test(s) || s.length !== Math.ceil((n * 8) / 6)) bad('encoding');
+  const out = new Uint8Array(n);
+  let acc = 0;
+  let bits = 0;
+  let o = 0;
+  for (const ch of s) {
+    acc = (acc << 6) | ALPHA.indexOf(ch);
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out[o++] = (acc >> bits) & 255;
+      acc &= (1 << bits) - 1;
+    }
+  }
+  if (acc !== 0) bad('encoding');
+  return out;
 }
 
 // relayOrigin accepts wss://, and ws:// only to a loopback host (a local test Worker).
@@ -29,15 +46,33 @@ function relayOrigin(raw) {
   return u.origin.replace(/^http/, 'ws');
 }
 
-// hasPairFragment says whether text looks like a pairing fragment, without parsing secrets out of it.
-export const hasPairFragment = (hash) => typeof hash === 'string' && /^#?(?:.*&)?v=1(?:&|$)/.test(hash) && /(?:^|[#&])t=pair_/.test(hash);
+// splitLink returns the parameters of a pairing link or fragment. Anything before '#' must be empty or an
+// https URL without credentials; duplicate parameters are refused.
+function params(input) {
+  if (typeof input !== 'string' || input.length > 2048) bad('size');
+  const at = input.indexOf('#');
+  const prefix = at >= 0 ? input.slice(0, at).trim() : '';
+  if (prefix) {
+    let u;
+    try {
+      u = new URL(prefix);
+    } catch {
+      bad('address');
+    }
+    if (u.protocol !== 'https:' || u.username || u.password) bad('address');
+  }
+  const q = new URLSearchParams(at >= 0 ? input.slice(at + 1) : input.trim());
+  const seen = new Set();
+  for (const k of q.keys()) {
+    if (seen.has(k)) bad('duplicate field');
+    seen.add(k);
+  }
+  return q;
+}
 
 // parsePairLink takes the whole link, or only its fragment.
 export function parsePairLink(input) {
-  if (typeof input !== 'string' || input.length > 2048) bad('size');
-  const at = input.indexOf('#');
-  const frag = at >= 0 ? input.slice(at + 1) : input.trim();
-  const q = new URLSearchParams(frag);
+  const q = params(input);
   if (q.get('v') !== '1') bad('version');
   const serverId = q.get('s') || '';
   if (!/^[a-z2-7]{26}$/.test(serverId)) bad('server id');
@@ -53,11 +88,10 @@ export function parsePairLink(input) {
   };
 }
 
-// takePairFragment reads a pairing fragment off the address bar and removes it from the address bar and
-// the history entry at once, so it is not left in the URL, the history list or a later Referer.
-export function takePairFragment(loc = globalThis.location, hist = globalThis.history) {
-  const hash = loc?.hash || '';
-  if (!hasPairFragment(hash)) return null;
-  hist.replaceState(null, '', loc.pathname + loc.search);
-  return hash;
+// previewPairLink is what the person is shown before anything is sent: the server id and the relay host. The
+// ticket and keys are parsed (to validate the link) and dropped.
+export function previewPairLink(input) {
+  const l = parsePairLink(input);
+  l.secret.fill(0);
+  return { serverId: l.serverId, relayHost: new URL(l.relayUrl.replace(/^ws/, 'http')).host };
 }

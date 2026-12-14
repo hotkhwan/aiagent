@@ -18,8 +18,11 @@
 //           acceptReconnect(m1) -> {message2, session}}
 //   session: seal(pt) / open(ct) (empty AD, version 1 frames), sealData(muxFrame) -> wire,
 //            openData(wire) -> muxFrame, handshakeHash
+//   deviceWebCrypto(o)   (optional) like device, but the static key is a NON-EXTRACTABLE WebCrypto X25519 key made from
+//                        staticPrivate; the result has .staticExtractable === false
 //   mux: decode(bytes) -> {kind, streamId, flags, body}, encode({kind, streamId, flags, body}) -> bytes
-// A refusal is a thrown error whose .class is the shared class name of docs/V6_VECTORS.md.
+// A refusal is a thrown error whose .class is the shared class name of docs/V6_VECTORS.md. A handshake refusal
+// also has .reason (auth, dh, length, payload), which the handshakeFaults vectors check.
 // No Node imports here: the same file runs in a browser (bench/chrome.mjs). Node loads the file with
 // harness/node.mjs.
 
@@ -60,13 +63,14 @@ function makeChecker() {
     eq(what, got, want) {
       if (got !== want) throw new Mismatch(`${what}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
     },
-    async rejects(what, fn, wantClass) {
+    async rejects(what, fn, wantClass, wantReason) {
       let out;
       try {
         out = await fn();
       } catch (e) {
         if (e instanceof Mismatch) throw e;
         if (e?.class !== wantClass) throw new Mismatch(`${what}: refused with class ${JSON.stringify(e?.class)} (${e?.message}), want ${JSON.stringify(wantClass)}`);
+        if (wantReason !== undefined && e?.reason !== wantReason) throw new Mismatch(`${what}: refused for reason ${JSON.stringify(e?.reason)}, want ${JSON.stringify(wantReason)}`);
         return;
       }
       throw new Mismatch(`${what}: accepted (${out instanceof Uint8Array ? hex(out).slice(0, 32) : typeof out}), want refusal ${JSON.stringify(wantClass)}`);
@@ -230,6 +234,89 @@ export async function runVectors(c, v) {
         check.bytes(`step ${i} body`, f.body, st.body);
         if (st.bodyText !== undefined) check.eq(`step ${i} bodyText`, new TextDecoder().decode(f.body), st.bodyText);
       }
+    });
+  }
+
+  // ---- version 2 additions (ADR 0004 condition 2): more key sets, the WebCrypto key path, handshake faults ----
+  // checkHandshakes replays the pairing (IKpsk2) and reconnect (IK) handshake of one key set through the
+  // device factory given, byte for byte, and the server role on the other end.
+  const checkHandshakes = async (id, S, makeDevice) => {
+    const key = { sPriv: unhex(S.serverStaticPrivate), sPub: unhex(S.serverStaticPublic), sSeed: unhex(S.serverEd25519Seed), sEd: unhex(S.serverEd25519Public), dPriv: unhex(S.deviceStaticPrivate), dPub: unhex(S.deviceStaticPublic) };
+    const dev = (eph) => makeDevice({ staticPrivate: key.dPriv, serverId: S.serverId, serverPublic: key.sPub, serverSigningPublic: key.sEd, testEphemeral: eph });
+    const srv = (eph, psk) => c.server({ staticPrivate: key.sPriv, signingSeed: key.sSeed, serverId: S.serverId, allow: [key.dPub], psk, testEphemeral: eph });
+    await run(`${id}/pairing`, async () => {
+      const p = S.pairing;
+      const d = await dev(unhex(p.initiatorEphemeralPrivate));
+      if (d.staticExtractable !== undefined) check.eq('static key extractable', d.staticExtractable, false);
+      const server = await srv(unhex(p.responderEphemeralPrivate), unhex(p.psk));
+      check.eq('device hash', d.hash, S.deviceHash);
+      const start = await d.startPairing(unhex(p.psk));
+      check.bytes('message1', start.message1, p.message1);
+      const acc = await server.acceptPairing(start.message1);
+      check.bytes('message2', acc.message2, p.message2);
+      const fin = await start.finish(acc.message2);
+      check.bytes('handshakeHash', fin.session.handshakeHash, p.handshakeHash);
+      check.eq('sas', fin.sas, p.sas);
+      check.bytes('transport[0] (key confirmation frame)', fin.confirmFrame, p.transport[0].ciphertext);
+      const sSess = await acc.complete(fin.confirmFrame, p.sas);
+      const pair = { device: fin.session, server: sSess };
+      for (let i = 1; i < p.transport.length; i++) {
+        const t = p.transport[i];
+        const { tx, rx } = pick(pair, t.direction);
+        check.bytes(`transport[${i}] ciphertext`, await tx.seal(unhex(t.plaintext)), t.ciphertext);
+        check.bytes(`transport[${i}] plaintext`, await rx.open(unhex(t.ciphertext)), t.plaintext);
+      }
+    });
+    await run(`${id}/reconnect`, async () => {
+      const r = S.reconnect;
+      const d = await dev(unhex(r.initiatorEphemeralPrivate));
+      const server = await srv(unhex(r.responderEphemeralPrivate));
+      const start = await d.startReconnect();
+      check.bytes('message1', start.message1, r.message1);
+      const acc = await server.acceptReconnect(start.message1);
+      check.bytes('message2', acc.message2, r.message2);
+      const session = await start.finish(acc.message2);
+      check.bytes('handshakeHash', session.handshakeHash, r.handshakeHash);
+      const pair = { device: session, server: acc.session };
+      for (let i = 0; i < r.transport.length; i++) {
+        const t = r.transport[i];
+        const { tx, rx } = pick(pair, t.direction);
+        check.bytes(`transport[${i}] ciphertext`, await tx.seal(unhex(t.plaintext)), t.ciphertext);
+        check.bytes(`transport[${i}] plaintext`, await rx.open(unhex(t.ciphertext)), t.plaintext);
+      }
+    });
+  };
+  const mainSet = { serverStaticPrivate: v.serverStaticPrivate, serverStaticPublic: v.serverStaticPublic, serverEd25519Seed: v.serverEd25519Seed, serverEd25519Public: v.serverEd25519Public, serverId: v.serverId, deviceStaticPrivate: v.deviceStaticPrivate, deviceStaticPublic: v.deviceStaticPublic, deviceHash: v.deviceHash, pairing: v.pairing, reconnect: v.reconnect };
+  for (const S of v.v2.handshakeSets) {
+    await run(`handshakeSets/${S.name}/identity`, async () => {
+      check.bytes('server public key', await c.publicKey(unhex(S.serverStaticPrivate)), S.serverStaticPublic);
+      check.bytes('device public key', await c.publicKey(unhex(S.deviceStaticPrivate)), S.deviceStaticPublic);
+      check.eq('serverId', await c.serverId(unhex(S.serverStaticPublic), unhex(S.serverEd25519Public)), S.serverId);
+      check.eq('deviceHash', await c.deviceHash(unhex(S.deviceStaticPublic)), S.deviceHash);
+      check.bytes('prologue', await c.prologue(S.serverId), S.prologue);
+    });
+    await checkHandshakes(`handshakeSets/${S.name}`, S, c.device);
+  }
+  // the shipped device keeps its static key as a non-extractable WebCrypto key: the same bytes must come out
+  if (c.deviceWebCrypto) {
+    await checkHandshakes('webcrypto/main', mainSet, c.deviceWebCrypto);
+    for (const S of v.v2.handshakeSets) await checkHandshakes(`webcrypto/${S.name}`, S, c.deviceWebCrypto);
+  }
+  for (const f of v.v2.handshakeFaults) {
+    await run(`handshakeFaults/${f.name}`, async () => {
+      const pairing = f.protocol === v.pairing.protocol;
+      if (!pairing && f.protocol !== v.reconnect.protocol) throw new Mismatch(`unknown protocol ${f.protocol}`);
+      const src = pairing ? v.pairing : v.reconnect;
+      const msg = unhex(f.message);
+      if (f.receiver === 'server') {
+        const srv = await mkServer(unhex(src.responderEphemeralPrivate), pairing ? unhex(src.psk) : undefined);
+        await check.rejects('server reading message 1', () => (pairing ? srv.acceptPairing(msg) : srv.acceptReconnect(msg)), f.error, f.reason);
+      } else if (f.receiver === 'device') {
+        const dev = await mkDevice(unhex(src.initiatorEphemeralPrivate));
+        const start = pairing ? await dev.startPairing(unhex(src.psk)) : await dev.startReconnect();
+        check.bytes('message1 (genuine, before the bad reply)', start.message1, src.message1);
+        await check.rejects('device reading message 2', () => start.finish(msg), f.error, f.reason);
+      } else throw new Mismatch(`unknown receiver ${f.receiver}`);
     });
   }
 

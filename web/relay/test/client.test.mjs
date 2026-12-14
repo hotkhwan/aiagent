@@ -42,20 +42,23 @@ test('pair, SAS, store, GET /snapshot and /me with the token inside the Noise fr
   assert.ok(!JSON.stringify(c.detail).includes(fake.token));
 });
 
-test('the stored record holds no clear token; the device key is a non-extractable CryptoKey', async () => {
+test('the stored record holds no clear token; the device key and the wrap key are non-extractable CryptoKeys', async () => {
   const fake = createFakeRelay();
   const { c, backend } = make(fake);
   await pairOk(fake, c);
-  const dump = JSON.stringify([...backend._map.entries()].map(([k, v]) => (k === 'secret' ? [k, Buffer.from(v.ct).toString('hex')] : [k, typeof v])));
-  assert.ok(!dump.includes(fake.token));
-  const dev = backend._map.get('device');
-  assert.equal(dev.privateKey.extractable, false);
-  assert.equal(backend._map.get('wrap').extractable, false);
-  assert.equal(backend._map.get('secret').ct.length > 16, true);
-  // the record is bound to the wrap key: another wrap key means "wiped", not a half-working pairing
-  const other = createStore(backend);
-  backend._map.set('wrap', await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']));
-  assert.equal(await other.load(), null);
+  const rec = backend._map.get('pairing');
+  assert.deepEqual([...backend._map.keys()], ['pairing']); // one record, one write
+  assert.ok(!Buffer.from(rec.ct).toString('latin1').includes(fake.token));
+  assert.ok(!JSON.stringify(Object.keys(rec)).includes('token'));
+  assert.equal(rec.device.privateKey.extractable, false);
+  assert.equal(rec.wrap.extractable, false);
+  // the record is bound to its wrap key and its device key: a swapped wrap key or device key means "wiped"
+  const other = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  backend._map.set('pairing', { ...rec, wrap: other });
+  assert.equal(await createStore(backend).load(), null);
+  const otherPair = await crypto.subtle.generateKey({ name: 'X25519' }, false, ['deriveBits']);
+  backend._map.set('pairing', { ...rec, device: { privateKey: otherPair.privateKey, publicKey: otherPair.publicKey } });
+  assert.equal(await createStore(backend).load(), null);
 });
 
 test('a second page load reconnects with IK from the stored keys', async () => {
@@ -69,16 +72,16 @@ test('a second page load reconnects with IK from the stored keys', async () => {
   assert.equal((await b.c.get('/me')).status, 200);
 });
 
-test('revoke at the server makes the next call fail visibly (revoked state), and it stays failed', async () => {
+test('revoke at the server makes the next call fail visibly (lost state), and it stays failed', async () => {
   const fake = createFakeRelay();
   const { c } = make(fake);
   await pairOk(fake, c);
   assert.equal((await c.get('/me')).status, 200);
   fake.revoke();
-  await assert.rejects(c.get('/me'), (e) => ['closed', 'connect', 'revoked'].includes(e.class));
-  assert.equal(c.state, 'revoked');
+  await assert.rejects(c.get('/me'), (e) => ['closed', 'connect'].includes(e.class));
+  assert.equal(c.state, 'lost'); // a refused connection: revoked or relay down, the browser cannot tell
   await assert.rejects(c.get('/snapshot'));
-  assert.equal(c.state, 'revoked');
+  assert.equal(c.state, 'lost');
 });
 
 test('wrong ticket: the handshake fails, nothing is stored, state failed', async () => {
@@ -166,5 +169,5 @@ test('a tampered server frame closes the session and the call fails', async () =
     w.onmessage = (ev) => { const b = new Uint8Array(ev.data); b[b.length - 1] ^= 1; orig({ data: b.buffer }); };
   }
   await assert.rejects(c.get('/me'));
-  assert.equal(c.state, 'revoked'); // shown as failed-connection state; the session is closed
+  assert.equal(c.state, 'failed'); // the session is closed, nothing says the server revoked
 });

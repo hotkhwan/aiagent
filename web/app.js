@@ -3,6 +3,18 @@
 // the token-gated API. Every value from the server goes through textContent,
 // nothing is ever injected as HTML.
 
+// A "Relay (test)" pairing link opened as this page's own fragment is read ONCE, here at load, and removed from the
+// address bar and the history entry at once, whether or not the switch is on and whoever is signed in (it is
+// never sent to a server). It reaches the Relay (test) panel only when the switch is on, and never pairs without a
+// click on the panel (see relayTestBoot).
+let relayPendingFragment = ''
+try {
+  if (/(^#|&)v=1(&|$)/.test(location.hash) && /(^#|&)t=pair_/.test(location.hash)) {
+    relayPendingFragment = location.hash
+    history.replaceState(null, '', location.pathname + location.search)
+  }
+} catch (e) { /* no history API: the fragment stays where it is */ }
+
 const tokenKey = 'aiagentToken'
 const roleKey = 'aiagentRole'
 const pollMs = 4000
@@ -350,6 +362,7 @@ async function poll () {
       st.tasks = undefined; st.pm = undefined; st.policy = undefined; st.revAt = 0; st.taskDetailFor = ''
       showMenu(st.me.role)
       showPreview()
+      resetRelayTest() // another identity on this page: nothing of the previous user's relay client stays
       relayTestBoot()
       safeSet(roleKey, st.me.role, safeLocal(tokenKey))
       if (isUser() && (st.view === 'pm' || st.view === 'tasks')) setView('list')
@@ -4868,6 +4881,7 @@ $('accLogout').addEventListener('click', async () => {
 // Sign this tab out: forget the token here (both storages) and show the login.
 // The token itself stays valid; revoking it is done on the tokens page.
 function signOut () {
+  resetRelayTest() // the Relay (test) client, its connection and its in-memory state belong to the signed-in user
   st.token = ''
   st.me = null
   st.snap = null
@@ -6093,10 +6107,15 @@ const menuRow = (ic, label, onclick, extra) => h('button', { type: 'button', cla
 // A test path for the browser's end-to-end encrypted relay client. OFF by default, remembered per user in this
 // browser, and the client (relay/relay-client.js, relay/relay-ui.js) is only fetched while it is on. Test data
 // only (gate G1); it reads /me and /snapshot through the relay and carries no mutation.
-function relayTestKey () { return 'aiagentRelayTest:' + ((st.me && (st.me.name || st.me.role)) || 'user') }
+function relayIdentity () {
+  const me = st.me || {}
+  return [me.role, me.name, me.osUser].map(x => x || '').join(':')
+}
+function relayTestKey () { return 'aiagentRelayTest:' + relayIdentity() }
 function relayTestOn () { try { return localStorage.getItem(relayTestKey()) === '1' } catch (e) { return false } }
 function setRelayTest (on) {
   try { if (on) localStorage.setItem(relayTestKey(), '1'); else localStorage.removeItem(relayTestKey()) } catch (e) { /* private mode: the switch stays off */ }
+  if (!on) resetRelayTest()
 }
 let relayTestLoading = null
 function loadRelayTest () {
@@ -6113,12 +6132,20 @@ function loadRelayTest () {
   }
   return relayTestLoading
 }
-function openRelayTest () {
-  loadRelayTest().then(() => window.AiagentRelayUI.start()).catch(() => toast(tr('โหลดไคลเอนต์รีเลย์ทดสอบไม่ได้'), true))
+function openRelayTest (fragment) {
+  const who = relayIdentity()
+  loadRelayTest().then(() => window.AiagentRelayUI.start(who, fragment || '')).catch(() => toast(tr('โหลดไคลเอนต์รีเลย์ทดสอบไม่ได้'), true))
 }
-// A pairing link opened in this browser (its fragment) starts the panel by itself, but only when the switch is on.
+// Closes the client's connection, drops its in-memory state and its panel (sign-out, another user, switch off).
+function resetRelayTest () {
+  if (window.AiagentRelayUI) window.AiagentRelayUI.reset()
+}
+// A pairing link opened in this browser starts the panel when the switch is on, with the link ONLY as something
+// to confirm (the panel shows the server id and relay host and waits for a click). Off: the link is dropped.
 function relayTestBoot () {
-  if (relayTestOn() && /(^#|&)v=1(&|$)/.test(location.hash) && /(^#|&)t=pair_/.test(location.hash)) openRelayTest()
+  const frag = relayPendingFragment
+  relayPendingFragment = ''
+  if (frag && relayTestOn()) openRelayTest(frag)
 }
 
 // Help: the usage page in the service (/guide); its foot has the manuals to download.

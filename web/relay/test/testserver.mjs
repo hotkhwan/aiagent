@@ -15,7 +15,7 @@ export function createTestServer({ staticPrivate, serverId, allow = [], psk, tes
       const r = await hs.read(message1);
       return { remoteStatic: r.remoteStatic, ...r.write() };
     } catch (e) {
-      if (e instanceof NoiseError) throw new RelayError('handshake');
+      if (e instanceof NoiseError) throw new RelayError('handshake', undefined, e.reason);
       throw e;
     }
   };

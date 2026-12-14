@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { parsePairLink, takePairFragment, hasPairFragment } from '../src/link.mjs';
+import { parsePairLink } from '../src/link.mjs';
 import { createFakeRelay } from './fakerelay.mjs';
 import { bundle } from '../build.mjs';
 
@@ -34,21 +34,10 @@ test('bad links are refused and the error repeats no part of the link', () => {
   assert.equal(parsePairLink(good({ relay: 'wss://relay.example' })).relayUrl, 'wss://relay.example');
 });
 
-test('the fragment is read once and removed from the address bar and history', () => {
-  const calls = [];
-  const loc = { hash: good().slice(good().indexOf('#')), pathname: '/aiagent/', search: '?lang=en' };
-  const hist = { replaceState: (...a) => calls.push(a) };
-  assert.ok(hasPairFragment(loc.hash));
-  assert.equal(takePairFragment(loc, hist), loc.hash);
-  assert.deepEqual(calls, [[null, '', '/aiagent/?lang=en']]);
-  assert.equal(takePairFragment({ hash: '#other', pathname: '/', search: '' }, hist), null);
-  assert.equal(calls.length, 1);
-});
-
 const bundlePath = fileURLToPath(new URL('../relay-client.js', import.meta.url));
 
 test('the committed relay-client.js is exactly what build.mjs makes from src/', async () => {
-  assert.equal(readFileSync(bundlePath, 'utf8'), await bundle(), 'run `cd web/relay && npm ci && npm run build` and commit relay-client.js');
+  assert.equal(readFileSync(bundlePath, 'utf8'), await bundle(), 'run `cd web/relay && npm ci --ignore-scripts && npm run build` and commit relay-client.js');
 });
 
 test('the shipped bundle has no test hooks and no server role, and exposes only the client API', () => {
@@ -58,7 +47,7 @@ test('the shipped bundle has no test hooks and no server role, and exposes only 
   const ctx = vm.createContext({ globalThis: null, console, TextEncoder, TextDecoder, crypto: globalThis.crypto, atob, btoa, setTimeout, clearTimeout, queueMicrotask, URL, URLSearchParams, WebSocket: undefined, indexedDB: undefined });
   ctx.globalThis = ctx;
   vm.runInContext(text, ctx);
-  assert.deepEqual(Object.keys(ctx.AiagentRelay).sort(), ['browserStore', 'createRelayClient', 'hasPairFragment', 'parsePairLink', 'requireX25519', 'takePairFragment']);
+  assert.deepEqual(Object.keys(ctx.AiagentRelay).sort(), ['browserStore', 'createRelayClient', 'parsePairLink', 'previewPairLink', 'requireX25519']);
   assert.ok(Object.isFrozen(ctx.AiagentRelay));
 });
 

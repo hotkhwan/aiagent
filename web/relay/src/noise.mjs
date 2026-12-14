@@ -26,10 +26,14 @@ export const EMPTY = new Uint8Array(0);
 // (2^20 frames, plan 4.5), so the cipher simply refuses to go past 2^48.
 const MAX_NONCE = 2 ** 48;
 
+// NoiseError carries the reason of a refusal (docs/V6_VECTORS.md, handshake faults): 'auth' (an AEAD tag did
+// not verify), 'dh' (a low-order or otherwise bad Diffie-Hellman input), 'length' (a message shorter than the
+// handshake allows), 'payload' (a handshake message carrying data), 'limit' (nonce space used up).
 export class NoiseError extends Error {
-  constructor(message) {
+  constructor(message, reason = 'auth') {
     super(message);
     this.name = 'NoiseError';
+    this.reason = reason;
   }
 }
 
@@ -49,12 +53,13 @@ export function wipe(...arrays) {
   for (const a of arrays) if (a) a.fill(0);
 }
 
-// rejectZero refuses an all-zero DH output (a low-order public key). noble already throws on it; the
-// WebCrypto path is not guaranteed to in every engine, so the check is made here for both.
+// rejectZero refuses an all-zero DH output (a low-order public key). noble throws on every low-order point and
+// so does WebCrypto (OperationError, checked by test/webcrypto-low.test.mjs); this check stays as defence in
+// depth for a later library or engine that does not. Removing it changes no test today (equivalent mutant).
 export function rejectZero(shared) {
   let acc = 0;
   for (let i = 0; i < shared.length; i++) acc |= shared[i];
-  if (shared.length !== KEY_LEN || acc === 0) throw new NoiseError('noise: bad DH output');
+  if (shared.length !== KEY_LEN || acc === 0) throw new NoiseError('noise: bad DH output', 'dh');
   return shared;
 }
 
@@ -63,9 +68,20 @@ export function dhRaw(priv, pub) {
   try {
     out = x25519.getSharedSecret(priv, pub);
   } catch {
-    throw new NoiseError('noise: bad DH output');
+    throw new NoiseError('noise: bad DH output', 'dh');
   }
   return rejectZero(out);
+}
+
+// sdh runs the static key's DH (raw or WebCrypto) and turns any engine error (WebCrypto throws an OperationError
+// DOMException for a low-order point) into a NoiseError with reason 'dh'.
+export async function sdh(s, peer) {
+  try {
+    return rejectZero(await s.dh(peer));
+  } catch (e) {
+    if (e instanceof NoiseError) throw e;
+    throw new NoiseError('noise: bad DH output', 'dh');
+  }
 }
 
 // rawStatic wraps a raw private key as the static-key interface the handshake uses:
@@ -93,11 +109,14 @@ function hkdf(ck, ikm, n) {
 export class CipherState {
   #k;
   #n = 0;
-  constructor(k) {
+  #limit;
+  // limit is only lowered by a test (the real one, 2^48, cannot be reached in a test).
+  constructor(k, limit = MAX_NONCE) {
     this.#k = k;
+    this.#limit = limit;
   }
   #nonce() {
-    if (this.#n >= MAX_NONCE) throw new NoiseError('noise: nonce limit reached');
+    if (this.#n >= this.#limit) throw new NoiseError('noise: nonce limit reached', 'limit');
     const nonce = new Uint8Array(12);
     new DataView(nonce.buffer).setBigUint64(4, BigInt(this.#n), true);
     return nonce;
@@ -109,12 +128,13 @@ export class CipherState {
   }
   // decrypt throws on an authentication failure and leaves the counter where it was.
   decrypt(ad, ciphertext) {
-    if (ciphertext.length < TAG_LEN) throw new NoiseError('noise: ciphertext shorter than the tag');
+    if (ciphertext.length < TAG_LEN) throw new NoiseError('noise: ciphertext shorter than the tag', 'length');
+    const nonce = this.#nonce(); // the limit is refused as such, not relabelled as an authentication failure
     let out;
     try {
-      out = chacha20poly1305(this.#k, this.#nonce(), ad).decrypt(ciphertext);
+      out = chacha20poly1305(this.#k, nonce, ad).decrypt(ciphertext);
     } catch {
-      throw new NoiseError('noise: authentication failed');
+      throw new NoiseError('noise: authentication failed', 'auth');
     }
     this.#n++;
     return out;
@@ -174,7 +194,7 @@ export class SymmetricState {
 }
 
 export function checkKey(what, k) {
-  if (!(k instanceof Uint8Array) || k.length !== KEY_LEN) throw new NoiseError(`noise: ${what} must be 32 bytes`);
+  if (!(k instanceof Uint8Array) || k.length !== KEY_LEN) throw new NoiseError(`noise: ${what} must be 32 bytes`, 'length');
 }
 
 export function newEphemeral(randomSecretKey) {
@@ -217,23 +237,25 @@ export function makeInitiator(randomSecretKey) {
   if (psk) ss.mixKey(e.pub);
   ss.mixKey(dhRaw(e.priv, rs));
   const encS = ss.encryptAndHash(s.publicKey);
-  ss.mixKey(rejectZero(await s.dh(rs)));
+  ss.mixKey(await sdh(s, rs));
   const message1 = concat(e.pub, encS, ss.encryptAndHash(EMPTY));
   let used = false;
   const finish = async (message2) => {
     if (used) throw new NoiseError('noise: handshake already finished');
     used = true;
     try {
-      if (!(message2 instanceof Uint8Array) || message2.length !== M2_LEN) throw new NoiseError('noise: message 2 has the wrong length');
+      // shorter than the minimum is a length fault; anything longer carries bytes after the ephemeral key and the
+      // empty payload's tag, which fail authentication or, if valid, are a payload (refused below)
+      if (!(message2 instanceof Uint8Array) || message2.length < M2_LEN) throw new NoiseError('noise: message 2 is too short', 'length');
       // <- e, ee, se [, psk]
       const re = message2.slice(0, KEY_LEN);
       ss.mixHash(re);
       if (psk) ss.mixKey(re);
       ss.mixKey(dhRaw(e.priv, re));
-      ss.mixKey(rejectZero(await s.dh(re)));
+      ss.mixKey(await sdh(s, re));
       if (psk) ss.mixKeyAndHash(psk);
       const payload = ss.decryptAndHash(message2.subarray(KEY_LEN));
-      if (payload.length !== 0) throw new NoiseError('noise: handshake payload not empty');
+      if (payload.length !== 0) throw new NoiseError('noise: handshake payload not empty', 'payload');
       const [c1, c2] = ss.split();
       return { send: c1, recv: c2, handshakeHash: ss.h.slice() };
     } finally {

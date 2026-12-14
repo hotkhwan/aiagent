@@ -9,7 +9,7 @@ import { serverId as mkServerId, mux, Kind, deviceHash } from '../src/relay.mjs'
 const b64u = (b) => Buffer.from(b).toString('base64url');
 const enc = new TextEncoder();
 
-export function createFakeRelay({ token = 'TEST-TOKEN-0123456789', body = { hello: 'snapshot' } } = {}) {
+export function createFakeRelay({ token = 'TEST-TOKEN-0123456789', body = { hello: 'snapshot' }, answer403 = false, answer404 = false } = {}) {
   const sPriv = x25519.utils.randomSecretKey();
   const sPub = x25519.getPublicKey(sPriv);
   const edPub = ed25519.getPublicKey(ed25519.utils.randomSecretKey());
@@ -83,10 +83,10 @@ export function createFakeRelay({ token = 'TEST-TOKEN-0123456789', body = { hell
       const req = JSON.parse(new TextDecoder().decode(f.body));
       state.tokenSeen.push(req.headers?.['X-Aiagent-Token']);
       state.opened++;
-      const ok = req.headers?.['X-Aiagent-Token'] === token && ['/me', '/snapshot'].includes(req.path) && req.method === 'GET';
+      const ok = !answer403 && !answer404 && req.headers?.['X-Aiagent-Token'] === token && ['/me', '/snapshot'].includes(req.path) && req.method === 'GET';
       const payload = enc.encode(JSON.stringify(ok ? { path: req.path, ...body } : { code: 'AIAGENT_RELAY_ROUTE' }));
       const send = (frame) => this.#push(this.session.sealData(mux.encode(frame)));
-      send({ kind: Kind.HEADERS, streamId: f.streamId, body: enc.encode(JSON.stringify({ status: ok ? 200 : 404 })) });
+      send({ kind: Kind.HEADERS, streamId: f.streamId, body: enc.encode(JSON.stringify({ status: ok ? 200 : answer403 ? 403 : 404 })) });
       send({ kind: Kind.DATA, streamId: f.streamId, flags: 1, body: payload });
     }
     close() {

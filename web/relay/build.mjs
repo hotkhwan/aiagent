@@ -1,5 +1,5 @@
 // Bundles src/index.mjs into relay-client.js (one classic script, no module loading, strict CSP friendly).
-// Run `npm ci && npm run build` after any change under src/; the Go test and CI fail when the committed
+// Run `npm ci --ignore-scripts && npm run build` after any change under src/; the Go test and CI fail when the committed
 // bundle is not what this produces.
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';

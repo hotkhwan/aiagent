@@ -27,15 +27,17 @@ export const FLAG_END_STREAM = 0x01;
 const MAX_WINDOW_UPDATE = 2 ** 31 - 1;
 
 // RelayError carries the shared class label of docs/V6_VECTORS.md in .class.
+// .reason (handshake errors only) is the Noise refusal reason: auth, dh, length, payload (see noise.mjs).
 export class RelayError extends Error {
-  constructor(cls, message) {
+  constructor(cls, message, reason) {
     super(message ?? `relay: ${cls}`);
     this.name = 'RelayError';
     this.class = cls;
+    if (reason) this.reason = reason;
   }
 }
-const fail = (cls, message) => {
-  throw new RelayError(cls, message);
+const fail = (cls, message, reason) => {
+  throw new RelayError(cls, message, reason);
 };
 
 const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -71,11 +73,26 @@ export function deriveSAS(h) {
 
 // Session: one pair of transport CipherStates. Frames must arrive once and in order; any failure
 // on open closes the session (fail closed, start a new handshake).
+// The lifetime backstop mirrors internal/relaycrypto/session.go (plan 4.5): 2^20 frames per direction, 512 MiB of
+// ciphertext in both directions together, 24 h, each a little above the plan so a closing ERROR can be sealed.
+// The Go server ends the session first; this is the same bound on the device side.
+export const SESSION_LIMITS = Object.freeze({ frames: 2 ** 20 + 16, bytes: 512 * 2 ** 20 + 2 ** 20, ageMs: 24 * 3600e3 + 60e3 });
+
 export class Session {
   #send;
   #recv;
   #closed = false;
-  constructor(send, recv, handshakeHash, devHash) {
+  #lim;
+  #now;
+  #born;
+  #sent = 0;
+  #received = 0;
+  #bytes = 0;
+  // limits and now are only changed by a test.
+  constructor(send, recv, handshakeHash, devHash, { limits = SESSION_LIMITS, now = Date.now } = {}) {
+    this.#lim = limits;
+    this.#now = now;
+    this.#born = now();
     this.#send = send;
     this.#recv = recv;
     this.handshakeHash = handshakeHash;
@@ -93,7 +110,19 @@ export class Session {
   seal(plaintext, ad = new Uint8Array(0)) {
     if (this.#closed) fail('session_closed');
     if (plaintext.length > MAX_MESSAGE - TAG_LEN) fail('oversize', 'relay: frame larger than 64 KiB');
+    this.#spend(plaintext.length + TAG_LEN, '#sent');
     return this.#send.encrypt(ad, plaintext);
+  }
+  // #spend reserves one frame against the lifetime; past it the session closes and a new handshake is needed.
+  #spend(n, dir) {
+    const count = dir === '#sent' ? this.#sent : this.#received;
+    if (count >= this.#lim.frames || this.#now() - this.#born > this.#lim.ageMs || this.#bytes + n > this.#lim.bytes) {
+      this.close();
+      fail('session_expired', 'relay: session lifetime reached, reconnect with a fresh handshake');
+    }
+    this.#bytes += n;
+    if (dir === '#sent') this.#sent++;
+    else this.#received++;
   }
   open(frame, ad = new Uint8Array(0)) {
     if (this.#closed) fail('session_closed');
@@ -101,6 +130,7 @@ export class Session {
       this.close();
       fail('oversize');
     }
+    this.#spend(frame.length, '#received');
     try {
       return this.#recv.decrypt(ad, frame);
     } catch {
@@ -201,7 +231,7 @@ export function createDevice({ staticPrivate, staticKey, serverId: id, serverPub
         const r = await hs.finish(message2);
         return new Session(r.send, r.recv, r.handshakeHash, hash);
       } catch (e) {
-        if (e instanceof NoiseError) fail('handshake', 'relay: handshake failed');
+        if (e instanceof NoiseError) fail('handshake', 'relay: handshake failed', e.reason);
         throw e;
       }
     };

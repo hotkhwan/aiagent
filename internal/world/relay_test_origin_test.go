@@ -35,3 +35,21 @@ func TestRelayTestOriginExtendsOnlyConnectSrc(t *testing.T) {
 		}
 	}
 }
+
+// A value that could carry a directive or a wildcard never reaches the header, even if a caller sets it.
+func TestRelayTestOriginWithCSPCharactersFallsBack(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.store.Enable("test"); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"wss://*.example.com", "wss://x.example;script-src", "wss://a,b", "wss://a b", "wss://a'b"} {
+		e.svc.RelayTestOrigin = bad
+		resp, err := e.app.Test(httptest.NewRequest("GET", "/aiagent/relay/relay-client.js", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := resp.Header.Get("Content-Security-Policy"); got != securityHeader {
+			t.Errorf("origin %q reached the CSP: %q", bad, got)
+		}
+	}
+}

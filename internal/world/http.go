@@ -499,7 +499,9 @@ func (s *Service) pageHeaders(c fiber.Ctx) {
 // pageCSP is securityHeader, plus the relay origin in connect-src when the operator started the relay test path
 // (RelayTestOrigin). Nothing else changes: still no inline script or style, no other origin.
 func (s *Service) pageCSP() string {
-	if s.RelayTestOrigin == "" {
+	// defence in depth: cmd/aiagent already validates the origin; a value with any CSP-significant character
+	// (a second source list, a directive, a wildcard) never reaches the header
+	if s.RelayTestOrigin == "" || strings.ContainsAny(s.RelayTestOrigin, ";, \t\r\n'\"*") {
 		return securityHeader
 	}
 	return strings.Replace(securityHeader, "connect-src 'self'", "connect-src 'self' "+s.RelayTestOrigin, 1)

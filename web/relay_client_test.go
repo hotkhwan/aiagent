@@ -27,14 +27,14 @@ func TestRelayClientNodeTests(t *testing.T) {
 	if _, err := os.Stat("relay/node_modules/@noble/curves"); err != nil {
 		missing("web/relay/node_modules is missing: run `cd web/relay && npm ci --ignore-scripts`")
 	}
-	cmd := exec.Command(node, "--test", "--test-timeout=120000", "vectors.test.mjs", "test/client.test.mjs", "test/link-bundle.test.mjs", "test/x25519.test.mjs")
+	cmd := exec.Command(node, "--test", "--test-timeout=120000", "vectors.test.mjs", "test/*.test.mjs")
 	cmd.Dir = "relay"
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("node tests failed: %v\n%s", err, out)
 	}
-	if !strings.Contains(string(out), "68/68 vectors pass") {
-		t.Fatalf("the vector harness did not report 68/68:\n%s", out)
+	if m := regexp.MustCompile(`(\d+)/(\d+) vectors pass, 0 fail`).FindStringSubmatch(string(out)); m == nil || m[1] != m[2] || atoi(m[1]) < 149 {
+		t.Fatalf("the vector harness did not report every vector passing (68 old + the handshake sets and faults):\n%s", out)
 	}
 }
 
@@ -51,7 +51,7 @@ func TestRelayClientIsEmbeddedAndOnlyLoadedBySwitch(t *testing.T) {
 		t.Error("index.html must not load or name the relay client: only the switch loads it")
 	}
 	app := readWebFile(t, "app.js")
-	for _, want := range []string{"localStorage.getItem(relayTestKey()) === '1'", "/aiagent/relay/", "relayTestOn() && "} {
+	for _, want := range []string{"localStorage.getItem(relayTestKey()) === '1'", "/aiagent/relay/", "frag && relayTestOn()", "relayPendingFragment", "resetRelayTest()"} {
 		if !strings.Contains(app, want) {
 			t.Errorf("app.js lost %q (default off, loaded by the switch only)", want)
 		}
@@ -104,4 +104,12 @@ func relayAppSection(t *testing.T) string {
 		t.Fatal("Relay (test) section of app.js not found")
 	}
 	return app[i:j]
+}
+
+func atoi(s string) int {
+	n := 0
+	for _, c := range s {
+		n = n*10 + int(c-'0')
+	}
+	return n
 }

@@ -1791,13 +1791,11 @@ var EN = {
   'เจ้าของไม่ยืนยัน หรือเลข 6 หลักไม่ตรง': 'The owner did not confirm, or the 6 digits did not match.',
   'รอนานเกินไป': 'Waited too long.',
   'เชื่อมต่อรีเลย์ไม่ได้': 'Cannot connect to the relay.',
-  'จับคู่ไม่สำเร็จ': 'Pairing failed',
   'ไม่รองรับเบราว์เซอร์นี้': 'This browser is not supported',
   'ยังไม่ได้จับคู่': 'Not paired',
   'กำลังจับคู่…': 'Pairing…',
   'รอเจ้าของยืนยัน': 'Waiting for the owner to confirm',
   'เชื่อมต่อแล้ว': 'Connected',
-  'ถูกเพิกถอนหรือเชื่อมต่อไม่ได้': 'Revoked or cannot connect',
   'ทดสอบเท่านั้น: ใช้ข้อมูลทดสอบ ห้ามใช้ข้อมูลจริงของลูกค้า': 'Test only: use test data. No real customer data.',
   'เบราว์เซอร์นี้ไม่มี X25519 ใน WebCrypto จึงใช้รีเลย์ทดสอบไม่ได้ (ไม่มีทางสำรอง) ใช้เบราว์เซอร์รุ่นใหม่': 'This browser has no X25519 in WebCrypto, so the test relay cannot be used (there is no fallback). Use a current browser.',
   'วางลิงก์จับคู่ที่ได้จากเจ้าของ': 'Paste the pairing link from the owner',
@@ -1812,7 +1810,17 @@ var EN = {
   'เปิดอยู่': 'On',
   'ปิดอยู่': 'Off',
   'เปิดแผง Relay (test)': 'Open the Relay (test) panel',
-  'โหลดไคลเอนต์รีเลย์ทดสอบไม่ได้': 'Could not load the test relay client'
+  'โหลดไคลเอนต์รีเลย์ทดสอบไม่ได้': 'Could not load the test relay client',
+  'เบราว์เซอร์นี้จับคู่ไว้แล้ว ลืมการจับคู่เดิมก่อน': 'This browser is already paired. Forget the current pairing first.',
+  'เซิร์ฟเวอร์ไม่มี route นี้ (404)': 'The server has no such route (404)',
+  'ถูกเพิกถอนแล้ว': 'Revoked',
+  'เชื่อมต่อล้มเหลวหรือถูกเพิกถอน': 'Connection failed or revoked',
+  'จับคู่กับเซิร์ฟเวอร์นี้ไหม': 'Pair with this server?',
+  'รหัสเซิร์ฟเวอร์': 'Server id',
+  'โฮสต์ของรีเลย์': 'Relay host',
+  'ลิงก์นี้มาจากที่อยู่ของหน้านี้ ตรวจรหัสเซิร์ฟเวอร์ก่อนกดจับคู่': 'This link came from the address of this page. Check the server id before you pair.',
+  'การจับคู่นี้จะแทนที่การจับคู่เดิมของเบราว์เซอร์นี้ และตัดการเชื่อมต่อเดิม': 'This replaces the existing pairing of this browser and closes its connection.',
+  'เซิร์ฟเวอร์แจ้งว่าอุปกรณ์นี้ถูกเพิกถอนแล้ว จับคู่ใหม่ได้': 'The server says this device is revoked. You can pair again.'
 }
 
 // English first; a Thai, Japanese, Russian or Chinese browser gets its own language. A

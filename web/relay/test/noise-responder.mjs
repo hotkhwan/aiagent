@@ -1,6 +1,6 @@
 // TEST ROLE ONLY: the server side of Noise IK / IKpsk2, so the vectors (which need both ends) can be replayed
 // without Go. It is imported by test code only and is never part of the shipped bundle (a test checks that).
-import { KEY_LEN, TAG_LEN, EMPTY, NoiseError, concat, wipe, rejectZero, dhRaw, SymmetricState, checkKey, newEphemeral, start, protocolName, M1_LEN } from '../src/noise.mjs';
+import { KEY_LEN, TAG_LEN, EMPTY, NoiseError, concat, wipe, rejectZero, dhRaw, sdh, SymmetricState, checkKey, newEphemeral, start, protocolName, M1_LEN } from '../src/noise.mjs';
 
 // responderIK is the server side. The web client never runs it; it exists so the vectors (which
 // need both ends) and the candidate's own tests can be replayed without Go. Tree-shaken out of a
@@ -12,15 +12,15 @@ export function makeResponder(randomSecretKey) {
   if (psk !== undefined) checkKey('psk', psk);
   const ss = start(protocolName(psk), prologue, s.publicKey);
   const read = async (message1) => {
-    if (!(message1 instanceof Uint8Array) || message1.length !== M1_LEN) throw new NoiseError('noise: message 1 has the wrong length');
+    if (!(message1 instanceof Uint8Array) || message1.length < M1_LEN) throw new NoiseError('noise: message 1 is too short', 'length');
     const re = message1.slice(0, KEY_LEN);
     ss.mixHash(re);
     if (psk) ss.mixKey(re);
-    ss.mixKey(rejectZero(await s.dh(re)));
+    ss.mixKey(await sdh(s, re));
     const rs = ss.decryptAndHash(message1.subarray(KEY_LEN, KEY_LEN + KEY_LEN + TAG_LEN));
-    ss.mixKey(rejectZero(await s.dh(rs)));
+    ss.mixKey(await sdh(s, rs));
     const payload = ss.decryptAndHash(message1.subarray(KEY_LEN + KEY_LEN + TAG_LEN));
-    if (payload.length !== 0) throw new NoiseError('noise: handshake payload not empty');
+    if (payload.length !== 0) throw new NoiseError('noise: handshake payload not empty', 'payload');
     const write = () => {
       const e = newEphemeral(randomSecretKey);
       ss.mixHash(e.pub);

@@ -2,16 +2,31 @@
 import { RelayError } from './relay.mjs';
 
 const SUB_RELAY = 'aiagent.relay.v1';
+const MAX_QUEUE = 256;
 
 // openChannel dials `${origin}/v0/device/${serverId}` offering the relay subprotocol and the device hash
 // (ADR 0003). It rejects when the socket never opens (a refused device looks like this to a browser).
-export function openChannel(origin, serverId, deviceHash, WS = globalThis.WebSocket) {
+export function openChannel(origin, serverId, deviceHash, WS = globalThis.WebSocket, dialTimeoutMs = 15000) {
   return new Promise((res, rej) => {
     let ws;
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try { ws?.close(); } catch {}
+      rej(new RelayError('timeout', 'relay: the connection did not open in time'));
+    }, dialTimeoutMs);
+    const done = (fn, v) => {
+      if (settled) return false;
+      settled = true;
+      clearTimeout(timer);
+      fn(v);
+      return true;
+    };
     try {
       ws = new WS(`${origin}/v0/device/${serverId}`, [SUB_RELAY, `aiagent.device.${deviceHash}`]);
     } catch {
-      rej(new RelayError('connect', 'relay: cannot open the connection'));
+      done(rej, new RelayError('connect', 'relay: cannot open the connection'));
       return;
     }
     ws.binaryType = 'arraybuffer';
@@ -30,20 +45,23 @@ export function openChannel(origin, serverId, deviceHash, WS = globalThis.WebSoc
       if (typeof ev.data === 'string') return;
       const b = new Uint8Array(ev.data);
       const w = waiters.shift();
-      w ? (clearTimeout(w.timer), w.res(b)) : queue.push(b);
+      if (w) { clearTimeout(w.timer); w.res(b); return; }
+      queue.push(b);
+      if (queue.length > MAX_QUEUE) { fail(); try { ws.close(); } catch {} } // a peer that floods us is cut off
     };
     ws.onclose = () => {
       fail();
-      rej(new RelayError('connect', 'relay: the relay refused or dropped the connection'));
+      done(rej, new RelayError('connect', 'relay: the relay refused or dropped the connection'));
     };
     ws.onerror = () => {};
     ws.onopen = () => {
+      if (settled) return; // the dial already timed out
       if (ws.protocol !== SUB_RELAY) {
+        done(rej, new RelayError('connect', 'relay: unexpected subprotocol'));
         ws.close();
-        rej(new RelayError('connect', 'relay: unexpected subprotocol'));
         return;
       }
-      res({
+      done(res, {
         send: (b) => {
           if (closed) throw new RelayError('closed', 'relay: connection closed');
           ws.send(b);

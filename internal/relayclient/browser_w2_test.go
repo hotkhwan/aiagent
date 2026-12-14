@@ -68,6 +68,17 @@ func TestRelayTestClientInBrowser(t *testing.T) {
 	p.signIn(t, page, f.rootTok)
 	rootTokRE := regexp.MustCompile(`kaw_[A-Za-z0-9_-]{43}`)
 
+	// the pairing lives in a database per signed-in user
+	const dbExpr = `(async () => { const l = await indexedDB.databases(); const n = l.map(d => d.name).filter(n => n.startsWith('aiagent-relay-test:')); return n })()`
+	dbName := func() string {
+		var n string
+		p.eval(t, `'aiagent-relay-test:' + encodeURIComponent(relayIdentity())`, &n)
+		return n
+	}
+	withDB := func(js string) string {
+		return "(async () => { const DB = " + fmt.Sprintf("%q", dbName()) + "; return await " + js + " })()"
+	}
+
 	// 1. off by default: nothing of the relay client is fetched or defined
 	var off struct {
 		Defined bool
@@ -146,7 +157,7 @@ func TestRelayTestClientInBrowser(t *testing.T) {
 	pairWith(link(wrong))
 	waitState("a wrong ticket", "failed")
 	var stored bool
-	p.eval(t, `new Promise(res => { const r = indexedDB.open('aiagent-relay-test'); r.onsuccess = () => { const db = r.result; const ok = db.objectStoreNames.contains('kv'); if (!ok) { db.close(); return res(false) } const g = db.transaction('kv').objectStore('kv').get('secret'); g.onsuccess = () => { db.close(); res(!!g.result) } }; r.onerror = () => res(false) })`, &stored)
+	p.eval(t, withDB(`new Promise(res => { const r = indexedDB.open(DB); r.onsuccess = () => { const db = r.result; const ok = db.objectStoreNames.contains('kv'); if (!ok) { db.close(); return res(false) } const g = db.transaction('kv').objectStore('kv').get('pairing'); g.onsuccess = () => { db.close(); res(!!g.result) } }; r.onerror = () => res(false) })`), &stored)
 	if stored {
 		t.Fatal("a failed pairing left a secret record behind")
 	}
@@ -191,15 +202,15 @@ func TestRelayTestClientInBrowser(t *testing.T) {
 
 	// 6. hygiene: no pairing secret in storage, URL, DOM or console; the device key is non-extractable
 	var hyg struct {
-		Hash, Cookie, Local, Session, Text string
-		Extractable                        bool
-		HasSecret                          bool
+		Hash, Cookie, Local, Session, Text, Attrs, Raw string
+		Extractable                                    bool
+		HasSecret                                      bool
 	}
-	p.eval(t, `new Promise(res => { const r = indexedDB.open('aiagent-relay-test'); r.onsuccess = () => { const db = r.result; const tx = db.transaction('kv'); const s = tx.objectStore('kv'); const d = s.get('device'); const k = s.get('secret'); tx.oncomplete = () => { db.close(); res({ Hash: location.href, Cookie: document.cookie, Local: JSON.stringify(localStorage), Session: JSON.stringify(sessionStorage), Text: document.body.innerText, Extractable: !!(d.result && d.result.privateKey.extractable), HasSecret: !!(k.result && k.result.ct) }) } } })`, &hyg)
+	p.eval(t, withDB(`new Promise(res => { const r = indexedDB.open(DB); r.onsuccess = () => { const db = r.result; const tx = db.transaction('kv'); const g = tx.objectStore('kv').get('pairing'); tx.oncomplete = () => { db.close(); const rec = g.result || {}; res({ Hash: location.href, Cookie: document.cookie, Local: JSON.stringify(localStorage), Session: JSON.stringify(sessionStorage), Text: document.body.innerText, Attrs: [...document.querySelectorAll('*')].flatMap(e => [...e.attributes].map(a => a.name + '=' + a.value)).join('\\n'), Raw: [...(rec.ct || []), ...(rec.iv || [])].map(c => String.fromCharCode(c)).join('') + Object.keys(rec).join(','), Extractable: !!(rec.device && rec.device.privateKey.extractable) || !!(rec.wrap && rec.wrap.extractable), HasSecret: !!(rec.ct && rec.ct.length > 16) }) } } })`), &hyg)
 	if hyg.Extractable || !hyg.HasSecret || strings.Contains(hyg.Hash, "pair_") || strings.Contains(hyg.Hash, "#v=1") {
 		t.Fatalf("storage hygiene: %+v", hyg)
 	}
-	for name, v := range map[string]string{"url": hyg.Hash, "cookie": hyg.Cookie, "local": hyg.Local, "session": hyg.Session, "dom": hyg.Text, "console": p.consoleText()} {
+	for name, v := range map[string]string{"url": hyg.Hash, "cookie": hyg.Cookie, "local": hyg.Local, "session": hyg.Session, "dom": hyg.Text, "dom attributes": hyg.Attrs, "indexeddb record": hyg.Raw, "console": p.consoleText()} {
 		for _, m := range rootTokRE.FindAllString(v, -1) {
 			if m != f.rootTok {
 				t.Errorf("a token other than the root login is in the %s: %.8s…", name, m)
@@ -226,23 +237,77 @@ func TestRelayTestClientInBrowser(t *testing.T) {
 	pairWith(link(tk))
 	waitState("a used link", "failed")
 
-	// 9. the link as a page fragment: read once, removed from the address bar, then pairs
+	// 9. a link as the page's own fragment: read once at load and removed from the address bar, shown for
+	// confirmation (server id and relay host), and never paired without a click. Cancel sends nothing.
+	openFragment := func(ticket string) {
+		p.call(t, "Page.navigate", map[string]any{"url": "about:blank"}) // a hash-only change would not reload the page
+		p.call(t, "Page.navigate", map[string]any{"url": page + "/aiagent/?lang=en#" + strings.SplitN(link(ticket), "#", 2)[1]})
+		p.waitFor(t, "the app", "document.readyState === 'complete' && st.me && st.snap")
+		var hashAfter string
+		p.eval(t, `location.hash + '|' + location.href`, &hashAfter)
+		if strings.Contains(hashAfter, "pair_") || strings.Contains(hashAfter, "v=1") {
+			t.Fatalf("the fragment is still in the address bar: %s", hashAfter)
+		}
+	}
 	tk2 := rig.issue()
 	p.eval(t, `(() => { document.querySelector('#relayDlg') && document.querySelector('#relayDlg').close(); return true })()`, nil)
-	p.call(t, "Page.navigate", map[string]any{"url": "about:blank"}) // a hash-only change would not reload the page
-	p.call(t, "Page.navigate", map[string]any{"url": page + "/aiagent/?lang=en#" + strings.SplitN(link(tk2), "#", 2)[1]})
-	p.waitFor(t, "the app", "document.readyState === 'complete' && st.me && st.snap")
-	var hashAfter string
-	p.waitFor(t, "the panel from the fragment", "document.getElementById('relaySas') || document.querySelector('#relayDlg .relayState')")
-	p.eval(t, `location.hash + '|' + location.href`, &hashAfter)
-	if strings.Contains(hashAfter, "pair_") || strings.Contains(hashAfter, "v=1") {
-		t.Fatalf("the fragment is still in the address bar: %s", hashAfter)
+	openFragment(tk2) // the switch is on for this user (localStorage survived the navigation)
+	p.waitFor(t, "the confirmation", "document.getElementById('relayPendingId')")
+	var shown struct{ ID, Host string }
+	p.eval(t, `({ID: document.getElementById('relayPendingId').textContent, Host: document.getElementById('relayPendingHost').textContent})`, &shown)
+	if shown.ID != rt.ServerID() || "ws://"+shown.Host != base {
+		t.Fatalf("the confirmation shows %+v, want server %s and relay %s", shown, rt.ServerID(), base)
 	}
+	shot("5-confirm")
+	time.Sleep(1500 * time.Millisecond)
+	if st := state(); st == "pairing" || st == "sas" || st == "connected" {
+		t.Fatalf("a fragment link paired without a click (state %s)", st)
+	}
+	p.eval(t, `(() => { document.getElementById('relayCancelPair').click(); return true })()`, nil)
+	p.waitFor(t, "cancel", "!document.getElementById('relayPendingId')")
+	// the same ticket still works afterwards: nothing was sent
+	openFragment(tk2)
+	p.waitFor(t, "the confirmation", "document.getElementById('relayConfirmPair')")
+	p.eval(t, `(() => { document.getElementById('relayConfirmPair').click(); return true })()`, nil)
 	sas = readSAS()
 	if code := confirm(sas); code != 200 {
 		t.Fatalf("confirm = %d", code)
 	}
 	waitState("the fragment pairing", "connected")
+
+	// 9b. a link while paired asks before it replaces the pairing; Cancel keeps it
+	tk2b := rig.issue()
+	openFragment(tk2b)
+	p.waitFor(t, "the replace warning", "document.getElementById('relayConfirmPair') && document.querySelector('#relayDlg [role=alert]')")
+	p.eval(t, `(() => { document.getElementById('relayCancelPair').click(); return true })()`, nil)
+	waitState("the kept pairing", "connected", "connecting")
+	p.eval(t, `(() => { document.getElementById('relayGetMe').click(); return true })()`, nil)
+	p.waitFor(t, "/me on the kept pairing", "document.getElementById('relayResultHead') && document.getElementById('relayResultHead').textContent.includes('→ 200')")
+
+	// 9c. with the switch off a link is still removed from the address bar, and nothing is loaded
+	p.eval(t, `(() => { document.getElementById('helpBtn').click(); return true })()`, nil)
+	p.waitFor(t, "the switch", "document.getElementById('relayTestSwitch')")
+	p.eval(t, `(() => { document.getElementById('relayTestSwitch').click(); return true })()`, nil) // off
+	p.eval(t, `(() => !document.getElementById('relayDlg') && window.AiagentRelayUI.state() === 'off')()`, &stored)
+	if !stored {
+		t.Fatal("turning the switch off must reset the client and remove the panel")
+	}
+	openFragment(tk2b)
+	var offState struct {
+		Defined bool
+		Fetched bool
+		Dlg     bool
+	}
+	time.Sleep(500 * time.Millisecond)
+	p.eval(t, `({Defined: typeof AiagentRelay !== 'undefined', Fetched: performance.getEntriesByType('resource').some(r => r.name.includes('/relay/')), Dlg: !!document.getElementById('relayDlg')})`, &offState)
+	if offState.Defined || offState.Fetched || offState.Dlg {
+		t.Fatalf("with the switch off nothing of the relay client may load: %+v", offState)
+	}
+	// back on: the stored pairing is still there
+	p.eval(t, `(() => { document.getElementById('helpBtn').click(); return true })()`, nil)
+	p.waitFor(t, "the switch", "document.getElementById('relayTestSwitch')")
+	p.eval(t, `(() => { document.getElementById('relayTestSwitch').click(); return true })()`, nil) // on
+	waitState("the stored pairing after the switch came back", "connected")
 
 	// 10. revoke at the server: the next call fails visibly
 	_, _, devs := f.http(t, "/connect/devices", f.rootTok)
@@ -260,11 +325,14 @@ func TestRelayTestClientInBrowser(t *testing.T) {
 	}
 	time.Sleep(500 * time.Millisecond)
 	p.eval(t, `(() => { document.getElementById('relayGetSnapshot').click(); return true })()`, nil)
-	waitState("the revoked device", "revoked")
+	waitState("the revoked device", "lost") // a refused connection: revoked or relay down, the page says both
 	var alert string
 	p.eval(t, `(document.querySelector('#relayDlg [role=alert]') || {textContent: ''}).textContent`, &alert)
 	if alert == "" {
 		t.Fatal("a revoked device must show an alert")
+	}
+	if !strings.Contains(alert, "revoked") && !strings.Contains(alert, "relay is down") {
+		t.Fatalf("the alert should name both revoked and relay down: %q", alert)
 	}
 	shot("4-revoked")
 
@@ -278,12 +346,39 @@ func TestRelayTestClientInBrowser(t *testing.T) {
 		t.Fatalf("confirm = %d", code)
 	}
 	waitState("pairing again", "connected")
-	p.eval(t, `new Promise(res => { const r = indexedDB.deleteDatabase('aiagent-relay-test'); r.onsuccess = () => res(true); r.onerror = () => res(false) })`, nil)
+
+	// 12. another account in the same browser profile sees nothing of this pairing, and sign-out closes it
+	p.eval(t, `(() => { signOut(); return true })()`, nil)
+	var gone bool
+	p.eval(t, `!document.getElementById('relayDlg') && window.AiagentRelayUI.state() === 'off'`, &gone)
+	if !gone {
+		t.Fatal("sign-out must close the relay client and remove the panel")
+	}
+	p.signIn(t, page, f.userTok)
+	p.eval(t, `(() => { document.getElementById('helpBtn').click(); return true })()`, nil)
+	p.waitFor(t, "the switch", "document.getElementById('relayTestSwitch')")
+	p.eval(t, `(() => { document.getElementById('relayTestSwitch').click(); return true })()`, nil)
+	waitState("the second account", "not_paired")
+	var dbs []string
+	p.eval(t, dbExpr, &dbs)
+	if len(dbs) != 2 {
+		t.Fatalf("each account has its own relay database, have %v", dbs)
+	}
+	p.eval(t, `(() => { signOut(); return true })()`, nil)
+	p.signIn(t, page, f.rootTok)
+	p.eval(t, `(() => { document.getElementById('helpBtn').click(); return true })()`, nil)
+	p.waitFor(t, "the switch", "document.getElementById('relayTestSwitch')")
+	p.eval(t, `(() => { document.getElementById('relayTestSwitch').click(); return true })()`, nil)
+	waitState("the first account's own pairing", "connected")
+	shot("6-connected-again")
+
+	// 13. the stored keys are wiped: the next call says not paired
+	p.eval(t, withDB(`new Promise(res => { const r = indexedDB.deleteDatabase(DB); r.onsuccess = () => res(true); r.onerror = () => res(false) })`), nil)
 	p.eval(t, `(() => { document.getElementById('relayGetMe').click(); return true })()`, nil)
 	waitState("the wiped store", "not_paired")
 
 	// the page never logged a token or a ticket
-	for _, c := range []string{tk, tk2, tk3} {
+	for _, c := range []string{tk, tk2, tk2b, tk3} {
 		if strings.Contains(p.consoleText(), strings.TrimPrefix(c, "pair_")) {
 			t.Error("a pairing ticket reached the console")
 		}

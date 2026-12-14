@@ -22,8 +22,9 @@ only ask for `GET /me` and `GET /snapshot`), no production Worker, no token or c
 
 Help menu, row "Relay (test)" (a `role=switch`). Off by default; stored per user in this browser as
 `localStorage['aiagentRelayTest:<name>']`. While it is off nothing of the client is fetched or defined (browser
-test checks it). Turning it on loads the two scripts and opens the panel; with it on, a pairing link opened as the
-page's own fragment starts the panel by itself.
+test checks it). Turning it on loads the two scripts and opens the panel. A pairing link opened as the page's own
+fragment is read once at page load and removed from the address bar (switch on or off); with the switch on it opens
+the panel with the server id and relay host and waits for a click (see the review round below).
 
 ### CSP
 
@@ -58,12 +59,12 @@ QR. The browser test builds the link itself from the server identity. A server-s
 4. The owner types the digits at `POST /aiagent/api/connect/pair/confirm`; the token comes back as the first
    Noise frame `{"ok":true,"token":...}`.
 5. The device key (a `CryptoKey`, stored as such) and one record encrypted with a non-extractable AES-GCM key
-   (token, device id, server pins, relay URL; AAD fixed) go to IndexedDB `aiagent-relay-test`. Both or neither.
+   (token, device id, server pins, relay URL; AAD fixed) go to IndexedDB `aiagent-relay-test`. One record, one write.
 6. Reconnect: IK from the stored key. `GET /me` and `/snapshot` carry `X-Aiagent-Token` inside the Noise frame.
    Every call reloads the record from storage first, so a wiped store stops the client.
-7. A closed or refused connection, a mux error, or a 401/403/404 answer sets the state `revoked` ("Revoked or
-   cannot connect") with an alert; a browser cannot tell a revoked device from a down relay (a refused upgrade is
-   an opaque error event), so the message says both.
+7. A 401/403 answer inside the Noise session sets `revoked` (the server said so). A refused or dropped connection
+   sets `lost` ("Connection failed or revoked"): a browser cannot tell a revoked device from a down relay (a refused
+   upgrade is an opaque error event). A timeout, a 404 or a protocol error sets `failed`.
 
 States in the panel: not paired, pairing, waiting for the owner (the 6 digits), connected, revoked or cannot connect,
 failed, unsupported browser. Strings are in en, th, ja, ru, zh; **ja, ru and zh are machine translation** (like the
@@ -121,3 +122,37 @@ Screenshots (360, 768, 1280 px; local, not committed) were taken by the browser 
 - Timing and key wiping in JavaScript are best effort (ADR 0004). Web-served JavaScript is trusted code.
 - `npm audit` was not run on `web/relay` in this slice (the lock is the spike's, plus esbuild 0.28.1).
 - The CI step runs `npm test` in `web/relay`; the browser test is run by hand (`-tags browser`, needs Chrome), not in CI.
+
+## Review findings and fixes (round 1)
+
+AI-assisted review, not an independent cryptographic audit. agy neon (Gemini 4 Neon High) reviewed W2; a verifier
+confirmed each finding with a failing test and ran an independent JS to Go Noise cross-check (359 negative rows, IK
+and IKpsk2 positives in both directions, the WebCrypto key path) that found no incompatibility. Severities are the
+verifier's, after downgrade. The proof tests were copied into the repo, seen RED, then the fixes were made.
+
+| Finding (severity) | Fix | Test |
+|---|---|---|
+| agy H1 (Medium): the key store and the client are shared by every account in a browser profile; sign-out left the client and its connection alive | IndexedDB database per signed-in user (`dbNameFor`, `aiagent-relay-test:<role:name:osUser>`); `AiagentRelayUI.reset()` closes the connection, drops the client, the last answer and the panel; app.js calls it on sign-out, on a change of identity and when the switch goes off; `start()` resets when the identity differs | `M1 the pairing lives in a database per signed-in user` (node); browser test step 12: sign-out removes the panel and `AiagentRelayUI.state()` is `off`, the second account sees "Not paired", two databases exist, the first account's own pairing is back after signing in again |
+| agy H2 (Medium): a fragment link paired at once and silently replaced a live pairing, leaving the old socket open | a fragment is only shown (server id, relay host, a warning that the page address supplied it) and pairs on a click; with an existing pairing a second warning says it will be replaced; `client.pair()` refuses with `already_paired` unless `replace: true`, and closes the old connection when it goes ahead | `M2 a second link does not replace a live pairing...` (node); browser steps 9 and 9b: no pairing for 1.5 s without a click, Cancel sends nothing (the same ticket pairs afterwards), the replace warning appears while paired |
+| agy M6 / ADR condition 2 (Medium): one IKpsk2 vector, negatives flipped only the last bit, no reasons, no WebCrypto path in the harness | Go generator: 3 further key/psk/ephemeral sets, 64 faults with reasons (auth, dh, length, payload), harness checks the reason and runs the non-extractable WebCrypto path; the first 68 results are unchanged | `TestVectorsV2HandshakeFaults`, `TestVectorsV2HandshakeSets` (Go); `vectors.test.mjs` 149/149 and two harness self-tests (a wrong reason, an extractable key); `TestVectors` (the file regenerates byte for byte) |
+| agy M1 (Low): `--relay-url` could put `*`, `;`, `,` into the CSP | `relayTestOrigin` accepts only a plain host (DNS name, IPv4, bracketed IPv6) with a valid port, no credentials, `wss` (`ws` only for localhost, 127.0.0.1, ::1); `pageCSP` falls back to the default header for any CSP-significant character | `TestRelayTestOriginRefusesCSPInjection`, `TestRelayTestOrigin` (cmd/aiagent), `TestRelayTestOriginWithCSPCharactersFallsBack` (world) |
+| agy M2 (Low): `store.save` was three writes; two tabs could leave a device key with another tab's token; the comment "both or neither" was false; hex read leniently | one record, one put (wrap key, device key pair, encrypted secrets, bound to the device key hash by AAD); strict `fromHex`; a record that does not decrypt or bind is "wiped" | `M2 (store) a failing save leaves the old pairing whole; two tabs...` (40 racing double saves, none lost, each device key matches its token), `...invalid hex...`, `the stored record holds no clear token` (one key in the store) |
+| agy M3 (Low): the fragment stayed in the address bar with the switch off or before boot | app.js reads the fragment once at script start and removes it with `history.replaceState` whatever the switch or user; it only reaches the panel when the switch is on | browser step 9c: switch off, link opened, no `#`, nothing of the client fetched or defined, no panel |
+| agy M4.1 (Low/Info): no session lifetime in JS | `Session` ends at the same bounds as `internal/relaycrypto` (2^20+16 frames per direction, 512 MiB+1, 24 h+1 min), class `session_expired` | `TestXcheck_JSSessionStopsAtTheFrameLimit` (Go, drives the JS) |
+| agy M4.2 (rejected as Medium, Info): no WINDOW_UPDATE for DATA+END_STREAM | not changed: the Go mux never sends data with END_STREAM in the same frame (relaymux/stream.go); noted | n/a |
+| agy M5 (Low): no dial timeout, unbounded receive queue | `dialTimeoutMs` (15 s, class `timeout`, the socket is closed); the receive queue is capped at 256 messages and the connection cut | `L7 a socket that never opens ends the dial with class timeout and is closed` |
+| O1 (Low): `get()` left the socket open on a timeout, called everything "revoked", two concurrent calls opened two connections | failed request closes its connection; one shared connect; calls serialised; states: `revoked` only for 401/403, `lost` for a refused or dropped connection ("Connection failed or revoked"), `failed` for timeout, 404 and the rest | `O1 a request timeout closes the socket and says failed`, `O1 concurrent get() calls share one connection`, `O1 revoked is only shown when the server says so...`; browser step 10 expects `lost` with an alert naming both |
+| agy L2 (Low/Info): lenient link parser | canonical base64url only (trailing bits must be zero, exact length), duplicate parameters refused, a prefix before `#` must be an https URL without credentials, decoding errors have class `bad_link` | `L2 link parser...` |
+| agy L5 (Low): build comment said `npm ci` | `npm ci --ignore-scripts` in `build.mjs`, the bundle test message, the docs; `web/relay/.npmrc` has `ignore-scripts=true` | `link-bundle.test.mjs` (bundle is what the build makes) |
+| agy L3 (Info): a WebCrypto DOMException from the static DH was not a handshake error | `sdh()` turns any engine error into a `NoiseError` with reason `dh` | `webcrypto-low.test.mjs`, the low-order fault vectors through the WebCrypto path |
+| agy I (Info): redundant zero check; nonce-limit error relabelled | the zero check stays and says why (defence in depth, an equivalent mutant today); the nonce limit is refused as such; `CipherState` takes a lowered limit for tests | `I nonce limit: with a lowered limit...` |
+| mutation run: m2 length check, payload checks survived | the exact-length check became "shorter than the minimum" (a length fault) and the payload check now stands alone, for message 1 and message 2 | `web/relay/xcheck/mutate.sh`: dropping each now fails the vectors (2 failures each) |
+
+Also added: the secret scan of the browser test covers DOM attributes and the raw IndexedDB record; the review's
+proof tests are kept (`web/relay/test/review-w2.test.mjs`, `internal/relaycrypto/xcheck_node_test.go` with
+`web/relay/xcheck/jsrpc.mjs`, `cmd/aiagent/review_w2_test.go`).
+
+Still unverified after this round: a real Worker; Safari, Firefox and a phone; two accounts in a real browser (the
+browser test uses one headless Chrome profile and the admin and a user token); a revoked device against a real
+Worker (a refused upgrade looks the same as an outage); the JS Noise code has had one AI-assisted review and no
+independent audit; the cross-check and the vectors are produced by the Go side they test. ADR 0004 condition 4 is open.

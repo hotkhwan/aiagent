@@ -2,27 +2,33 @@
 // relay-client.js. TEST PATH ONLY: test data, GET /me and /snapshot, no mutation, nothing real over it.
 // Plain DOM, no inline handlers or style attributes (CSP). No secret is written to the DOM: the panel shows
 // the 6-digit code, a status and the server's JSON answer, never the ticket, token or any key.
+// The panel belongs to one signed-in user: app.js calls reset() on sign-out, on a change of user and when the
+// switch goes off, which closes the connection and drops everything held in memory.
 /* global AiagentRelay, tr, h */
 (function () {
   'use strict'
   let client = null
+  let who = ''
   let dlg = null
   let body = null
   let lastResult = null
   let busy = false
   let note = ''
+  let pending = null // {link, serverId, relayHost, replaces}: a link from the address bar, waiting for a click
 
   const MAX_SHOWN = 4000
 
   function errorText (cls) {
     switch (cls) {
       case 'bad_link': return tr('ลิงก์ไม่ถูกต้อง วางใหม่อีกครั้ง')
+      case 'already_paired': return tr('เบราว์เซอร์นี้จับคู่ไว้แล้ว ลืมการจับคู่เดิมก่อน')
       case 'handshake': return tr('รหัสจับคู่ผิดหรือถูกใช้ไปแล้ว ขอลิงก์ใหม่จากเจ้าของ')
       case 'refused':
       case 'closed': return tr('เจ้าของไม่ยืนยัน หรือเลข 6 หลักไม่ตรง')
       case 'timeout': return tr('รอนานเกินไป')
       case 'connect': return tr('เชื่อมต่อรีเลย์ไม่ได้')
-      default: return tr('จับคู่ไม่สำเร็จ')
+      case 'route': return tr('เซิร์ฟเวอร์ไม่มี route นี้ (404)')
+      default: return tr('ไม่สำเร็จ')
     }
   }
 
@@ -34,8 +40,9 @@
       sas: tr('รอเจ้าของยืนยัน'),
       connecting: tr('กำลังเชื่อมต่อ…'),
       connected: tr('เชื่อมต่อแล้ว'),
-      revoked: tr('ถูกเพิกถอนหรือเชื่อมต่อไม่ได้'),
-      failed: tr('จับคู่ไม่สำเร็จ')
+      revoked: tr('ถูกเพิกถอนแล้ว'),
+      lost: tr('เชื่อมต่อล้มเหลวหรือถูกเพิกถอน'),
+      failed: tr('ไม่สำเร็จ')
     }[s] || s
     return h('span', { class: 'relayState relayState-' + s, 'data-state': s, role: 'status' }, text)
   }
@@ -45,22 +52,38 @@
     busy = true
     note = ''
     render()
-    try { await fn() } catch (e) { note = errorText(e && e.class) }
+    // lost and revoked already say what happened in their own alert; a second, generic line would mislead
+    try { await fn() } catch (e) { note = (client.state === 'lost' || client.state === 'revoked') ? '' : errorText(e && e.class) }
     busy = false
     render()
   }
 
   function render () {
-    if (!body) return
+    if (!body || !client) return
     const s = client.state
     const kids = [
       h('p', { class: 'note relayTestNote' }, tr('ทดสอบเท่านั้น: ใช้ข้อมูลทดสอบ ห้ามใช้ข้อมูลจริงของลูกค้า')),
       h('div', { class: 'relayRow' }, stateBadge(s))
     ]
+    if (pending) {
+      // a link from the address bar: nothing is sent until the person clicks, and replacing needs its own warning
+      kids.push(
+        h('p', { class: 'relayMsg' }, tr('จับคู่กับเซิร์ฟเวอร์นี้ไหม')),
+        h('p', { class: 'relayMsg' }, tr('รหัสเซิร์ฟเวอร์') + ': ', h('code', { class: 'relayId', id: 'relayPendingId' }, pending.serverId)),
+        h('p', { class: 'relayMsg' }, tr('โฮสต์ของรีเลย์') + ': ', h('code', { class: 'relayId', id: 'relayPendingHost' }, pending.relayHost)),
+        h('p', { class: 'note' }, tr('ลิงก์นี้มาจากที่อยู่ของหน้านี้ ตรวจรหัสเซิร์ฟเวอร์ก่อนกดจับคู่'))
+      )
+      if (pending.replaces) kids.push(h('p', { class: 'relayMsg bad', role: 'alert' }, tr('การจับคู่นี้จะแทนที่การจับคู่เดิมของเบราว์เซอร์นี้ และตัดการเชื่อมต่อเดิม')))
+      kids.push(h('div', { class: 'relayRow' },
+        h('button', { type: 'button', class: 'relayPair', id: 'relayConfirmPair', disabled: busy ? '' : null, onclick: () => { const p = pending; pending = null; run(() => client.pair(p.link, { replace: p.replaces, onSas: () => render() })) } }, tr('จับคู่')),
+        h('button', { type: 'button', class: 'ghost', id: 'relayCancelPair', onclick: () => { pending = null; render() } }, tr('ยกเลิก'))))
+      body.replaceChildren(...kids)
+      return
+    }
     if (s === 'unsupported') {
       kids.push(h('p', { class: 'relayMsg' }, tr('เบราว์เซอร์นี้ไม่มี X25519 ใน WebCrypto จึงใช้รีเลย์ทดสอบไม่ได้ (ไม่มีทางสำรอง) ใช้เบราว์เซอร์รุ่นใหม่')))
     } else if (s === 'not_paired' || s === 'failed') {
-      if (s === 'failed' || note) kids.push(h('p', { class: 'relayMsg bad', role: 'alert' }, note || errorText(client.detail.class)))
+      if (note) kids.push(h('p', { class: 'relayMsg bad', role: 'alert' }, note))
       const input = h('input', { type: 'text', class: 'relayLink', id: 'relayLink', autocomplete: 'off', spellcheck: 'false', placeholder: tr('วางลิงก์จับคู่ที่ได้จากเจ้าของ'), 'aria-label': tr('ลิงก์จับคู่') })
       kids.push(
         h('label', { class: 'relayField', for: 'relayLink' }, h('span', null, tr('ลิงก์จับคู่')), input),
@@ -79,8 +102,9 @@
         h('p', { class: 'relaySas', id: 'relaySas', 'aria-live': 'polite' }, client.detail.sas),
         h('p', { class: 'note' }, tr('บอกเลขนี้กับเจ้าของ แล้วให้เจ้าของพิมพ์ยืนยันที่หน้าเชื่อมต่อของเซิร์ฟเวอร์'))
       )
-    } else if (s === 'connected' || s === 'connecting' || s === 'revoked') {
-      if (s === 'revoked') kids.push(h('p', { class: 'relayMsg bad', role: 'alert' }, tr('เซิร์ฟเวอร์ไม่รับอุปกรณ์นี้อีกแล้ว หรือรีเลย์ปิดอยู่ จับคู่ใหม่ได้')))
+    } else if (s === 'connected' || s === 'connecting' || s === 'revoked' || s === 'lost') {
+      if (s === 'revoked') kids.push(h('p', { class: 'relayMsg bad', role: 'alert' }, tr('เซิร์ฟเวอร์แจ้งว่าอุปกรณ์นี้ถูกเพิกถอนแล้ว จับคู่ใหม่ได้')))
+      if (s === 'lost') kids.push(h('p', { class: 'relayMsg bad', role: 'alert' }, tr('เซิร์ฟเวอร์ไม่รับอุปกรณ์นี้อีกแล้ว หรือรีเลย์ปิดอยู่ จับคู่ใหม่ได้')))
       if (note) kids.push(h('p', { class: 'relayMsg bad', role: 'alert' }, note))
       const call = (path) => run(async () => { const r = await client.get(path); lastResult = { path, status: r.status, json: r.json } })
       kids.push(h('div', { class: 'relayRow' },
@@ -114,18 +138,41 @@
     render()
   }
 
-  // start: called once by app.js after the scripts load. Reads (and removes) a pairing fragment from the
-  // address bar, and reconnects with the stored keys when the browser is already paired.
-  async function start () {
-    if (client) return open()
-    const R = AiagentRelay
-    client = R.createRelayClient({ store: R.browserStore(), onState: () => render() })
-    await client.init().catch(() => {})
-    const frag = R.takePairFragment()
-    await open()
-    if (frag) run(() => client.pair(frag, { onSas: () => render() }))
-    else if (client.state === 'connecting') run(() => client.connect())
+  // reset: sign-out, another user, the switch turned off. The connection is closed, the client and every
+  // in-memory value (pending link, last answer, note) are dropped, the panel is removed. The stored pairing
+  // stays in this user's own database.
+  function reset () {
+    if (client) { try { client.close() } catch (e) { /* already closed */ } }
+    client = null
+    who = ''
+    lastResult = null
+    pending = null
+    note = ''
+    busy = false
+    if (dlg) { try { dlg.close() } catch (e) { /* not open */ } dlg.remove() }
+    dlg = null
+    body = null
   }
 
-  window.AiagentRelayUI = Object.freeze({ start, open, state: () => (client ? client.state : 'off') })
+  // start(identity, fragment): identity names the signed-in user (its own key store); fragment is a pairing
+  // link from the address bar, which is only SHOWN for confirmation, never used without a click.
+  async function start (identity, fragment) {
+    if (client && who !== identity) reset() // never carry a client over to another user
+    if (!client) {
+      const R = AiagentRelay
+      who = identity
+      client = R.createRelayClient({ store: R.browserStore(identity), onState: () => render() })
+      await client.init().catch(() => {})
+    }
+    if (fragment) {
+      try {
+        const p = AiagentRelay.previewPairLink(fragment)
+        pending = { link: fragment, serverId: p.serverId, relayHost: p.relayHost, replaces: !!(await client.paired()) }
+      } catch (e) { note = errorText(e && e.class) }
+    }
+    await open()
+    if (!pending && client.state === 'connecting') run(() => client.connect())
+  }
+
+  window.AiagentRelayUI = Object.freeze({ start, open, reset, state: () => (client ? client.state : 'off') })
 })()

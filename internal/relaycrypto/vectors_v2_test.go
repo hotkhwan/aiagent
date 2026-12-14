@@ -33,6 +33,9 @@ type vectorsV2 struct {
 	DataCases         []dataCase        `json:"dataCases"`
 	HandshakeNegative []handshakeNegVec `json:"handshakeNegative"`
 	Transcripts       []transcript      `json:"transcripts"`
+	// ADR 0004 condition 2 (slice W2): further IKpsk2/IK sets and the refusals with their reasons (vectors_handshake_test.go)
+	HandshakeSets   []handshakeSet   `json:"handshakeSets"`
+	HandshakeFaults []handshakeFault `json:"handshakeFaults"`
 }
 
 type headerVector struct {
@@ -565,6 +568,8 @@ func buildV2(t *testing.T) vectorsV2 {
 			{"serverToDevice", "DATA", 3, 0, sse(3), true},
 			{"deviceToServer", "CANCEL", 3, 0, nil, false},
 		}))
+	v.HandshakeSets = buildHandshakeSets(t)
+	v.HandshakeFaults = buildHandshakeFaults(t)
 	return v
 }
 
