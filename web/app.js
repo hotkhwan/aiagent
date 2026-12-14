@@ -8,12 +8,21 @@
 // never sent to a server). It reaches the Relay (test) panel only when the switch is on, and never pairs without a
 // click on the panel (see relayTestBoot).
 let relayPendingFragment = ''
-try {
-  if (/(^#|&)v=1(&|$)/.test(location.hash) && /(^#|&)t=pair_/.test(location.hash)) {
-    relayPendingFragment = location.hash
-    history.replaceState(null, '', location.pathname + location.search)
-  }
-} catch (e) { /* no history API: the fragment stays where it is */ }
+// takeRelayFragment reads a pairing link out of the address bar and removes it at once; true when there was one.
+function takeRelayFragment () {
+  try {
+    if (/(^#|&)v=1(&|$)/.test(location.hash) && /(^#|&)t=pair_/.test(location.hash)) {
+      relayPendingFragment = location.hash
+      history.replaceState(null, '', location.pathname + location.search)
+      return true
+    }
+  } catch (e) { /* no history API: the fragment stays where it is */ }
+  return false
+}
+takeRelayFragment()
+// a link pasted into the address bar of a tab that is already open (no reload) is taken the same way: shown for
+// a click when the switch is on, dropped otherwise, and never left in the address bar or the history
+window.addEventListener('hashchange', () => { if (takeRelayFragment() && st.me) relayTestBoot() })
 
 const tokenKey = 'aiagentToken'
 const roleKey = 'aiagentRole'
@@ -4914,6 +4923,9 @@ $('accLogout').addEventListener('click', async () => {
 // Sign this tab out: forget the token here (both storages) and show the login.
 // The token itself stays valid; revoking it is done on the tokens page.
 function signOut () {
+  // the pairing code of an open dialog ends on the server while the token is still ours to ask with (after the
+  // token is cleared the cancel would answer 401 and the code, with its relay link, would live out its 10 minutes)
+  cancelPairCode()
   stopEvents() // every stream, the relay one included (CANCEL, lock, timers), before the relay client is reset
   resetRelayTest() // the Relay (test) client, its connection and its in-memory state belong to the signed-in user
   st.token = ''
@@ -5324,6 +5336,8 @@ async function drawPair () {
       h('p', { class: 'note' }, tr('รหัสนี้ใช้ได้ครั้งเดียว ภายใน 10 นาที แอปจะได้ token ของตัวเอง สิทธิ์เท่ากับหน้านี้ เพิกถอนได้จากปุ่มอุปกรณ์ที่จับคู่')))))
   tick()
   if (Date.now() < ends) st.pairTimer = setInterval(tick, 1000)
+  const relayBox = relayOwnerBox(p, ends)
+  if (relayBox) box.append(relayBox)
   drawDevices(box)
 }
 // The icon and its name for a device's platform (devices.go): what the app
@@ -5395,6 +5409,7 @@ async function drawDevices (box) {
   fill()
 }
 $('connectDlg').addEventListener('close', () => {
+  clearRelayOwner()
   clearInterval(st.pairTimer)
   // the code on screen is a key to this page's token: end it with the dialog
   cancelPairCode()
@@ -6170,13 +6185,63 @@ function loadRelayTest () {
 }
 function openRelayTest (fragment) {
   const who = relayIdentity()
-  loadRelayTest().then(() => window.AiagentRelayUI.start(who, fragment || '')).catch(() => toast(tr('โหลดไคลเอนต์รีเลย์ทดสอบไม่ได้'), true))
+  loadRelayTest().then(() => window.AiagentRelayUI.start(who, fragment || '', (st.me && st.me.relayServerId) || '')).catch(() => toast(tr('โหลดไคลเอนต์รีเลย์ทดสอบไม่ได้'), true))
 }
 // Closes the client's connection, drops its in-memory state and its panel (sign-out, another user, switch off).
 function resetRelayTest () {
+  clearRelayOwner()
   if (window.AiagentRelayUI) window.AiagentRelayUI.reset()
   // the page was fed by the relay stream: take the normal one again (sign-out has no token and stays quiet)
   if (st.ev && st.ev.relay) { stopEvents(); ensureEvents() }
+}
+// The owner's side of a relay pairing, inside the pairing dialog. Shown only to an admin page, only when the server
+// answered with a relayLink (the server runs --relay-noise) and the "Relay (test)" switch is on. It shows the link
+// (and its QR) for the OTHER device and takes the 6 digits that device shows, one POST to /connect/pair/confirm.
+// The digits live only in the input and in that one request: not in st, not in storage, not in a log, and the
+// input is emptied after the request, when the dialog closes and on sign-out. The server answers every refusal
+// the same way (wrong digits, expired ticket, nobody waiting) so this page cannot tell them apart; a wrong try
+// also ends that pairing, so it says to ask for a new code. Strings are test strings (machine-translated).
+let relayOwnerSas = null
+function clearRelayOwner () {
+  if (relayOwnerSas) relayOwnerSas.value = ''
+  relayOwnerSas = null
+}
+function relayOwnerBox (p, ends) {
+  // fails closed: nothing until /me says this page is an admin's (a null st.me is not an admin)
+  if (!p.relayLink || !st.me || st.me.role !== 'admin' || !relayTestOn()) return null
+  const msg = h('p', { class: 'note relayOwnerMsg', id: 'relayOwnerMsg', role: 'status', 'aria-live': 'polite' })
+  const link = h('input', { type: 'text', class: 'relayOwnerLink', id: 'relayOwnerLink', readonly: '', value: p.relayLink, 'aria-label': tr('ลิงก์จับคู่รีเลย์ (ทดสอบเท่านั้น)') })
+  const copy = h('button', { type: 'button', class: 'ghost copy', onclick: e => { copyText(p.relayLink, e.currentTarget, true) } }, tr('คัดลอก'))
+  const sas = h('input', { type: 'text', class: 'relayOwnerSas', id: 'relayOwnerSas', inputmode: 'numeric', autocomplete: 'off', maxlength: '6', pattern: '[0-9]{6}', spellcheck: 'false', 'aria-label': tr('เลข 6 หลักจากอีกเครื่อง') })
+  relayOwnerSas = sas
+  const ok = h('button', { type: 'submit', class: 'primary', id: 'relayOwnerConfirm' }, tr('ยืนยัน'))
+  const form = h('form', { class: 'relayOwnerForm', onsubmit: async e => {
+    e.preventDefault()
+    const digits = sas.value
+    msg.classList.remove('bad')
+    if (!/^[0-9]{6}$/.test(digits)) { msg.classList.add('bad'); msg.textContent = tr('ต้องเป็นเลข 6 หลัก'); return }
+    if (Date.now() >= ends) { sas.value = ''; msg.classList.add('bad'); msg.textContent = tr('รหัสนี้หมดอายุแล้ว กดรหัสใหม่'); return }
+    ok.disabled = true
+    try {
+      await api('/connect/pair/confirm', { method: 'POST', body: { sas: digits } })
+      msg.textContent = tr('จับคู่สำเร็จ อุปกรณ์อีกเครื่องได้รับสิทธิ์แล้ว')
+    } catch (err) {
+      msg.classList.add('bad')
+      // the server's one answer for wrong digits, an expired ticket and nobody waiting; one try per pairing
+      msg.textContent = err.status === 404 ? tr('ไม่รับเลขนี้: เลขผิด รหัสหมดอายุ หรือไม่มีเครื่องรออยู่ ลองได้ครั้งเดียวต่อรหัส ถ้าเลขผิดให้กดรหัสใหม่') : tr('ส่งเลขไม่ได้: ') + err.message
+    } finally {
+      sas.value = '' // never kept after the request
+      ok.disabled = false
+    }
+  } },
+  h('label', { for: 'relayOwnerSas' }, tr('อุปกรณ์อีกเครื่องแสดงเลข 6 หลัก พิมพ์ที่นี่')),
+  h('div', { class: 'relayOwnerRow' }, sas, ok))
+  return h('div', { class: 'relayOwner', id: 'relayOwner' },
+    h('b', null, tr('ลิงก์จับคู่รีเลย์ (ทดสอบเท่านั้น)')),
+    h('p', { class: 'note' }, tr('เปิดลิงก์นี้ในเบราว์เซอร์อีกเครื่องที่ล็อกอินแล้ว และเปิดสวิตช์ Relay (test) ใช้ได้ครั้งเดียว หมดอายุพร้อมรหัสด้านบน ใช้กับข้อมูลทดสอบเท่านั้น')),
+    h('div', { class: 'relayOwnerRow' }, link, copy),
+    h('img', { src: p.relayQr, alt: tr('QR ลิงก์จับคู่รีเลย์'), class: 'relayOwnerQR' }),
+    form, msg)
 }
 // A pairing link opened in this browser starts the panel when the switch is on, with the link ONLY as something
 // to confirm (the panel shows the server id and relay host and waits for a click). Off: the link is dropped.
@@ -6947,6 +7012,7 @@ function showLogin (msg) {
   clearTimeout(st.timer)
   stopEvents()
   resetRelayTest() // a login screen means no signed-in user: the relay client and its token go too (sign-out, a refused token)
+  { const pd = $('connectDlg'); if (pd.open) pd.close() } // no pairing code or link stays on screen behind the sign-in
   const d = $('login')
   $('loginErr').textContent = msg || ''
   const petals = $('loginPetals')

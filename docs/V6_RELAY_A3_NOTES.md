@@ -53,7 +53,7 @@ exactly one winner), `TestTakePairTicketIsTheSameSingleUseAsHTTPRedeem` (world).
 
 | Plan | Implementation | Test |
 |---|---|---|
-| one pairing in flight | a second PAIR_M1 while any pairing connection is not done is refused **before** the ticket is taken (the refused attempt does not burn the open ticket) | `TestPairOverRelayOnePairingInFlight` |
+| one pairing in flight | a second PAIR_M1 while any pairing connection is not done is refused **before** the ticket is taken (the refused attempt does not burn the open ticket); a new offer or a withdraw drops a pairing parked at the 6 digits (pairlink slice) | `TestPairOverRelayOnePairingInFlight` |
 | at most 5 handshake messages per connId | `admitMsg` counts every message of a pairing connection; the 6th is refused. In practice the state machine closes earlier: any message other than the confirm frame, and a second confirm frame, ends the connection at message 3 at the latest. The counter is a backstop. | `TestPairOverRelayHandshakeCaps/message_cap...`, `.../a_pairing_connection_is_closed...` |
 | at most 8 unfinished handshakes | `len(pending IK) + pairings that have not proven the ticket` is checked before an IK or a PAIR_M1 starts; the 9th is refused (a refused PAIR_M1 leaves the ticket open) | `.../at_most_8_unfinished_handshakes` (white box: fills `pending`) |
 | handshake finishes in 10 s | already R7 (`HandshakeTimeout`). A pairing is "established" (so exempt from the 10 s deadline, subject to the 5 min idle timeout) only once the device proved the ticket with the confirm frame; a squatter that never confirms is closed at 10 s and frees the slot | `TestPairSquatterThatNeverConfirmsIsForgotten`, `TestPairConfirmedConnectionIsEstablishedForTheIdleTimer` |
@@ -82,10 +82,9 @@ is not written; `TestConfirmBoundSASMismatchMintsNothing` would fail).
 
 ## What is NOT covered
 
-- **No UI.** Nothing in `web/` or the app lets the owner type the digits or shows that a phone is waiting. The
-  route `POST /connect/pair/confirm` exists and is tested; a page for it is a later web slice (W2).
-- **The QR/link layout is not changed.** The ticket the phone needs is the existing `pair_...` string; the
-  link that also carries `serverId`, the server keys and the relay URL is owned by phase 0 and W2.
+- **No UI** *(superseded by the pairlink slice: the web dialog now has the digits step; the app still has none; it does not show that a device is waiting)*. The
+  route `POST /connect/pair/confirm` exists and is tested.
+- **The QR/link layout is not changed** *(superseded: the server now returns `relayLink`, see `docs/V6_RELAY_PAIRLINK_NOTES.md`; the phone's `aiagent://pair` QR is unchanged)*. The ticket the phone needs is the existing `pair_...` string.
 - **Admin only.** The confirm route is not on a phone's or a user's route list. A ticket issued by a user token
   can be offered and paired over the relay, but only an admin (not a paired phone) can confirm it; in shared
   mode the mint is refused for a user, as for the HTTP redeem.
@@ -94,9 +93,7 @@ is not written; `TestConfirmBoundSASMismatchMintsNothing` would fail).
   a wrong ticket from message 1). The owner then issues a new code. The relay cannot learn the SAS or the token.
 - **The owner has about 5 minutes** after the device's confirm frame (the idle timeout), not the full 10-minute
   ticket life, unless the device sends something (it may not: any message while waiting closes the connection).
-- **Newest offer only.** The relay keeps one open ticket, the newest the world issued. An older, still valid
-  ticket can only be redeemed over HTTP. An HTTP redeem or a cancel of the open ticket withdraws the offer and
-  closes the Worker's pair window (review fix M3a); otherwise it ends at the ticket's expiry or at the next take.
+- **Newest offer only** *(changed by the pairlink slice: offers are per ticket; the newest live one is used by a PAIR_M1; withdrawing a ticket drops only its offer and a pairing parked on it; a new offer drops a parked pairing, see `docs/V6_RELAY_PAIRLINK_NOTES.md`)*. The original text: the relay kept one open ticket, the newest the world issued. An HTTP redeem or a cancel of the open ticket withdraws the offer and closes the Worker's pair window (review fix M3a).
 - **The token frame is the only answer.** The pairing connection carries no mux; after the token the device
   closes it (idle timeout otherwise). If the frame cannot be sent, the device is taken off the allowlist and
   the minted world device stays in the device list for the owner to revoke.
@@ -119,7 +116,9 @@ is not written; `TestConfirmBoundSASMismatchMintsNothing` would fail).
    win-or-lose at AcceptPairing. A3 follows the plan.
 3. **Who may confirm.** Admin only today. Allow a user token to confirm its own tickets, or keep admin-only.
 4. **Confirm window.** 5 minutes of idle after the device's proof, or hold the connection for the whole ticket life.
+   *Update (pairlink slice): unchanged and still open. The owner's page now shows the 6-digit step, but the server still closes an idle pairing after about 5 minutes; the page does not warn about that window.*
 5. **Web/app UI for the digits** (W2/M2) and the link layout with the keys.
+   *Update (pairlink slice): the web part is done. The owner's pairing dialog has the step, and `POST /connect/pair` returns the link (`docs/V6_RELAY_PAIRLINK_NOTES.md`). The phone app (M2) still has neither.*
 
 ## Reading order for a reviewer
 

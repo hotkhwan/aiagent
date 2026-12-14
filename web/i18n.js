@@ -1785,6 +1785,18 @@ var EN = {
   'แก้แถวที่มีข้อความสีแดงก่อนบันทึก': 'Fix the rows marked in red before saving',
   'Remote workspaces (host · path · label)': 'Remote workspaces (host · path · label)',
   'รายการว่าง = ไม่มี · agent ของห้องต่อ ssh ไปทำงานเอง ด้วย key ของผู้ใช้ เซิร์ฟเวอร์ไม่ได้ต่อ ssh เอง': 'An empty list = none. The room\'s agent connects over ssh itself with the user\'s own key; the server never connects.',
+  // Relay (test) pairing link, owner side (machine translation)
+  'ลิงก์นี้ทำไว้สำหรับเซิร์ฟเวอร์อื่น ไม่ใช่เซิร์ฟเวอร์ที่ให้หน้านี้ จึงไม่จับคู่': 'This link was made for another server, not the one serving this page, so it is not used.',
+  'รหัสเซิร์ฟเวอร์ของหน้านี้': 'This page\'s server ID',
+  'ลิงก์จับคู่รีเลย์ (ทดสอบเท่านั้น)': 'Relay pairing link (test only)',
+  'เปิดลิงก์นี้ในเบราว์เซอร์อีกเครื่องที่ล็อกอินแล้ว และเปิดสวิตช์ Relay (test) ใช้ได้ครั้งเดียว หมดอายุพร้อมรหัสด้านบน ใช้กับข้อมูลทดสอบเท่านั้น': 'Open this link in another browser that is already signed in, with the Relay (test) switch on. It works once and ends with the code above. Test data only.',
+  'QR ลิงก์จับคู่รีเลย์': 'QR of the relay pairing link',
+  'เลข 6 หลักจากอีกเครื่อง': '6 digits from the other device',
+  'ต้องเป็นเลข 6 หลัก': 'It must be 6 digits.',
+  'จับคู่สำเร็จ อุปกรณ์อีกเครื่องได้รับสิทธิ์แล้ว': 'Paired. The other device now has access.',
+  'ไม่รับเลขนี้: เลขผิด รหัสหมดอายุ หรือไม่มีเครื่องรออยู่ ลองได้ครั้งเดียวต่อรหัส ถ้าเลขผิดให้กดรหัสใหม่': 'These digits were not accepted: wrong digits, an expired code, or no device is waiting. You get one try per code; after a wrong try, press New code.',
+  'ส่งเลขไม่ได้: ': 'Could not send the digits: ',
+  'อุปกรณ์อีกเครื่องแสดงเลข 6 หลัก พิมพ์ที่นี่': 'The other device shows 6 digits: type them here',
   // Relay (test), slice W2 (machine translation)
   'ลิงก์ไม่ถูกต้อง วางใหม่อีกครั้ง': 'The link is not valid. Paste it again.',
   'รหัสจับคู่ผิดหรือถูกใช้ไปแล้ว ขอลิงก์ใหม่จากเจ้าของ': 'The pairing code is wrong or already used. Ask the owner for a new link.',

@@ -39,7 +39,7 @@ func (f *fakeRelayPairing) ConfirmPairSAS(sas string) error {
 	return f.confirms
 }
 
-func TestRelayOfferIsMadeForEveryIssuedTicket(t *testing.T) {
+func TestRelayOfferIsMadeForTheAdminsDialogTicketOnly(t *testing.T) {
 	e := newEnv(t)
 	f := &fakeRelayPairing{}
 	e.svc.RelayPairing = f
@@ -52,7 +52,9 @@ func TestRelayOfferIsMadeForEveryIssuedTicket(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("token pair: %d %s", code, body)
 	}
-	if len(f.tickets) != 2 || f.tickets[0] != t1 || !pairTicketRE.MatchString(f.tickets[1]) {
+	// the admin's own dialog offers its ticket; the ticket made for a user's token is HTTP only (no offer), so it
+	// cannot take the open slot of the admin's dialog
+	if len(f.tickets) != 1 || f.tickets[0] != t1 {
 		t.Fatalf("offers = %v", f.tickets)
 	}
 	if left := time.Until(f.expires[0]); left < 9*time.Minute || left > 10*time.Minute+time.Second {

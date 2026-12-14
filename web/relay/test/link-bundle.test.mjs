@@ -24,9 +24,9 @@ test('bad links are refused and the error repeats no part of the link', () => {
   const ticket = g.match(/t=(pair_[^&]+)/)[1];
   const cases = [
     g.replace('v=1', 'v=2'), g.replace(/s=[a-z2-7]+/, 's=short'), g.replace(/t=pair_[^&]+/, 't=pair_short'),
-    g.replace(/k=[^&]+/, 'k=AAAA'), g.replace(encodeURIComponent('ws://127.0.0.1:9'), encodeURIComponent('ws://evil.example')),
-    g.replace(encodeURIComponent('ws://127.0.0.1:9'), encodeURIComponent('https://relay.example')),
-    g.replace(encodeURIComponent('ws://127.0.0.1:9'), encodeURIComponent('wss://relay.example/x?y=1')), '', 'x'.repeat(5000),
+    g.replace(/k=[^&]+/, 'k=AAAA'), g.replace('ws://127.0.0.1:9', 'ws://evil.example'),
+    g.replace('ws://127.0.0.1:9', 'https://relay.example'),
+    g.replace('ws://127.0.0.1:9', 'wss://relay.example/x?y=1'), '', 'x'.repeat(5000),
   ];
   for (const c of cases) {
     assert.throws(() => parsePairLink(c), (e) => e.class === 'bad_link' && !e.message.includes(ticket) && !e.message.includes(fake.serverId));

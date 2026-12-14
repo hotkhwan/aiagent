@@ -16,12 +16,14 @@ package world
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"regexp"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/hotkhwan/aiagent/internal/audit"
+	"rsc.io/qr"
 )
 
 // RelayPairing is the relay's side of pairing, set by cmd/aiagent when --relay-noise is on. nil: the relay
@@ -36,6 +38,47 @@ type RelayPairing interface {
 	// WithdrawPairTicket tells the relay that the ticket with this id (hex SHA-256 of the ticket, as pair.go
 	// names it) was redeemed over HTTP or cancelled, so the relay's pair window can close.
 	WithdrawPairTicket(id string)
+}
+
+// RelayPairLinker is what a RelayPairing offers when it can also build the pairing link of the browser client
+// (relayclient.PairGate does): the fragment for ticket and relay origin, built from the server's own keys.
+type RelayPairLinker interface {
+	PairLink(ticket, relayOrigin string) (fragment string, err error)
+}
+
+// addRelayLink adds relayLink (and its QR) to a ticket answer when the relay is on, knows its keys and has a
+// valid relay origin (RelayTestOrigin, the one the CSP names). The link is the page's own address with the
+// fragment, so the browser that opens it handles it; it carries the ticket, never a token. Any failure adds
+// nothing: the phone's code is unaffected. With the relay off nothing is added and the answer is what it was.
+func (s *Service) addRelayLink(out fiber.Map, origin, ticket string) bool {
+	l, ok := s.RelayPairing.(RelayPairLinker)
+	if !ok || s.RelayTestOrigin == "" {
+		return false
+	}
+	o, err := ParsePushRelay(origin)
+	if err != nil || o == "" {
+		return false
+	}
+	frag, err := l.PairLink(ticket, s.RelayTestOrigin)
+	if err != nil {
+		return false
+	}
+	link := o + "/#" + frag
+	img, err := qr.Encode(link, qr.M)
+	if err != nil {
+		return false
+	}
+	img.Scale = 4
+	out["relayLink"] = link
+	out["relayQr"] = "data:image/png;base64," + base64.StdEncoding.EncodeToString(img.PNG())
+	return true
+}
+
+// canRelayLink says whether a pairing dialog can get a relay link at all: the relay is on, can build links and
+// has a relay origin. Then the issue makes a second, relayOnly ticket for the link.
+func (s *Service) canRelayLink() bool {
+	_, ok := s.RelayPairing.(RelayPairLinker)
+	return ok && s.RelayTestOrigin != ""
 }
 
 func (s *Service) withdrawRelay(id string) {
@@ -64,7 +107,7 @@ func (s *Service) TakePairTicket(ticket string) (mint func(name, platform, model
 	if !s.Store.Enabled() || !pairCodeRE.MatchString(ticket) {
 		return nil, false
 	}
-	pageToken, ok := s.pair.take(ticket, s.pair.clock())
+	pageToken, _, ok := s.pair.take(ticket, s.pair.clock(), true)
 	if !ok {
 		return nil, false
 	}

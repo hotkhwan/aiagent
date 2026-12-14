@@ -12,6 +12,7 @@
   'use strict'
   let client = null
   let who = ''
+  let ownServerId = '' // this page's own server id (GET /me relayServerId): a link for another server is refused
   let dlg = null
   let body = null
   let lastResult = null
@@ -31,6 +32,7 @@
   function errorText (cls) {
     switch (cls) {
       case 'bad_link': return tr('ลิงก์ไม่ถูกต้อง วางใหม่อีกครั้ง')
+      case 'wrong_server': return tr('ลิงก์นี้ทำไว้สำหรับเซิร์ฟเวอร์อื่น ไม่ใช่เซิร์ฟเวอร์ที่ให้หน้านี้ จึงไม่จับคู่')
       case 'already_paired': return tr('เบราว์เซอร์นี้จับคู่ไว้แล้ว ลืมการจับคู่เดิมก่อน')
       case 'handshake': return tr('รหัสจับคู่ผิดหรือถูกใช้ไปแล้ว ขอลิงก์ใหม่จากเจ้าของ')
       case 'refused':
@@ -110,12 +112,13 @@
       kids.push(
         h('p', { class: 'relayMsg' }, tr('จับคู่กับเซิร์ฟเวอร์นี้ไหม')),
         h('p', { class: 'relayMsg' }, tr('รหัสเซิร์ฟเวอร์') + ': ', h('code', { class: 'relayId', id: 'relayPendingId' }, pending.serverId)),
+        h('p', { class: 'relayMsg' }, tr('รหัสเซิร์ฟเวอร์ของหน้านี้') + ': ', h('code', { class: 'relayId', id: 'relayOwnId' }, ownServerId)),
         h('p', { class: 'relayMsg' }, tr('โฮสต์ของรีเลย์') + ': ', h('code', { class: 'relayId', id: 'relayPendingHost' }, pending.relayHost)),
         h('p', { class: 'note' }, tr('ลิงก์นี้มาจากที่อยู่ของหน้านี้ ตรวจรหัสเซิร์ฟเวอร์ก่อนกดจับคู่'))
       )
       if (pending.replaces) kids.push(h('p', { class: 'relayMsg bad', role: 'alert' }, tr('การจับคู่นี้จะแทนที่การจับคู่เดิมของเบราว์เซอร์นี้ และตัดการเชื่อมต่อเดิม')))
       kids.push(h('div', { class: 'relayRow' },
-        h('button', { type: 'button', class: 'relayPair', id: 'relayConfirmPair', disabled: busy ? '' : null, onclick: () => { const p = pending; pending = null; run(async () => { await client.pair(p.link, { replace: p.replaces, onSas: () => render() }); changed() }) } }, tr('จับคู่')),
+        h('button', { type: 'button', class: 'relayPair', id: 'relayConfirmPair', disabled: busy ? '' : null, onclick: () => { const p = pending; pending = null; run(async () => { await client.pair(p.link, { replace: p.replaces, onSas: () => render(), expectServerId: ownServerId }); changed() }) } }, tr('จับคู่')),
         h('button', { type: 'button', class: 'ghost', id: 'relayCancelPair', onclick: () => { pending = null; render() } }, tr('ยกเลิก'))))
       body.replaceChildren(...kids)
       return
@@ -131,7 +134,7 @@
           type: 'button',
           class: 'relayPair',
           disabled: busy ? '' : null,
-          onclick: () => { const v = input.value; input.value = ''; run(async () => { await client.pair(v, { onSas: () => render() }); changed() }) }
+          onclick: () => { const v = input.value; input.value = ''; run(async () => { await client.pair(v, { onSas: () => render(), expectServerId: ownServerId }); changed() }) }
         }, tr('จับคู่')))
       )
       if (evCtl && s === 'failed') kids.push(...eventsRow()) // the stream may be the reason the client is failed: say so
@@ -259,6 +262,7 @@
     if (client) { try { client.close() } catch (e) { /* already closed */ } }
     client = null
     who = ''
+    ownServerId = ''
     lastResult = null
     pending = null
     note = ''
@@ -268,13 +272,14 @@
     body = null
   }
 
-  // start(identity, fragment): identity names the signed-in user (its own key store); fragment is a pairing
+  // start(identity, fragment, ownId): ownId is the page's own relay server id; identity names the signed-in user (its own key store); fragment is a pairing
   // link from the address bar, which is only SHOWN for confirmation, never used without a click.
-  async function start (identity, fragment) {
+  async function start (identity, fragment, ownId) {
+    ownServerId = typeof ownId === 'string' ? ownId : ''
     await ensureClient(identity)
     if (fragment) {
       try {
-        const p = AiagentRelay.previewPairLink(fragment)
+        const p = AiagentRelay.previewPairLink(fragment, { expectServerId: ownServerId })
         pending = { link: fragment, serverId: p.serverId, relayHost: p.relayHost, replaces: !!(await client.paired()) }
       } catch (e) { note = errorText(e && e.class) }
     }

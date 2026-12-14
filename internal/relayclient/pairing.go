@@ -74,6 +74,8 @@ const (
 type pairOffer struct {
 	secret  [32]byte
 	expires time.Time
+	id      string // hex SHA-256 of the ticket string, as pair.go names it
+	seq     uint64 // order of offering: the newest live offer is the one a PAIR_M1 uses
 }
 
 type pairConn struct {
@@ -83,7 +85,8 @@ type pairConn struct {
 	send       func([]byte) error
 	sum        [32]byte // hash of PAIR_M1, the replay-memory key
 	deviceHash string
-	counted    bool // true while this connection is in g.await; changed only under g.mu, so it is released once
+	ticketID   string // the offer this pairing took (hex SHA-256 of its ticket)
+	counted    bool   // true while this connection is in g.await; changed only under g.mu, so it is released once
 }
 
 // PairGate runs pairing over the relay for a NoiseHandler. Zero value plus Server and Backend is usable.
@@ -102,12 +105,13 @@ type PairGate struct {
 	// Logger gets error classes only, never a ticket, token, key or SAS.
 	Logger interface{ Printf(string, ...any) }
 
-	mu    sync.Mutex
-	h     *NoiseHandler
-	offer *pairOffer
-	conns map[connRef]*pairConn
-	msgs  map[connRef]int
-	await atomic.Int32 // connections in pairAwaitConfirm
+	mu      sync.Mutex
+	h       *NoiseHandler
+	offers  map[string]*pairOffer // one per ticket id: a new offer never replaces another ticket's
+	offered uint64
+	conns   map[connRef]*pairConn
+	msgs    map[connRef]int
+	await   atomic.Int32 // connections in pairAwaitConfirm
 }
 
 func (g *PairGate) now() time.Time {
@@ -128,48 +132,110 @@ func ticketOf(secret [32]byte) string {
 	return "pair_" + base64.RawURLEncoding.EncodeToString(secret[:])
 }
 
-// OfferPairTicket records the newest ticket the world issued (world.RelayPairing). The relay is told to
-// open its pair window until the ticket ends. A malformed ticket is ignored. The ticket is not stored by
+// OfferPairTicket records a ticket the world issued for the relay (world.RelayPairing), one entry per ticket:
+// another ticket's offer is not replaced, and withdrawing one leaves the others. A PAIR_M1 uses the newest live
+// offer (under psk2 the server cannot tell which ticket a device used before it takes one, so with two live
+// offers a device holding the older ticket fails; the world offers only a dialog's own link ticket, one per
+// dialog). A pairing parked at the owner's 6 digits belongs to an older ticket and is dropped, so a new code
+// always works at once and the old digits are never checked against the new code. The relay is told to open
+// its pair window until the latest offer ends. A malformed ticket is ignored. The ticket is not stored by
 // string: only its 32 bytes, which are the pre-shared key.
 func (g *PairGate) OfferPairTicket(ticket string, expires time.Time) {
 	raw, err := base64.RawURLEncoding.DecodeString(trimPairPrefix(ticket))
 	if err != nil || len(raw) != 32 || !g.now().Before(expires) {
 		return
 	}
-	o := &pairOffer{expires: expires}
+	sum := sha256.Sum256([]byte(ticket))
+	o := &pairOffer{expires: expires, id: hex.EncodeToString(sum[:])}
 	copy(o.secret[:], raw)
 	clear(raw)
 	g.mu.Lock()
-	if g.offer != nil {
-		clear(g.offer.secret[:])
+	if g.offers == nil {
+		g.offers = map[string]*pairOffer{}
 	}
-	g.offer = o
+	if old := g.offers[o.id]; old != nil {
+		clear(old.secret[:])
+	}
+	g.offered++
+	o.seq = g.offered
+	g.offers[o.id] = o
+	g.pruneOffersLocked()
+	until := g.windowLocked()
 	g.mu.Unlock()
+	g.dropParked("")
 	if g.OnWindow != nil {
-		g.OnWindow(expires)
+		g.OnWindow(until)
 	}
 }
 
-// WithdrawPairTicket drops the open offer if it is the ticket whose id (hex SHA-256 of the ticket string) is
-// given: the world calls it when that ticket was redeemed over HTTP or cancelled, so the relay's pair window
-// closes with it (world.RelayPairing).
+// pruneOffersLocked forgets expired offers. g.mu is held.
+func (g *PairGate) pruneOffersLocked() {
+	now := g.now()
+	for id, o := range g.offers {
+		if !now.Before(o.expires) {
+			clear(o.secret[:])
+			delete(g.offers, id)
+		}
+	}
+}
+
+// windowLocked is when the relay's pair window should end: the latest live offer, or zero when there is none.
+func (g *PairGate) windowLocked() time.Time {
+	var until time.Time
+	for _, o := range g.offers {
+		if o.expires.After(until) {
+			until = o.expires
+		}
+	}
+	return until
+}
+
+// newestOfferLocked is the live offer a PAIR_M1 uses, or nil. g.mu is held.
+func (g *PairGate) newestOfferLocked() *pairOffer {
+	g.pruneOffersLocked()
+	var best *pairOffer
+	for _, o := range g.offers {
+		if best == nil || o.seq > best.seq {
+			best = o
+		}
+	}
+	return best
+}
+
+// WithdrawPairTicket drops the offer for the ticket whose id (hex SHA-256 of the ticket string) is given: the
+// world calls it when that ticket was redeemed over HTTP or cancelled, so the relay's pair window closes with
+// it (world.RelayPairing). A pairing that took that ticket and waits for the owner's digits goes with it.
 func (g *PairGate) WithdrawPairTicket(id string) {
 	g.mu.Lock()
-	o := g.offer
-	if o == nil {
-		g.mu.Unlock()
-		return
+	o := g.offers[id]
+	if o != nil {
+		clear(o.secret[:])
+		delete(g.offers, id)
 	}
-	sum := sha256.Sum256([]byte(ticketOf(o.secret)))
-	if hex.EncodeToString(sum[:]) != id {
-		g.mu.Unlock()
-		return
-	}
-	clear(o.secret[:])
-	g.offer = nil
+	until := g.windowLocked()
 	g.mu.Unlock()
-	if g.OnWindow != nil {
-		g.OnWindow(time.Time{})
+	g.dropParked(id)
+	if o != nil && g.OnWindow != nil {
+		g.OnWindow(until)
+	}
+}
+
+// dropParked ends every pairing that is waiting (for the device's proof or for the owner's digits) and took the
+// ticket with this id; an empty id means every such pairing. The device's pending key is forgotten and its
+// connection closed; the allowlist is never touched. A pairing the owner is confirming right now is left alone.
+func (g *PairGate) dropParked(id string) {
+	g.mu.Lock()
+	var ks []connRef
+	for k, pc := range g.conns {
+		if (pc.state == pairAwaitConfirm || pc.state == pairAwaitSAS) && (id == "" || pc.ticketID == id) {
+			ks = append(ks, k)
+		}
+	}
+	h := g.h
+	g.mu.Unlock()
+	for _, k := range ks {
+		g.drop(k)
+		g.closeConn(h, k)
 	}
 }
 
@@ -305,19 +371,16 @@ func (g *PairGate) begin(h *NoiseHandler, k connRef, frame []byte) ([]byte, erro
 			return nil, errPairBusy
 		}
 	}
-	o := g.offer
-	if o == nil || !g.now().Before(o.expires) {
-		if o != nil {
-			clear(o.secret[:])
-		}
-		g.offer = nil
+	o := g.newestOfferLocked()
+	if o == nil {
 		g.mu.Unlock()
 		release()
 		return nil, errPairNoOffer
 	}
-	g.offer = nil // taken: win or lose, this ticket is not offered again
+	delete(g.offers, o.id) // taken: win or lose, this ticket is not offered again
+	until := g.windowLocked()
 	defer clear(o.secret[:])
-	pc := &pairConn{state: pairAwaitConfirm, send: send, sum: sum, counted: true}
+	pc := &pairConn{state: pairAwaitConfirm, send: send, sum: sum, counted: true, ticketID: o.id}
 	if g.conns == nil {
 		g.conns = map[connRef]*pairConn{}
 	}
@@ -325,7 +388,7 @@ func (g *PairGate) begin(h *NoiseHandler, k connRef, frame []byte) ([]byte, erro
 	g.await.Add(1)
 	g.mu.Unlock()
 	if g.OnWindow != nil {
-		g.OnWindow(time.Time{}) // the relay's window closes with the ticket
+		g.OnWindow(until) // the relay's window closes with the ticket (when no other offer is live)
 	}
 
 	fail := func(err error) ([]byte, error) {
@@ -500,4 +563,14 @@ func (g *PairGate) closeConn(h *NoiseHandler, k connRef) {
 	if h.CloseConn != nil {
 		h.CloseConn(k.id, k.gen)
 	}
+}
+
+// PairLink builds the fragment of the pairing link for ticket (pair_...) and the relay origin, from this
+// server's own public keys (world.RelayPairLinker). The ticket is the only secret in it; nothing is logged.
+func (g *PairGate) PairLink(ticket, relayOrigin string) (string, error) {
+	if g.Server == nil {
+		return "", errors.New("relay: no server identity")
+	}
+	x, e := g.Server.PublicKeys()
+	return relaycrypto.PairLinkFragment(x, e, ticket, relayOrigin)
 }

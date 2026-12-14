@@ -81,12 +81,12 @@ export function createRelayClient({
 
   // pair needs the caller's say-so to replace an existing pairing ({replace: true}); it closes the old connection
   // only when the new pairing is going ahead.
-  async function pair(linkText, { onSas = () => {}, replace = false } = {}) {
+  async function pair(linkText, { onSas = () => {}, replace = false, expectServerId } = {}) {
     let ch;
     const my = gen;
     try {
       if (!(await supported())) throw new RelayError('unsupported_browser', 'unsupported');
-      const link = parsePairLink(linkText);
+      const link = parsePairLink(linkText, expectServerId === undefined ? undefined : { expectServerId });
       if (!replace && (await store.load())) {
         link.secret.fill(0);
         throw new RelayError('already_paired', 'relay: this browser is already paired; replacing it needs an explicit choice');

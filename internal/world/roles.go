@@ -679,7 +679,9 @@ func (s *Service) handleMe(c fiber.Ctx) error {
 		// the release that served the page (a page loaded before an
 		// upgrade loads itself again: web/app.js)
 		Version string `json:"version"`
-	}{identity(c), s.OSUsers != nil && s.Preview.on(), s.OSUsers != nil, biz, s.version()}))
+		// this server's relay id, only with --relay-noise: the page refuses a relay pairing link that names another server
+		RelayServerID string `json:"relayServerId,omitempty"`
+	}{identity(c), s.OSUsers != nil && s.Preview.on(), s.OSUsers != nil, biz, s.version(), s.RelayServerID}))
 }
 
 func (s *Service) handleTokens(c fiber.Ctx) error {

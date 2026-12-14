@@ -129,11 +129,16 @@ func (r *pairRig) issue() string {
 	}
 	var env struct {
 		Details struct {
-			Code string `json:"code"`
+			Code      string `json:"code"`
+			RelayLink string `json:"relayLink"`
 		} `json:"details"`
 	}
 	if err := json.Unmarshal([]byte(body), &env); err != nil {
 		r.t.Fatal(err)
+	}
+	// with a relay link the relay's ticket is the link's own (relayOnly) one; the QR's is the phone's
+	if k := strings.Index(env.Details.RelayLink, "t=pair_"); k >= 0 {
+		return env.Details.RelayLink[k+2 : k+2+48]
 	}
 	i := strings.Index(env.Details.Code, "c=")
 	j := strings.Index(env.Details.Code, "&u=")
@@ -556,6 +561,11 @@ func TestPairOverRelayOnePairingInFlight(t *testing.T) {
 	r := newPairRig(t)
 	t1 := r.issue()
 	first := r.pairUntilSAS(1, t1)
+	// the owner's attempt on the first pairing is running (a parked one is dropped by a new code, see
+	// TestReviewPLNewCodeRecoversFromAParkedPairing): a second pairing must wait
+	r.g.mu.Lock()
+	r.g.conns[first.k].state = pairConfirming
+	r.g.mu.Unlock()
 	t2 := r.issue()
 	k, ch := r.conn(2)
 	_, frame := r.pairStart(r.device(), secretOf(t, t2))

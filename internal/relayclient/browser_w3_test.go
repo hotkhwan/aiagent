@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -50,6 +49,7 @@ func TestRelayEventsInBrowser(t *testing.T) {
 	f.store.OnDevicesRevoked = rt.DevicesRevoked
 	rt.Pairing.Backend = f.svc
 	f.svc.RelayPairing = rt.Pairing
+	f.svc.RelayServerID = rt.ServerID()
 	rig := &pairRig{t: t, f: f}
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -64,7 +64,7 @@ func TestRelayEventsInBrowser(t *testing.T) {
 
 	keys := append(append([]byte{}, mustPub(t, dir)...), mustSign(t, dir)...)
 	link := func(ticket string) string {
-		return "https://www.joinanny.com/pair#v=1&s=" + rt.ServerID() + "&k=" + base64.RawURLEncoding.EncodeToString(keys) + "&t=" + ticket + "&r=" + url.QueryEscape(base)
+		return "https://www.joinanny.com/pair#v=1&s=" + rt.ServerID() + "&k=" + base64.RawURLEncoding.EncodeToString(keys) + "&t=" + ticket + "&r=" + base
 	}
 	shots := os.Getenv("RELAY_W3_SHOTS")
 
