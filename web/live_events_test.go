@@ -159,9 +159,13 @@ func TestLiveStreamStopsFourSecondPollingForEveryView(t *testing.T) {
 			t.Errorf("poll must not keep any view on the 4-second timer while the stream is live (found %q)", viewCheck)
 		}
 	}
-	// Only poll() itself and runEvents()'s disconnect fallback may arm pollMs.
-	if n := strings.Count(app, "pollMs"); n != 3 {
-		t.Errorf("expected pollMs only in its const, poll(), and runEvents() fallback (3 uses), found %d", n)
+	// Only poll() itself, runEvents()'s disconnect fallback and relayEventsStatus() (the same fallback for the
+	// Relay (test) stream, V6 slice W3) may arm pollMs.
+	if n := strings.Count(app, "pollMs"); n != 4 {
+		t.Errorf("expected pollMs only in its const, poll(), runEvents() and relayEventsStatus() fallbacks (4 uses), found %d", n)
+	}
+	if !strings.Contains(jsFunc(t, app, "relayEventsStatus"), "setTimeout(poll, pollMs)") {
+		t.Errorf("a relay stream that is down must put the poll back to its normal pace")
 	}
 
 	on := jsFunc(t, app, "onEvent")

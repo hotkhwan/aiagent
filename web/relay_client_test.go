@@ -113,3 +113,49 @@ func atoi(s string) int {
 	}
 	return n
 }
+
+// W3: the relay event source sits behind the switch, and the HTTP event path (ticket + EventSource) is untouched.
+func TestRelayEventSourceIsBehindTheSwitch(t *testing.T) {
+	app := readWebFile(t, "app.js")
+	i := strings.Index(app, "function ensureEvents ()")
+	j := strings.Index(app, "function stopEvents ()")
+	if i < 0 || j < i {
+		t.Fatal("ensureEvents not found")
+	}
+	ensure := app[i:j]
+	for _, want := range []string{"relayTestOn()", "runRelayEvents(ev)", "else runEvents(ev)"} {
+		if !strings.Contains(ensure, want) {
+			t.Errorf("ensureEvents lost %q", want)
+		}
+	}
+	// with a room selected (st.as) the relay is not used: the relay carries no X-Aiagent-As
+	if !strings.Contains(ensure, "!st.as") {
+		t.Error("the relay stream must not be used while viewing another room")
+	}
+	// the HTTP path as it was: a ticket, then an EventSource with it
+	k := strings.Index(app, "async function runEvents (ev)")
+	l := strings.Index(app, "function onEvent (ev, name, data)")
+	if k < 0 || l < k {
+		t.Fatal("runEvents not found")
+	}
+	run := app[k:l]
+	for _, want := range []string{"fetch('/aiagent/api/events/ticket'", "new EventSource('/aiagent/api/events?ticket='", "es.addEventListener('error'", "const down", "relay"} {
+		has := strings.Contains(run, want)
+		if want == "relay" {
+			if has {
+				t.Error("runEvents (the HTTP path) must not mention the relay")
+			}
+			continue
+		}
+		if !has {
+			t.Errorf("runEvents lost %q", want)
+		}
+	}
+	// the relay path hands events to the same handler, and both stop paths cancel it
+	if !strings.Contains(app, "onEvent(ev, e.name, e.data)") || !strings.Contains(app, "st.ev.relay.stop()") {
+		t.Error("relay events must reach onEvent and stopEvents must stop the relay stream")
+	}
+	if i := strings.Index(app, "function signOut ()"); i < 0 || !strings.Contains(app[i:i+300], "stopEvents()") {
+		t.Error("signOut must stop every stream first")
+	}
+}

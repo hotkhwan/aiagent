@@ -2263,5 +2263,12 @@ dialog.screenPop.relayDlg { width: min(520px, calc(100vw - 32px)); max-width: ca
 .relayState-revoked, .relayState-failed, .relayState-unsupported { border-color: var(--rose); color: var(--rose) }
 .relaySas { margin: 0; font-size: 34px; font-weight: 800; letter-spacing: 6px; font-variant-numeric: tabular-nums; text-align: center }
 .relayResult { margin: 0; max-height: 40vh; overflow: auto; padding: 8px; border: 1px solid var(--line); border-radius: 10px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere }
+.relayEvRow { gap: 10px }
+.relayEvLabel { font-size: 13px; font-weight: 600 }
+.relayEvState { display: inline-block; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); font-size: 12px; font-weight: 700 }
+.relayEvState-streaming { border-color: var(--brand); color: var(--brand) }
+.relayEvState-opening, .relayEvState-reconnecting { border-color: var(--amber); color: var(--amber) }
+.relayEvState-revoked, .relayEvState-failed { border-color: var(--rose); color: var(--rose) }
+.relayEvWhy { margin: 0; overflow-wrap: anywhere }
 .relayPair, .relayGet { min-height: 40px; padding: 8px 16px; border-radius: 999px; border: 0; background: var(--brand); color: var(--brandInk); font-weight: 700; cursor: pointer }
 .relayPair[disabled], .relayGet[disabled] { opacity: .5; cursor: default }
