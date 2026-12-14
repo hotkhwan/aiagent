@@ -70,7 +70,12 @@ jobs:
         run: go test -race -count=1 ./...
 
   # The relay Worker e2e tests (internal/relayclient, wrangler dev --local)
-  # skip when wrangler is missing; here they must run, or fail.
+  # skip when wrangler is missing; here they must run, or fail
+  # (AIAGENT_REQUIRE_WRANGLER=1). The -run pattern must select EVERY real-Worker
+  # test (Pair/SSE/Revoke/Bridge OverRealWorker and the E2E ones);
+  # TestCIRequiresWrangler checks that against the e2e_*_test.go files. The
+  # -tags browser tests are NOT run here: they need headless Chrome and are
+  # run by hand (docs/V6_RELAY_REVIEW_PACK_STATUS.md section 9).
   relay-e2e:
     runs-on: ubuntu-latest
     env:
@@ -92,8 +97,8 @@ jobs:
         run: cd relay && npm ci
       - name: relay unit tests
         run: cd relay && npm test
-      - name: Worker e2e through the Go client
-        run: go test -race -count=1 -run 'E2E' ./internal/relayclient
+      - name: Worker e2e through the Go client (every real-Worker test, no skip allowed)
+        run: go test -race -count=1 -run 'RealWorker|E2E' -v ./internal/relayclient
       # Slice V2/W2: the JavaScript relay client. The vector harness replays
       # internal/relaycrypto/testdata/vectors.json (a failing vector fails CI), the client runs against a
       # fake relay, and the committed bundle must equal what build.mjs makes from src/.

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
@@ -186,11 +187,54 @@ func TestCIRequiresWrangler(t *testing.T) {
 		`AIAGENT_REQUIRE_WRANGLER: "1"`,
 		"npm ci",
 		"run: cd relay && npm test",
-		"run: go test -race -count=1 -run 'E2E' ./internal/relayclient",
+		"run: cd web/relay && npm ci --ignore-scripts",
+		"run: cd web/relay && npm test",
 	} {
 		if !strings.Contains(job, want) {
 			t.Errorf("relay-e2e job lacks %q", want)
 		}
+	}
+
+	// The job must run EVERY real-Worker test of this package, not just the
+	// ones whose name happens to contain a fixed word (gap C1: `-run 'E2E'`
+	// left Pair/SSE/Revoke/BridgeOverRealWorker out). Take the -run pattern of
+	// the job's `go test ... ./internal/relayclient` line and check that it
+	// matches every Test function in the non-tagged e2e_*_test.go files.
+	runRe := regexp.MustCompile(`go test [^\n]*-run '([^']+)'[^\n]* \./internal/relayclient`)
+	m := runRe.FindStringSubmatch(job)
+	if m == nil {
+		t.Fatal("relay-e2e job has no `go test -run '<pattern>' ./internal/relayclient` step")
+	}
+	pat, err := regexp.Compile(m[1])
+	if err != nil {
+		t.Fatalf("relay-e2e -run pattern %q: %v", m[1], err)
+	}
+	files, err := filepath.Glob("e2e_*_test.go")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no e2e_*_test.go files found: %v", err)
+	}
+	decl := regexp.MustCompile(`(?m)^func (Test\w+)\(t \*testing\.T\)`)
+	found := 0
+	for _, f := range files {
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(src), "//go:build") {
+			continue // tagged files (relaye2e) are not part of the default build
+		}
+		for _, d := range decl.FindAllStringSubmatch(string(src), -1) {
+			found++
+			if !pat.MatchString(d[1]) {
+				t.Errorf("relay-e2e -run %q does not select %s (%s)", m[1], d[1], f)
+			}
+		}
+	}
+	if found < 5 {
+		t.Errorf("expected at least 5 untagged e2e tests, found %d", found)
+	}
+	if strings.Contains(m[0], "-short") {
+		t.Error("relay-e2e go test step must not use -short")
 	}
 }
 
