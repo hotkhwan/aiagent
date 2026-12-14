@@ -134,6 +134,7 @@
           onclick: () => { const v = input.value; input.value = ''; run(async () => { await client.pair(v, { onSas: () => render() }); changed() }) }
         }, tr('จับคู่')))
       )
+      if (evCtl && s === 'failed') kids.push(...eventsRow()) // the stream may be the reason the client is failed: say so
     } else if (s === 'pairing') {
       kids.push(h('p', { class: 'relayMsg' }, tr('กำลังจับคู่…')))
     } else if (s === 'sas') {

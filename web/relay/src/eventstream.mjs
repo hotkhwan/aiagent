@@ -62,10 +62,24 @@ export function createEventStream({
     for (const id of [retryT, idleT, stableT]) if (id !== null) timers.clear(id);
     retryT = idleT = stableT = null;
   };
+  // cancel ends the stream and hands back what the page consumed but never credited (the connection window
+  // would leak those bytes for good, see review W3 H1)
   const cancel = () => {
     const c = ctl;
     ctl = null;
-    try { c?.cancel(); } catch { /* the connection is already gone */ }
+    if (!c) return;
+    try { c.cancel(); } catch { /* the connection is already gone */ }
+    giveBack(c);
+  };
+  const giveBack = (c) => {
+    const n = owed;
+    owed = 0;
+    if (n > 0) { try { c.credit(n); } catch { /* ended */ } }
+  };
+  const dropQueued = () => {
+    if (drainT !== null) { timers.clear(drainT); drainT = null; }
+    queue = [];
+    queueBytes = 0;
   };
   const armIdle = (ms) => {
     if (idleT !== null) timers.clear(idleT);
@@ -103,6 +117,7 @@ export function createEventStream({
     gen++;
     cancel();
     clearT();
+    dropQueued(); // nothing is delivered to the page once the stream is revoked or stopped
     streamingSince = 0;
     set(s, cls);
   }
@@ -118,7 +133,7 @@ export function createEventStream({
     const base = retryHint ? Math.min(D.maxMs, Math.max(MIN_RETRY_MS, retryHint)) : D.baseMs;
     const exp = Math.min(D.maxMs, base * 2 ** (fails - 1));
     let wait = Math.round(exp / 2 + random() * (exp / 2)); // equal jitter: never a herd, never a hot loop
-    if (busy) wait = Math.max(wait, D.busyFloorMs);
+    if (busy) wait = Math.max(wait, Math.round(D.busyFloorMs * (1 + random() * 0.5))); // a floor, with its own jitter
     set('reconnecting', cls, wait);
     const my = gen;
     retryT = timers.set(() => { retryT = null; if (my === gen) attempt(); }, wait);
@@ -128,7 +143,8 @@ export function createEventStream({
   function fault(e) {
     const cls = e?.class || 'failed';
     if (e?.session) onDrop();
-    if (cls === 'revoked') { terminal('revoked', 'revoked'); onRevoked(); return; }
+    // 1008 is what the Worker closes a device socket with when the server denies it (relay/src/room.ts deny)
+    if (cls === 'revoked' || e?.wsCode === 1008) { terminal('revoked', 'revoked'); onRevoked(); return; }
     if (cls === 'not_paired' || cls === 'unsupported_browser') return terminal('failed', cls);
     if (cls === 'connect') {
       if (++refused >= D.maxRefused) return terminal('failed', 'refused'); // revoked or the relay is down: stop asking
@@ -142,6 +158,8 @@ export function createEventStream({
 
   async function attempt() {
     const my = ++gen;
+    dropQueued(); // a new stream starts with an empty queue (a full one would overflow its first event again)
+    owed = 0;
     parser = createSSEParser({
       onEvent: (ev) => {
         if (queue.length >= L.maxQueueEvents || queueBytes + ev.data.length > L.maxQueueBytes) throw Object.assign(new Error('overflow'), { class: 'overflow' });
@@ -178,6 +196,7 @@ export function createEventStream({
       onData(chunk) {
         if (my !== gen) return;
         armIdle(D.idleMs);
+        owed += chunk.length; // credited when the page has room; handed back whole if the stream ends first
         try {
           parser.feed(chunk);
         } catch (e) {
@@ -185,16 +204,17 @@ export function createEventStream({
           retry(e?.class || 'parse');
           return;
         }
-        owed += chunk.length;
         credit();
         schedule();
       },
       onEnd() {
         if (my !== gen) return;
+        if (ctl) giveBack(ctl);
         retry('ended');
       },
       onError(e) {
         if (my !== gen) return;
+        if (ctl) giveBack(ctl);
         ctl = null; // the stream is over on its own
         fault(e);
       },
@@ -215,20 +235,28 @@ export function createEventStream({
   return {
     // start opens the stream unless one is already running; after revoked/failed/off it starts from zero.
     start() {
-      if (state === 'opening' || state === 'streaming' || state === 'reconnecting') return;
+      // revoked stays revoked until rearm() (a new pairing) or a forget: a hidden tab coming back must not dial again
+      if (state === 'opening' || state === 'streaming' || state === 'reconnecting' || state === 'revoked') return;
       fails = 0;
       refused = 0;
       retryHint = 0;
       attempt();
+    },
+    // markRevoked: the server said so some other way (a one-shot GET answered 401/403). Stops the stream for good.
+    markRevoked() {
+      if (state === 'off') return;
+      terminal('revoked', 'revoked');
+    },
+    // rearm: a new pairing was made, so a revoked stream may be started again
+    rearm() {
+      if (state === 'revoked') { fails = 0; refused = 0; set('off'); }
     },
     // stop ends everything: CANCEL to the server, every timer cleared, queued events dropped.
     stop() {
       gen++;
       cancel();
       clearT();
-      if (drainT !== null) { timers.clear(drainT); drainT = null; }
-      queue = [];
-      queueBytes = 0;
+      dropQueued();
       owed = 0;
       streamingSince = 0;
       parser = null;

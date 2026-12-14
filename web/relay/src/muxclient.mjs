@@ -82,7 +82,7 @@ export function createMuxClient(session, channel, { responseTimeoutMs = 30000 } 
               r.size += f.body.length;
               if (r.size > MAX_RESPONSE) return bad(new RelayError('oversize', 'relay: response too large'));
               r.chunks.push(f.body.slice());
-              if (f.body.length && !(f.flags & FLAG_END_STREAM)) credit(streamId, f.body.length);
+              if (f.body.length) credit(f.flags & FLAG_END_STREAM ? 0 : streamId, f.body.length); // END: the stream is closed, only the connection gets it back
             } else if (f.kind === Kind.CANCEL || f.kind === Kind.ERROR) {
               finish();
               return rej(new RelayError('stream_error', 'relay: the server ended the request'));
@@ -122,6 +122,7 @@ export function createMuxClient(session, channel, { responseTimeoutMs = 30000 } 
     nextStream += 2;
     eventStream = true;
     let over = false;
+    let gotHead = false;
     const end = () => { over = true; eventStream = false; streams.delete(streamId); };
     const ctl = {
       cancel() {
@@ -129,7 +130,8 @@ export function createMuxClient(session, channel, { responseTimeoutMs = 30000 } 
         end();
         try { send({ kind: Kind.CANCEL, streamId }); } catch {}
       },
-      credit(n) { if (!over && !dead) { try { credit(streamId, n); } catch {} } },
+      // after the stream is over the bytes still belong to the connection window: credit it there only
+      credit(n) { if (!dead) { try { credit(over ? 0 : streamId, n); } catch {} } },
       get ended() { return over; },
     };
     streams.set(streamId, {
@@ -137,7 +139,14 @@ export function createMuxClient(session, channel, { responseTimeoutMs = 30000 } 
       onFrame(f) {
         if (over) return;
         try {
+          if ((f.kind === Kind.HEADERS) === gotHead && (f.kind === Kind.HEADERS || f.kind === Kind.DATA)) {
+            // DATA before the head, or a second head: the stream is broken, and its bytes still cost connection window
+            if (f.body.length) credit(0, f.body.length);
+            ctl.cancel();
+            return h.onError(new RelayError('bad_response', 'relay: frame out of order on the stream'));
+          }
           if (f.kind === Kind.HEADERS) {
+            gotHead = true;
             let head;
             try { head = JSON.parse(dec.decode(f.body)); } catch { head = null; }
             if (!head || !Number.isInteger(head.status)) { ctl.cancel(); return h.onError(new RelayError('bad_response', 'relay: bad response head')); }

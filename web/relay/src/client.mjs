@@ -91,6 +91,7 @@ export function createRelayClient({
         link.secret.fill(0);
         throw new RelayError('already_paired', 'relay: this browser is already paired; replacing it needs an explicit choice');
       }
+      evs?.stop(); // a stream on the old pairing would reconnect and overwrite the SAS screen
       dropConnection();
       set('pairing');
       const key = await generateStaticKey(subtle);
@@ -118,6 +119,7 @@ export function createRelayClient({
       await store.save({ pair: key.pair, token: reply.token, deviceId: String(reply.deviceId || ''), serverId: link.serverId, serverPublic: link.serverPublic, serverSigningPublic: link.serverSigningPublic, relayUrl: link.relayUrl });
       reply.token = '';
       rec = await store.load();
+      evs?.rearm(); // a revoked stream may start again on the new pairing
       return await connect({ tries: 20 });
     } catch (e) {
       try { ch?.close(); } catch {}
@@ -135,8 +137,11 @@ export function createRelayClient({
   async function doConnect(tries) {
     const my = gen; // forget() and close() bump it: what this connect finds out afterwards is not the client's state any more
     try {
+      const stale = () => { if (my !== gen) throw new RelayError('closed', 'relay: cancelled'); };
       if (!(await supported())) throw new RelayError('unsupported_browser', 'unsupported');
+      stale();
       rec = await store.load(); // always from storage: a wiped record must stop the client
+      stale();
       if (!rec) {
         dropConnection();
         set('not_paired');
@@ -144,8 +149,10 @@ export function createRelayClient({
       }
       set('connecting');
       const key = await wrapStaticKey(rec.pair, subtle);
+      stale();
       const dev = createDevice({ staticKey: key, serverId: rec.serverId, serverPublic: rec.serverPublic, serverSigningPublic: rec.serverSigningPublic });
       const ch = await dialWithRetry(dev, rec, tries);
+      if (my !== gen) { ch.close(); throw new RelayError('closed', 'relay: cancelled'); }
       try {
         const st = await dev.startReconnect();
         ch.send(st.message1);
@@ -194,6 +201,7 @@ export function createRelayClient({
       throw failed(err, err.class === 'closed' ? 'lost' : 'failed');
     }
     if (res.status === 401 || res.status === 403) {
+      evs?.markRevoked(); // before the connection goes: the stream must not reconnect and flip the state back
       dropConnection();
       set('revoked', { class: 'status_' + res.status });
       throw new RelayError('revoked', `relay: the server answered ${res.status}`);

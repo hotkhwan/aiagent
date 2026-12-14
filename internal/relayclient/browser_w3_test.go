@@ -310,18 +310,16 @@ func TestRelayEventsInBrowser(t *testing.T) {
 	if err := f.store.RevokeDevice(world.Identity{Role: world.RoleAdmin}, devID); err != nil {
 		t.Fatal(err)
 	}
-	final := waitEv("revoked or refused", 40*time.Second, "revoked", "failed")
+	// the server tells the device (ERROR(0, E_REVOKED), or the Worker's close 1008): revoked, not "refused"
+	final := waitEv("revoked", 40*time.Second, "revoked")
 	waitUntil(t, "the relay stream slot after revoke", 5*time.Second, func() bool { return relayPumps() == 0 })
-	var after struct {
-		Why   string
-		Panel string
-	}
-	p.eval(t, `({Why: (document.getElementById('relayEventsWhy') || {textContent: ''}).textContent, Panel: (document.getElementById('relayDlg') || {innerText: ''}).innerText})`, &after)
 	var closes []int
 	p.eval(t, `window.__closes`, &closes)
-	t.Logf("after revoke the stream ended as %q (%s); socket close codes seen: %v", final, strings.TrimSpace(after.Why), closes)
-	if final == "failed" && !strings.Contains(after.Why, "revoked") {
-		t.Fatalf("a refused stream must tell the owner it may be revoked: %q", after.Why)
+	t.Logf("after revoke the stream ended as %q; socket close codes seen: %v", final, closes)
+	var panelText string
+	p.eval(t, `(document.getElementById('relayDlg') || {innerText: ''}).innerText`, &panelText)
+	if !strings.Contains(panelText, "revoked") && !strings.Contains(panelText, "Revoked") {
+		t.Fatalf("the panel must say revoked: %q", panelText)
 	}
 	socketsAfterRevoke := relaySockets()
 	time.Sleep(12 * time.Second) // more than the whole backoff ladder up to the refused limit

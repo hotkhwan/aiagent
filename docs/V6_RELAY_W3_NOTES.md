@@ -38,13 +38,13 @@ streaming, the page's poll runs at its normal pace (`relayEventsStatus`), exactl
 | session ERROR(0, `E_LIMIT`) (A7 lifetime: 24 h, 2^20 frames, 512 MiB) | connection dropped, **fresh WebSocket and fresh IK**, stream reopened (backoff counts) |
 | socket closed, any code | connection dropped, backoff, fresh IK |
 | **WebSocket close 1013** (the Worker's budget) | backoff with a floor of 5 s, panel says "The relay asked to wait (1013)" |
-| ERROR(0, `E_REVOKED`), or HTTP 401/403 inside the session | `revoked`: **stop, no timer, no dial**; the client state says revoked too |
+| ERROR(0, `E_REVOKED`), WebSocket close 1008 (the Worker's deny), or HTTP 401/403 inside the session (also a one-shot GET) | `revoked`: **stop, no timer, no dial**; the client state says revoked too |
 | dial refused 3 times in a row (an unlisted device and a down relay look the same to a browser) | `failed`, class `refused`: stop. The panel says "refused, or this device was revoked" and offers "Try again" |
 | HTTP 404 / 400 / 405 / 501 for `/events` | `failed`, stop (asking again will not change the answer) |
 | HTTP 429 / 408 / 5xx | backoff |
 | not paired (store wiped), unsupported browser | `failed`, stop |
 | a line over the cap, a hostile or broken stream | CANCEL, backoff |
-| event queue over 1024 events or 256 KiB | CANCEL, backoff (class `overflow`) |
+| event queue over 1024 events or 256 KiB | CANCEL, backoff (class `overflow`). Round 1 found that this was only true for a queue that drained: the queue, its drain timer and the unconsumed credit now reset on every new stream and every terminal state, so one 1100-event chunk costs one reconnect, not twelve |
 | no byte for 75 s | connection dropped (not trusted again), backoff |
 | 12 failures in a row | `failed`, class `gave_up` |
 
@@ -113,7 +113,7 @@ asserts that no timer is left. The browser test checks that after sign-out no ne
 | Test | What |
 |---|---|
 | `web/relay/test/sse.test.mjs` (9) | table of 21 wires, whole; every single cut and every pair of cuts of every wire; byte by byte; 300 seeded random cuttings; a multi-byte character cut anywhere; CR/LF across chunks; caps (giant line, giant event, name, id; fatal and poisoned; stops within the cap when fed 8 bytes at a time); 100k tiny events not retained; random bytes never throw anything but `SSEError` |
-| `web/relay/test/eventstream.test.mjs` (22) | state machine on a fake clock: one stream; stop clears every timer and ignores late callbacks; clean end; backoff ladder 1,2,4,8,16,30,30 s and jitter bounds; 1013 floor; session 1013; revoked (session ERROR, HTTP 401, 403): no timer, no reopen over 24 h of fake time; refused x3; lifetime end; stable reset; head statuses; non-SSE 200; flow control (credit follows the consumer, backlog withholds it, overflow cancels, byte bound); consumer that throws; idle watchdog; head timeout; parse failure; give up; stale generation; `retry:` |
+| `web/relay/test/eventstream.test.mjs` (22; the round 1 tests are in `review-w3.test.mjs`) | state machine on a fake clock: one stream; stop clears every timer and ignores late callbacks; clean end; backoff ladder 1,2,4,8,16,30,30 s and jitter bounds; 1013 floor; session 1013; revoked (session ERROR, HTTP 401, 403): no timer, no reopen over 24 h of fake time; refused x3; lifetime end; stable reset; head statuses; non-SSE 200; flow control (credit follows the consumer, backlog withholds it, overflow cancels, byte bound); consumer that throws; idle watchdog; head timeout; parse failure; give up; stale generation; `retry:` |
 | `web/relay/test/events.test.mjs` (15) | the shipped client (Noise, mux, SSE, machine) against the fake relay on the real wire: an event arrives (chunks split anywhere, token only inside the frame, credit returned); GETs and the stream share one session and the allowlist stays strict (nine path variants refused); one stream; stop sends CANCEL; close() cancels and never reconnects; END then reconnect, dropped socket then fresh IK; 1013 with floor; lifetime ERROR gives a fresh connection; E_REVOKED stops (no dial, client says revoked); 403 head; refused x3; wiped store; hostile 20 KiB line; forget; a forget during an in-flight reconnect does not get overwritten by the late failure (mutation: removing the guard turns it red) |
 | `go test ./web` -> `TestRelayEventSourceIsBehindTheSwitch`, `TestLiveStreamStopsFourSecondPollingForEveryView` (pollMs uses 3 -> 4, named) | the relay source sits behind the switch, the HTTP path text is unchanged and does not mention the relay, sign-out stops streams first; strings in all tables (existing test, now 11 more keys) |
 | `go test -tags browser -run EventsInBrowser ./internal/relayclient` -> `TestRelayEventsInBrowser` | headless Chrome, real page and world app, real `wrangler dev --local`, Go server as `--relay-noise`. In order: switch on unpaired keeps HTTP; **another tab holds the lock** (a lock held by the page): after pairing the page keeps HTTP and says so; lock released: relay stream, `hello` arrives over the relay, **a real transcript change arrives as an event through the relay**, no EventSource open; **stop sends CANCEL and the bridge's stream pump is gone within 3 s** (Go side: `relayPumps()` counts `pumpStream` goroutines), one stream per tab (ensure x2 opens nothing), the poll starts it again; **a flood of 400 frames makes the Worker close the socket with 1013**, the panel shows reconnecting with "(1013)", the stream recovers on a **new** socket; sign-out: panel gone, `AiagentRelayUI` off, `st.ev` null, relay pump gone, no new or open socket for 6 s, the tab lock released; signing in again resumes from the stored pairing; **revoke at the server**: the stream ends and for 12 s no new socket is dialled and no pump runs; no token or ticket in console, DOM or address bar |
@@ -122,12 +122,14 @@ asserts that no timer is left. The browser test checks that after sign-out no ne
 Screenshots at 360, 768 and 1280 px (other-tab note, streaming, reconnecting after 1013, stopped after revoke) are
 written with `RELAY_W3_SHOTS=<dir>`; not committed.
 
-## What the real server does on revoke (observed)
+## What the real server does on revoke (observed, then fixed in round 1)
 
-Revoking the paired device at the server did not deliver an `ERROR(0, E_REVOKED)` frame to the browser through the Worker:
-the established socket closed, the next dials were refused (close code 1006), and the stream stopped after three refusals as
-`failed` / `refused` ("The relay refused the connection, or this device was revoked"). The `revoked` state (E_REVOKED frame, or
-HTTP 401/403) is covered by node tests and is what a connection that is still up would show.
+Before round 1 revoking the paired device did **not** deliver `ERROR(0, E_REVOKED)`: `Server.RevokeDevice` closed the Noise
+session first (nothing could be sealed), `NoiseHandler.RevokeDevice` used `conn.Close()` (no frame), and the Worker closed the
+socket with 1000. The browser saw a closed socket, then three refused dials (1006), and ended as `failed` / `refused`.
+After the fix the order is: revoke in the allowlist and the store (new IK refused at once), `conn.Revoke()` on every mux of the
+device (ERROR(0, E_REVOKED) sealed and sent), wait for the mux to end (at most 2 s), then close the sessions and the relay
+connection. The browser test now reaches `revoked` and opens no further socket. See "Review findings and fixes".
 
 ## NOT verified, and limits
 
@@ -147,3 +149,37 @@ HTTP 401/403) is covered by node tests and is what a connection that is still up
 * The page's HTTP stream, once closed by the switch, frees its server slot at the next failed write (up to the 20 s keepalive,
   existing behaviour), so `worldStreams()` is not a clean count while both sources were used; the test counts the bridge's pumps.
 * `npm audit` was not run; no new dependency was added.
+
+## Review findings and fixes (round 1)
+
+AI-assisted review, **not an independent cryptographic audit**. agy neon (Gemini 4 Neon High) reviewed W3 by reading; a verifier
+confirmed each finding with a failing test and ran a differential test of the SSE parser against the real `EventSource` of
+headless Chrome 159 (55 of 60 streams identical; the 5 differences were the four size caps, by design, and a double BOM).
+Severities are the verifier's, after downgrade. The proof tests were copied in, seen RED, then the fixes were made. Tests are
+`web/relay/test/review-w3.test.mjs` (node), `internal/relayclient/review_w3_test.go` (Go), `relay/test/w3-fifo.test.ts`
+(Worker), `internal/relayclient/browser_sse_diff_test.go` (Chrome).
+
+| Finding (severity) | Fix | Test |
+|---|---|---|
+| M1 (Medium, server gap, access control stayed fail-closed): a revoked device never got ERROR(0, E_REVOKED) | `Server.RevokeDeviceDeferred` revokes (allowlist, pending pairing, store) at once and returns `finish()` that closes the sessions; `NoiseHandler.RevokeDevice` revokes, calls `conn.Revoke()` on each mux of the device, waits for `Done()` at most 2 s, then `finish()`, closes the sessions and `CloseConn`. The 2 s only delays the teardown of a session that is already ending; the refusal of a new IK does not wait. The Worker already relays frames FIFO before a close or deny (test added, no Worker change needed). The client also treats WebSocket close 1008 (the Worker's deny) as revoked | `TestW3RevokeDeliversEREVOKEDToTheDevice` (Go, was red), `TestSSEDeviceRevokeEndsTheStream` (now asserts `CodeRevoked`), `R1` (close 1008), `relay/test/w3-fifo.test.ts` (2), browser `TestRelayEventsInBrowser` step 8 expects `revoked` (was `failed`/`refused`) |
+| H2 (Medium): one chunk over the queue bound wedged the stream until `gave_up`; events queued before revoke were delivered after | queue, bytes, credit owed and the drain timer reset in `attempt()` and cleared in `terminal()` and `stop()` | `A-H2` (was red: six reconnects all overflowed), `A-H2b` |
+| M2.3 (Medium): `pair({replace:true})` while a stream ran lost the SAS screen to a reconnect | `pair()` stops the stream before dropping the connection; `rearm()` after a successful pairing | `A-M2.3` |
+| M2.1 (Low): revoked was not sticky (a tab coming back redialled three times) | `start()` is a no-op while revoked; only a new pairing (`rearm`) or `forget` clears it | `R3` |
+| M2.2 (Low): a one-shot GET answered 403 left the stream reconnecting and flipped the client state back | `markRevoked()` on the stream before the connection is dropped | `A-M2.2` |
+| M3 (Low): `forget()`/`close()` during `connect()` left `connecting` and could dial with a forgotten key | `my !== gen` is checked after every await in `doConnect` | `A-M3` |
+| M4 (Low): DATA before HEADERS (or a second HEADERS) reached the page | per-stream head flag; the stream is cancelled and reported `bad_response` | `A-M4` |
+| H1 (downgraded to Low): bytes parsed but not credited, or sent with DATA+END, leaked connection window | the unconsumed credit and the failing chunk are credited on cancel, end and error (connection level once the stream is over); a GET's DATA+END payload is credited at the connection | `R2`, `R4` (`R5` was already clean) |
+| L1 (Low): a second BOM was stripped; Chrome keeps it | `TextDecoder` with `ignoreBOM: true`, the first BOM is stripped by hand | `double-bom`, `double-bom-split`, `triple-bom` in the Chrome differential test |
+| L2b (Low): the 1013 floor was exactly 5000 ms | the floor is 5 s plus up to 50 percent jitter | `A-L2b` |
+| L5 (Low): `showLogin()` kept the relay client of the previous user | `showLogin()` calls `resetRelayTest()` | `TestRelayEventSourceIsBehindTheSwitch` (extended) |
+| L4 (Low): the events row was hidden while the client was `failed` | the row is shown there too | browser screenshots (checked by eye at 360, 768, 1280) |
+| L2 first half (rejected): a dial-time 1013 | a browser reports every close before open as 1006; 1013 only arrives after open | none |
+| L3 (Info): `retry:` with 10 digits or `0` | not changed (the server sends neither) | none |
+
+The Chrome differential test (`TestSSEMatchesChromeEventSource`, 62 streams) is part of the browser suite: every stream
+matches `EventSource` except our four size caps.
+
+Still unverified after this round: a real Worker; Safari, Firefox and a phone; a long soak (the 2 s revoke grace was only
+exercised with a device that reads; a device that never reads was not run against the real Worker); `retry:` cannot be
+compared with `EventSource` (not observable through its API); the JavaScript has had one AI-assisted review and no independent
+audit; ADR 0004 condition 4 is open.

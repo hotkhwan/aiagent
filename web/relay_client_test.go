@@ -158,4 +158,7 @@ func TestRelayEventSourceIsBehindTheSwitch(t *testing.T) {
 	if i := strings.Index(app, "function signOut ()"); i < 0 || !strings.Contains(app[i:i+300], "stopEvents()") {
 		t.Error("signOut must stop every stream first")
 	}
+	if i := strings.Index(app, "function showLogin ("); i < 0 || !strings.Contains(app[i:i+200], "resetRelayTest()") {
+		t.Error("showLogin must drop the relay client (a login screen means no signed-in user)")
+	}
 }

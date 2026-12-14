@@ -39,7 +39,7 @@ request keep working, the stalled stream ends with CANCEL), mutation check: no q
 | service ends the stream (30 min max age, token gone, a newer stream of the token took the slot) | END_STREAM, clean EOF | already ended | `TestSSEStreamDeliversEventsAsTheyArriveThenEnd` |
 | service's stream fails | stream ERROR `E_INTERNAL` (no text from the service) | closed | `TestSSEUpstreamFailureIsInternalError` |
 | device sends CANCEL | - | closed at once (under 1 s, not at the next keepalive); the slot returns when the handler returns | `TestSSEStreamCancel` (40 rounds, five times the slot count), `TestSSEParityWithHTTPOverRealWorld` (counts the world's writers) |
-| device revoked | session ends (E_REVOKED / relay close), never a clean END | closed | `TestSSEDeviceRevokeEndsTheStream`, `TestSSEOverRealWorker` |
+| device revoked | the device first gets `ERROR(0, E_REVOKED)`, then the session ends (W3 review round 1: before it the frame was never sent, only a relay close), never a clean END | closed | `TestSSEDeviceRevokeEndsTheStream` (asserts E_REVOKED), `TestW3RevokeDeliversEREVOKEDToTheDevice`, `TestSSEOverRealWorker` |
 | session closed by either side | read error, not EOF | closed | `TestSSESessionCloseEndsTheStreams` |
 | device reads too slowly | CANCEL from the server | closed | `TestSlowSSEReaderStallsOnlyItsStream` |
 | no event and no keepalive for the idle timeout (5 min) | stream ERROR `E_TIMEOUT` | closed | `TestSSEKeepaliveHoldsTheStreamOpenPastTheIdleTimeout` |
@@ -183,3 +183,13 @@ frame layout. Lifetime limits, PING timing and back-pressure are behaviour, not 
 - One unexplained failure of `go test -race ./internal/relayclient` during development, under parallel package
   load (output lost); it did not come back in 4 single runs, 3 parallel runs and a stress run (5 x `-cpu 1,4`
   under load).
+
+## Revoke delivery (W3 review round 1)
+
+`NoiseHandler.RevokeDevice` now revokes first (`Server.RevokeDeviceDeferred`: allowlist, pending pairing and store change at
+once, so a new IK of the device is refused from that moment), then calls `relaymux.Conn.Revoke()` on every mux of the device,
+which seals `ERROR(0, E_REVOKED)` and ends the session, waits for the mux to finish (at most 2 s, `revokeNotifyGrace`), and only
+then closes the Noise sessions and the relay connection (`CloseConn`). A device that does not read, or a failed delivery, delays
+only the teardown of its own session by that bound; it never delays or skips the revoke. The Worker relays server frames in
+order, so the frame reaches the device before the relay's close or deny 1008 (`relay/test/w3-fifo.test.ts`). A web client
+treats E_REVOKED, close 1008 and HTTP 401/403 as revoked.

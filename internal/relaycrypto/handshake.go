@@ -476,6 +476,17 @@ func (s *Server) Revoke(deviceHash string) bool {
 // pending for the relay. A non-nil error means the file could not be written; the revoke still
 // holds in memory and the caller must retry or report it. It is safe to call twice.
 func (s *Server) RevokeDevice(deviceHash string) (bool, error) {
+	known, finish, err := s.RevokeDeviceDeferred(deviceHash)
+	finish()
+	return known, err
+}
+
+// RevokeDeviceDeferred is RevokeDevice with the closing of the live Noise sessions held back: the allowlist entry,
+// the pending pairing and the store are changed at once (the device is refused from this call on, so a new IK of it
+// fails), and finish() closes what was live. Between the two a caller can still seal one last frame on a live
+// session, for example the mux ERROR(0, E_REVOKED) that tells the device why it is being cut off (review W3).
+// finish must always be called; it is safe to call twice.
+func (s *Server) RevokeDeviceDeferred(deviceHash string) (known bool, finish func(), err error) {
 	s.mu.Lock()
 	_, allowed := s.allow[deviceHash]
 	p := s.pending[deviceHash]
@@ -493,13 +504,15 @@ func (s *Server) RevokeDevice(deviceHash string) (bool, error) {
 		storeKnew, storeErr = s.store.Revoke(deviceHash)
 	}
 	s.mu.Unlock()
-	if p != nil {
-		p.session.Close()
+	finish = func() {
+		if p != nil {
+			p.session.Close()
+		}
+		for _, sess := range live {
+			sess.Close()
+		}
 	}
-	for _, sess := range live {
-		sess.Close()
-	}
-	return allowed || p != nil || storeKnew, storeErr
+	return allowed || p != nil || storeKnew, finish, storeErr
 }
 
 // --- device ---------------------------------------------------------------

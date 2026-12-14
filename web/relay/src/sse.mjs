@@ -23,7 +23,8 @@ export const SSE_LIMITS = Object.freeze({ maxLine: 16 * 1024, maxEventData: 32 *
 
 export function createSSEParser({ onEvent, onRetry = () => {}, onComment = () => {}, limits = {} } = {}) {
   const lim = { ...SSE_LIMITS, ...limits };
-  const dec = new TextDecoder('utf-8', { fatal: false });
+  // ignoreBOM keeps every BOM in the text: the first one is stripped below, a second one stays, as in EventSource
+  const dec = new TextDecoder('utf-8', { fatal: false, ignoreBOM: true });
   let partial = ''; // the current line so far (no terminator yet)
   let skipLF = false; // the previous chunk ended with CR: a leading LF belongs to it
   let atStart = true;

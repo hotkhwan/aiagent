@@ -6946,6 +6946,7 @@ async function doRunStatus (run, action) {
 function showLogin (msg) {
   clearTimeout(st.timer)
   stopEvents()
+  resetRelayTest() // a login screen means no signed-in user: the relay client and its token go too (sign-out, a refused token)
   const d = $('login')
   $('loginErr').textContent = msg || ''
   const petals = $('loginPetals')
