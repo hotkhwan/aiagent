@@ -106,12 +106,20 @@ func TestFlagOnDialsRelayAndHooksRevoke(t *testing.T) {
 // pairing at all (A3).
 func TestWirePairingJoinsWorldAndRelayOnlyWithTheFlag(t *testing.T) {
 	url, _ := relaySpy(t)
-	dir := t.TempDir()
+	// Not t.TempDir(): the relay client and the state watcher write into dir
+	// until their goroutines see the cancel, which can be after the test
+	// function returns, and TempDir's cleanup then fails on a non-empty
+	// directory. Removal here is best effort (seen once in a full run, 2026-12-14).
+	dir, err := os.MkdirTemp("", "wirepairing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { time.Sleep(200 * time.Millisecond); _ = os.RemoveAll(dir) })
 	store := world.NewStore(dir)
 	svc := world.NewService(store, nil, nil)
 	app := fiber.New()
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	t.Cleanup(cancel)
 
 	rtOff, err := startRelay(ctx, app, store, false, relayclient.Options{StateDir: dir})
 	if err != nil {
