@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/marketing/readme-hero.png" alt="AI Agent World: real Claude Code and Codex sessions shown as characters working in a pastel village" width="100%">
+  <img src="docs/assets/marketing/readme-hero.png" alt="AI Agent World: real Claude Code and Codex sessions shown as characters working in a pastel village. By joinanny, official wordmark with the cat ear on the pink n" width="100%">
 </p>
 
 # AI Agent World
