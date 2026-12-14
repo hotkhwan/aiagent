@@ -9,6 +9,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/hotkhwan/aiagent/internal/relaycrypto"
 	"github.com/hotkhwan/aiagent/internal/relaymux"
@@ -290,16 +291,19 @@ func (h *NoiseHandler) handshake(k connRef, msg1 []byte) ([]byte, error) {
 // next IK of that device is refused by the server whatever the relay's allow list says. It reports whether
 // the device was known; the error, if any, is from persisting (the revoke still holds in memory).
 func (h *NoiseHandler) RevokeDevice(deviceHash string) (bool, error) {
-	known, err := h.Server.RevokeDevice(deviceHash)
+	// 1. The revoke itself, at once and in full: the allowlist and the store change now, so no new IK of this
+	// device is accepted from here on. Only the closing of the live Noise sessions is held back (step 3).
+	known, finishRevoke, err := h.Server.RevokeDeviceDeferred(deviceHash)
 	var ended []connRef
 	var muxes []*muxState
+	var sessions []*relaycrypto.Session
 	h.mu.Lock()
 	for k, sess := range h.conns {
 		if sess.DeviceHash() == deviceHash {
 			ended = append(ended, k)
+			sessions = append(sessions, sess)
 			delete(h.conns, k)
 			h.markClosedLocked(k)
-			sess.Close()
 			if ms := h.muxes[k]; ms != nil {
 				muxes = append(muxes, ms)
 				delete(h.muxes, k)
@@ -308,6 +312,24 @@ func (h *NoiseHandler) RevokeDevice(deviceHash string) (bool, error) {
 		}
 	}
 	h.mu.Unlock()
+	// 2. Tell each live device why, while its Noise session can still seal the frame: mux ERROR(0, E_REVOKED),
+	// then the mux ends. Bounded: a device that does not read cannot hold the revoke up for more than the grace.
+	for _, ms := range muxes {
+		ms.conn.Revoke()
+	}
+	deadline := time.NewTimer(revokeNotifyGrace)
+	for _, ms := range muxes {
+		select {
+		case <-ms.conn.Done():
+		case <-deadline.C:
+		}
+	}
+	deadline.Stop()
+	// 3. Whatever is still open goes now, here and at the relay.
+	finishRevoke()
+	for _, sess := range sessions {
+		sess.Close()
+	}
 	for _, ms := range muxes {
 		ms.conn.Close()
 	}
@@ -318,6 +340,10 @@ func (h *NoiseHandler) RevokeDevice(deviceHash string) (bool, error) {
 	}
 	return known, err
 }
+
+// revokeNotifyGrace bounds how long a revoke waits for a device's mux to send its E_REVOKED and close. The revoke
+// itself (allowlist, store) was already done before the wait, so it can only delay the teardown, never the refusal.
+const revokeNotifyGrace = 2 * time.Second
 
 // Closed implements ConnCloser for callers that know no generation: it ends
 // every connection with that id, whatever its generation (the old id-only

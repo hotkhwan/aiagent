@@ -33,12 +33,14 @@ export function openChannel(origin, serverId, deviceHash, WS = globalThis.WebSoc
     const queue = [];
     const waiters = [];
     let closed = false;
+    let code = 0; // the WebSocket close code the peer sent (1013: the relay's budget), 0 if none
+    const closedErr = () => Object.assign(new RelayError('closed', 'relay: connection closed'), code ? { wsCode: code } : {});
     const fail = () => {
       closed = true;
       while (waiters.length) {
         const w = waiters.shift();
         clearTimeout(w.timer);
-        w.rej(new RelayError('closed', 'relay: connection closed'));
+        w.rej(closedErr());
       }
     };
     ws.onmessage = (ev) => {
@@ -49,9 +51,10 @@ export function openChannel(origin, serverId, deviceHash, WS = globalThis.WebSoc
       queue.push(b);
       if (queue.length > MAX_QUEUE) { fail(); try { ws.close(); } catch {} } // a peer that floods us is cut off
     };
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
+      code = Number.isInteger(ev?.code) ? ev.code : 0;
       fail();
-      done(rej, new RelayError('connect', 'relay: the relay refused or dropped the connection'));
+      done(rej, Object.assign(new RelayError('connect', 'relay: the relay refused or dropped the connection'), code ? { wsCode: code } : {}));
     };
     ws.onerror = () => {};
     ws.onopen = () => {
@@ -63,14 +66,14 @@ export function openChannel(origin, serverId, deviceHash, WS = globalThis.WebSoc
       }
       done(res, {
         send: (b) => {
-          if (closed) throw new RelayError('closed', 'relay: connection closed');
+          if (closed) throw closedErr();
           ws.send(b);
         },
         recv: (ms = 15000) =>
           queue.length
             ? Promise.resolve(queue.shift())
             : closed
-              ? Promise.reject(new RelayError('closed', 'relay: connection closed'))
+              ? Promise.reject(closedErr())
               : new Promise((r, j) => {
                   const w = { res: r, rej: j, timer: setTimeout(() => { const at = waiters.indexOf(w); if (at >= 0) waiters.splice(at, 1); j(new RelayError('timeout', 'relay: no answer')); }, ms) };
                   waiters.push(w);

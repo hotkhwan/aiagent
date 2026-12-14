@@ -405,20 +405,53 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) stopE
 // never retries a spent ticket, and the poll above runs at its normal pace
 // until a fresh ticket reconnects.
 const safetyMs = 60000
-function streamUp () { return !!st.ev && st.ev.up && !!st.ev.es && st.ev.es.readyState === EventSource.OPEN }
+function streamUp () { return !!st.ev && st.ev.up && (st.ev.relay ? true : !!st.ev.es && st.ev.es.readyState === EventSource.OPEN) }
 function ensureEvents () {
-  if (!st.token || document.hidden || typeof EventSource === 'undefined') return
+  // Relay (test) switch on: the same events come over the relay when this browser is paired (V6 slice W3)
+  const viaRelay = relayTestOn() && !st.as
+  if (!st.token || document.hidden || (!viaRelay && typeof EventSource === 'undefined')) return
   if (st.ev && st.ev.token === st.token && st.ev.as === st.as) return
   stopEvents()
-  const ev = { token: st.token, as: st.as, up: false, fails: 0, ctl: null, es: null }
+  const ev = { token: st.token, as: st.as, up: false, fails: 0, ctl: null, es: null, relay: null }
   st.ev = ev
-  runEvents(ev)
+  if (viaRelay) runRelayEvents(ev)
+  else runEvents(ev)
 }
+// runRelayEvents: GET /events over the end-to-end encrypted relay, handed to the same onEvent as EventSource.
+// The relay client reconnects by itself (backoff, fresh handshake); here a stream that is not streaming only
+// means the poll runs at its normal pace. Not paired, an unsupported browser or another tab holding the stream:
+// the HTTP stream below, unchanged.
+async function runRelayEvents (ev) {
+  let r = null
+  try {
+    await loadRelayTest()
+    if (st.ev !== ev) return
+    r = await window.AiagentRelayUI.attachEvents(relayIdentity(), {
+      onEvent: e => { if (st.ev === ev) onEvent(ev, e.name, e.data) },
+      onStatus: s => relayEventsStatus(ev, s)
+    })
+  } catch (e) { r = null }
+  if (st.ev !== ev) { if (r) r.stop(); return }
+  if (!r) { runEvents(ev); return }
+  ev.relay = r
+}
+function relayEventsStatus (ev, s) {
+  if (st.ev !== ev || s.state === 'streaming' || s.state === 'opening') return
+  // down (reconnecting, revoked, failed, off): poll at the normal pace again; the relay client decides about retries
+  const wasUp = ev.up
+  ev.up = false
+  ev.fails = Math.max(1, ev.fails)
+  if (wasUp) { clearTimeout(st.timer); st.timer = setTimeout(poll, pollMs) }
+  renderConn()
+}
+// the pairing appeared or went away (panel): pick the event source again
+document.addEventListener('aiagent-relay-changed', () => { if (st.token && st.ev && !document.hidden) { stopEvents(); ensureEvents() } })
 function stopEvents () {
   clearTimeout(st.evRetry)
   for (const k in soonTimers) { clearTimeout(soonTimers[k]); delete soonTimers[k] }
   if (st.ev && st.ev.ctl) st.ev.ctl.abort()
   if (st.ev && st.ev.es) st.ev.es.close()
+  if (st.ev && st.ev.relay) st.ev.relay.stop() // CANCEL to the server, the tab's stream lock released, timers cleared
   st.ev = null
 }
 async function runEvents (ev) {
@@ -4881,9 +4914,11 @@ $('accLogout').addEventListener('click', async () => {
 // Sign this tab out: forget the token here (both storages) and show the login.
 // The token itself stays valid; revoking it is done on the tokens page.
 function signOut () {
+  stopEvents() // every stream, the relay one included (CANCEL, lock, timers), before the relay client is reset
   resetRelayTest() // the Relay (test) client, its connection and its in-memory state belong to the signed-in user
   st.token = ''
   st.me = null
+  st.meFor = '' // signing in again with the same token must load /me again (it was left set, so st.me stayed null)
   st.snap = null
   st.tasks = undefined; st.pm = undefined; st.policy = undefined; st.revAt = 0; st.taskDetailFor = ''
   safeSet(tokenKey, '')
@@ -6116,6 +6151,7 @@ function relayTestOn () { try { return localStorage.getItem(relayTestKey()) === 
 function setRelayTest (on) {
   try { if (on) localStorage.setItem(relayTestKey(), '1'); else localStorage.removeItem(relayTestKey()) } catch (e) { /* private mode: the switch stays off */ }
   if (!on) resetRelayTest()
+  else if (st.token && st.ev && !st.ev.relay) { stopEvents(); ensureEvents() } // paired: the page moves to the relay stream
 }
 let relayTestLoading = null
 function loadRelayTest () {
@@ -6139,6 +6175,8 @@ function openRelayTest (fragment) {
 // Closes the client's connection, drops its in-memory state and its panel (sign-out, another user, switch off).
 function resetRelayTest () {
   if (window.AiagentRelayUI) window.AiagentRelayUI.reset()
+  // the page was fed by the relay stream: take the normal one again (sign-out has no token and stays quiet)
+  if (st.ev && st.ev.relay) { stopEvents(); ensureEvents() }
 }
 // A pairing link opened in this browser starts the panel when the switch is on, with the link ONLY as something
 // to confirm (the panel shows the server id and relay host and waits for a click). Off: the link is dropped.
@@ -6908,6 +6946,7 @@ async function doRunStatus (run, action) {
 function showLogin (msg) {
   clearTimeout(st.timer)
   stopEvents()
+  resetRelayTest() // a login screen means no signed-in user: the relay client and its token go too (sign-out, a refused token)
   const d = $('login')
   $('loginErr').textContent = msg || ''
   const petals = $('loginPetals')

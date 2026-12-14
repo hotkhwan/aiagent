@@ -530,4 +530,13 @@ func TestSSEDeviceRevokeEndsTheStream(t *testing.T) {
 	if err == nil || strings.Contains(string(rest), "snapshot") {
 		t.Fatalf("after revoke: %q %v", rest, err)
 	}
+	// the device is told why (ERROR(0, E_REVOKED)), not just cut off (review W3)
+	select {
+	case <-r.client.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the device session did not end")
+	}
+	if code, ok := relaymux.CodeOf(r.client.Err()); !ok || code != relaymux.CodeRevoked {
+		t.Fatalf("a revoked device must see E_REVOKED, got %v", r.client.Err())
+	}
 }
