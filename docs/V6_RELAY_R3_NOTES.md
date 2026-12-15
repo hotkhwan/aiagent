@@ -130,3 +130,17 @@ Command: `TestCostLive` with `AIAGENT_RELAY_COST_MINUTES=60` (poll, SSE, idle; 6
 - Request cost is negligible in every phase. The "1 request" of the SSE phase is one HTTP stream over the mux; the billed unit is the WebSocket message (20:1), about 800 to 940 DO requests a day.
 - The idle phase measured the product's own 5-minute idle close plus re-dials, not a connection left open; do not read it as the cost of an open idle connection.
 - **Still not measured:** Durable Object duration (GB-s) and whether the object hibernates between keepalives on the live Worker. That needs the Cloudflare dashboard (owner account), and a phone for the app side. The duration upper bound stays $4.05 per server per month at list before the 400,000 GB-s included pool.
+
+## Measured on Cloudflare (GraphQL Analytics, same run, 2026-12-15)
+
+Read from `durableObjectsPeriodicGroups` and `durableObjectsInvocationsAdaptiveGroups` for the account that owns `aiagent-relay-v0` (one Durable Object namespace, one server, one device, the harness above). One sample, no real phone.
+
+| phase (UTC) | DO duration GB-s (whole hour) | active time | billed-metric requests (WS messages, billed 20:1) |
+|---|---|---|---|
+| poll 06:25 to 07:25 | 0.157 | 1.2 s | 3661 |
+| SSE 07:25 to 08:25 | 0.058 | 0.46 s | 659 |
+| idle 08:25 to 09:25 | 0.058 | 0.45 s | 57 |
+
+- The room hibernates: even the 4-second poll phase shows 1.2 s of active time in an hour, against 460.8 GB-s if it never slept. Duration at list price is below $0.002 per server per month in every phase (poll: 0.157 GB-s x 24 x 30 = 113 GB-s).
+- The request count matches the harness projection: 3661 messages an hour is 87.9k a day, 4.4k billed after 20:1.
+- Not covered: the invoice (the Billing page is the authority; this is the analytics API), heavier real traffic (an agent streaming output, file frames), several devices, real phones.
