@@ -5,6 +5,7 @@ GitHub Releases retains binary archives for only the **5 most recent versions** 
 
 ## Unreleased
 
+- test(relay): the V6 interop matrix (slice X1, partial): `scripts/relay-interop.sh` starts `wrangler dev --local` and `aiagent serve --relay-noise` once, then runs a Go device (`TestInteropLiveGoClient`) and the shipped web client under Node against that stack and prints a client x scenario matrix (pair, SAS confirm, IK reconnect, /me, /snapshot, /events, revoke); any red cell exits non-zero. CI job `relay-interop` runs the Go and Node rows. The Dart row runs only by hand (`AIAGENT_MOBILE_DIR`, Flutter) and shows SKIPPED, not green, when absent. Test payloads only; no product change (docs/V6_RELAY_X1_NOTES.md).
 - test(relay): CI (job `relay-e2e`) now runs every real-Worker test with `AIAGENT_REQUIRE_WRANGLER=1` (`-run 'RealWorker|E2E'`: pairing, SSE, revoke, bridge and the Noise snapshot; they fail instead of skip without wrangler), and `TestCIRequiresWrangler` checks the pattern against the test files; the Worker's flood tests wait on conditions with bounds that hold under CPU load (no product change).
 
 ## v1.32.29 (2026-12-15)
