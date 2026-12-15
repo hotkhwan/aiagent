@@ -116,3 +116,17 @@ on the same Worker add to the same account totals; run it when nothing else uses
   several devices per server, pairing traffic.
 - A full hour: the short run has only 2 minutes per phase; the 5 min idle close and any Cloudflare-side eviction or
   close code appear only in the long run.
+
+## Result of the 3-hour run (2026-12-15, preview Worker, client-side counts)
+
+Command: `TestCostLive` with `AIAGENT_RELAY_COST_MINUTES=60` (poll, SSE, idle; 60 minutes each). PASS, 10807 s. These are the harness's own counts, **not** Cloudflare dashboard numbers.
+
+| phase | harness requests | reconnects | projected billed DO requests/day | projected USD/month (excl. duration) |
+|---|---|---|---|---|
+| poll every 4 s | 900 | 0 | 4408 to 4552 | 0.020 |
+| SSE, 20 s keepalive | 1 (one stream) | 0 | 794 to 938 | 0.004 |
+| idle (server closes an idle connection after 5 min, harness re-dials) | 176 | 11 | 308 to 663 | 0.004 to 0.005 |
+
+- Request cost is negligible in every phase. The "1 request" of the SSE phase is one HTTP stream over the mux; the billed unit is the WebSocket message (20:1), about 800 to 940 DO requests a day.
+- The idle phase measured the product's own 5-minute idle close plus re-dials, not a connection left open; do not read it as the cost of an open idle connection.
+- **Still not measured:** Durable Object duration (GB-s) and whether the object hibernates between keepalives on the live Worker. That needs the Cloudflare dashboard (owner account), and a phone for the app side. The duration upper bound stays $4.05 per server per month at list before the 400,000 GB-s included pool.
