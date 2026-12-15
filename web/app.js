@@ -4789,7 +4789,7 @@ async function openReview (id) {
     if (typeof e.data.aiagentReviewFull === 'boolean') { $('reviewFrame').classList.toggle('rvFull', e.data.aiagentReviewFull); return }
     if (e.data.aiagentReview !== true) return
     // the framed page cannot read the page language: hand it the bar's words
-    e.source.postMessage({ aiagentReviewLabels: { ok: tr('ผ่าน'), fix: tr('ต้องแก้ไข'), placeholder: tr('ต้องแก้อะไร (บังคับเมื่อเลือกต้องแก้ไข)'), here: tr('ตรงนี้') } }, '*')
+    e.source.postMessage({ aiagentReviewLabels: { ok: tr('ผ่าน'), fix: tr('ต้องแก้ไข'), placeholder: tr('ต้องแก้อะไร (บังคับเมื่อเลือกต้องแก้ไข)'), here: tr('ตรงนี้'), grip: tr('ลากมุมขวาล่างของช่องเพื่อขยาย') } }, '*')
     items = e.data.items || []
     // A freshly loaded page reports every item unjudged (its buttons cannot
     // unjudge one): hand it the draft instead of saving over the draft.

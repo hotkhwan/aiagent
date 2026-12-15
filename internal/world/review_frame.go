@@ -44,10 +44,12 @@ const reviewFrameScript = `(function () {
   }
   // The words of the bar: Thai until the parent, which knows the page
   // language, sends its own (aiagentReviewLabels). Only strings are taken.
-  var words = { ok: 'ผ่าน', fix: 'ต้องแก้ไข', placeholder: 'ต้องแก้อะไร (บังคับเมื่อเลือกต้องแก้ไข)', here: '\ud83d\udccd ตรงนี้' };
+  var NOTE_MAX = 4000;
+  var words = { ok: 'ผ่าน', fix: 'ต้องแก้ไข', placeholder: 'ต้องแก้อะไร (บังคับเมื่อเลือกต้องแก้ไข)', here: '\ud83d\udccd ตรงนี้', grip: 'ลากมุมขวาล่างของช่องเพื่อขยาย' };
   function setWords(l) {
     ['ok', 'fix', 'placeholder'].forEach(function (k) { if (typeof l[k] === 'string' && l[k]) words[k] = l[k].slice(0, 80); });
     if (typeof l.here === 'string' && l.here) words.here = '\ud83d\udccd ' + l.here.slice(0, 40);
+    if (typeof l.grip === 'string' && l.grip) { words.grip = l.grip.slice(0, 60); state.forEach(function (s) { if (s.gripEl) s.gripEl.textContent = '\u21f2 ' + words.grip; }); }
     state.forEach(function (s) { s.ok.textContent = words.ok; s.fix.textContent = words.fix; s.area.placeholder = words.placeholder; });
   }
   state.forEach(function (s, idx) {
@@ -57,8 +59,32 @@ const reviewFrameScript = `(function () {
     var fix = button(words.fix, 'fix');
     var area = document.createElement('textarea');
     area.rows = 2;
+    area.maxLength = NOTE_MAX;
     area.placeholder = words.placeholder;
-    area.setAttribute('style', 'display:none;flex:1 1 100%;min-height:52px;border-radius:10px;border:1px solid #E2C9A0;padding:8px;font:inherit;color:inherit;background:#fff');
+    area.setAttribute('style', 'display:none;flex:1 1 100%;min-height:52px;resize:vertical;border-radius:10px;border:1px solid #E2C9A0;padding:8px;font:inherit;color:inherit;background:#fff');
+    // under the box: a visible hint that it can be resized, and "n/4000"
+    // (characters, the same limit the server applies; an emoji counts as one)
+    var foot = document.createElement('div');
+    foot.setAttribute('style', 'display:none;flex:1 1 100%;justify-content:space-between;align-items:center;gap:10px;font:600 13px/1.3 system-ui,sans-serif;color:#513622');
+    var grip = document.createElement('span');
+    grip.setAttribute('data-note-grip', '1');
+    grip.setAttribute('style', 'padding:2px 10px;border-radius:999px;background:#513622;color:#FFF4DC');
+    grip.textContent = '\u21f2 ' + words.grip;
+    var count = document.createElement('span');
+    count.setAttribute('data-note-count', '1');
+    count.setAttribute('style', 'margin-left:auto;font-variant-numeric:tabular-nums');
+    count.textContent = '0/' + NOTE_MAX;
+    foot.appendChild(grip);
+    foot.appendChild(count);
+    function recount() {
+      var n = Array.from(area.value || '').length;
+      count.textContent = n + '/' + NOTE_MAX;
+      var near = n >= NOTE_MAX * 0.9;
+      count.setAttribute('data-near', near ? '1' : '0');
+      count.style.color = near ? '#A12A00' : '#513622';
+    }
+    s.recount = recount;
+    s.gripEl = grip;
     // an unchosen button has no inline outline at all: WebKit reads 'none'
     // back as "medium", and pages that look at the outline saw it chosen.
     // aria-pressed and data-verdict say the same in every browser.
@@ -70,6 +96,7 @@ const reviewFrameScript = `(function () {
       fix.setAttribute('aria-pressed', String(s.verdict === 'revise'));
       bar.setAttribute('data-verdict', s.verdict);
       area.style.display = s.verdict === 'revise' ? 'block' : 'none';
+      foot.style.display = s.verdict === 'revise' ? 'flex' : 'none';
     }
     paint();
     s.paint = paint;
@@ -78,10 +105,11 @@ const reviewFrameScript = `(function () {
     s.fix = fix;
     ok.addEventListener('click', function () { s.verdict = s.verdict === 'approve' ? '' : 'approve'; paint(); report(idx); });
     fix.addEventListener('click', function () { s.verdict = s.verdict === 'revise' ? '' : 'revise'; paint(); report(idx); if (s.verdict === 'revise') area.focus(); });
-    area.addEventListener('input', function () { s.note = area.value; report(); });
+    area.addEventListener('input', function () { s.note = area.value; recount(); report(); });
     bar.appendChild(ok);
     bar.appendChild(fix);
     bar.appendChild(area);
+    bar.appendChild(foot);
     s.bar = bar;
     if (marked.length) s.el.insertBefore(bar, s.el.firstChild);
     else s.el.parentNode.insertBefore(bar, s.el.nextSibling);
@@ -148,6 +176,7 @@ const reviewFrameScript = `(function () {
       s.verdict = d.verdict === 'approve' || d.verdict === 'revise' ? d.verdict : '';
       s.note = typeof d.note === 'string' ? d.note : '';
       s.area.value = s.note;
+      s.recount();
       s.paint();
     });
     report();

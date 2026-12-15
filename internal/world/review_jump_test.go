@@ -75,8 +75,8 @@ func TestReviewFrameJumpMarksTheSectionForAMoment(t *testing.T) {
 	if got.Outline[0] == "" || got.Outline[1] != "" {
 		t.Fatalf("outlines = %q, want only section 0 outlined", got.Outline)
 	}
-	if got.Marks[0] != 4 || got.Marks[1] != 3 {
-		t.Fatalf("bar children = %v, want a marker added to bar 0 only (2 buttons + note + marker)", got.Marks)
+	if got.Marks[0] != 5 || got.Marks[1] != 4 {
+		t.Fatalf("bar children = %v, want a marker added to bar 0 only (2 buttons + note + counter line + marker)", got.Marks)
 	}
 	after := jumpRun(t, `deliver(parentWin, { aiagentReviewJump: 0 }); timers.forEach(function (f) { f() })`)
 	if after.Outline[0] != "" {

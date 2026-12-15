@@ -116,3 +116,66 @@ func TestReviewFrameTextIsReadableInBrowser(t *testing.T) {
 		})
 	}
 }
+
+// TestReviewFrameNoteBoxInBrowser: choosing "needs changes" opens a note box
+// with a visible resize hint and an "n/4000" counter inside the frame, the
+// counter follows typing, nothing overflows at phone width, and the text on
+// the new line still reads at 4.5:1. Owner, 2026-12-15.
+func TestReviewFrameNoteBoxInBrowser(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", reviewViewCSP)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(withReviewFrame([]byte(contrastPage)))
+	}))
+	defer srv.Close()
+	p := startChrome(t)
+	shots := os.Getenv("CONTRAST_SHOTS")
+	for _, size := range []struct {
+		name string
+		w, h int
+	}{{"w360", 360, 740}, {"w1280", 1280, 800}} {
+		t.Run(size.name, func(t *testing.T) {
+			p.call(t, "Emulation.setDeviceMetricsOverride", map[string]any{"width": size.w, "height": size.h, "deviceScaleFactor": 1, "mobile": size.w < 700})
+			p.call(t, "Page.navigate", map[string]any{"url": srv.URL + "/"})
+			p.waitFor(t, "the verdict bars", "document.readyState === 'complete' && document.querySelectorAll('button.aiagent-verdict').length >= 2")
+			p.eval(t, `(() => { document.querySelectorAll('button.aiagent-verdict')[1].click(); const a = document.querySelector('textarea'); a.value = 'กขค😀'; a.dispatchEvent(new Event('input', {bubbles:true})); return 1 })()`, new(int))
+			time.Sleep(500 * time.Millisecond)
+			var raw string
+			p.eval(t, `(() => { const c = document.querySelector('[data-note-count]'), g = document.querySelector('[data-note-grip]'), a = document.querySelector('textarea');
+			  const r = e => { const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height, vw: innerWidth } };
+			  return JSON.stringify({ count: c.textContent, grip: g.textContent, resize: getComputedStyle(a).resize, max: a.maxLength,
+			    c: r(c), g: r(g), a: r(a), over: document.documentElement.scrollWidth > innerWidth + 1 }) })()`, &raw)
+			var got struct {
+				Count   string                           `json:"count"`
+				Grip    string                           `json:"grip"`
+				Resize  string                           `json:"resize"`
+				Max     int                              `json:"max"`
+				C, G, A struct{ X, Y, W, H, Vw float64 } `json:"c,g,a"`
+				Over    bool                             `json:"over"`
+			}
+			if err := json.Unmarshal([]byte(raw), &got); err != nil {
+				t.Fatalf("%v: %s", err, raw)
+			}
+			if got.Count != "4/4000" || got.Max != 4000 || got.Resize != "vertical" {
+				t.Fatalf("counter %q maxlength %d resize %q, want 4/4000, 4000, vertical", got.Count, got.Max, got.Resize)
+			}
+			if got.Over {
+				t.Errorf("the page scrolls sideways at %d px", size.w)
+			}
+			var bad string
+			p.eval(t, contrastProbeJS, &bad)
+			var pr struct{ Bad []string }
+			_ = json.Unmarshal([]byte(bad), &pr)
+			for _, b := range pr.Bad {
+				t.Errorf("unreadable text: %s", b)
+			}
+			if shots != "" {
+				r := p.call(t, "Page.captureScreenshot", map[string]any{"format": "png", "captureBeyondViewport": true})
+				var s struct{ Data string }
+				_ = json.Unmarshal(r, &s)
+				b, _ := base64.StdEncoding.DecodeString(s.Data)
+				_ = os.WriteFile(filepath.Join(shots, fmt.Sprintf("notebox-%s.png", size.name)), b, 0o644)
+			}
+		})
+	}
+}

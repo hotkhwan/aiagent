@@ -148,3 +148,52 @@ console.log(JSON.stringify({ before: before, other: other, after: words(), kept:
 		t.Errorf("bar after the parent's labels = %q (a non-string must be ignored)", got.After)
 	}
 }
+
+// Owner, 2026-12-15: a note box with no count and an almost invisible resize
+// corner. The box now has a visible "n/4000" counter, the same limit the server
+// applies (characters, not bytes), a maxlength, and a visible grip hint.
+func TestReviewFrameNoteBoxShowsACounterAndAGripHint(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not on PATH")
+	}
+	src := `var TITLES = ["ข้อ A"];` + "\n" + frameDOM + reviewFrameScript + `
+var bar = body.kids[0];
+bar.kids[1].on.click();
+var area = bar.kids[2];
+var out = { max: area.maxLength, resize: /resize:\s*vertical/.test(area.attrs.style || '') };
+function find(n, key) { if (n.attrs && n.attrs[key] !== undefined) return n; for (var i = 0; i < n.kids.length; i++) { var r = find(n.kids[i], key); if (r) return r } return null }
+var c = find(bar, 'data-note-count'), g = find(bar, 'data-note-grip');
+out.before = c && c.textContent; out.grip = g && g.textContent;
+area.value = 'กขค😀'; area.on.input();
+out.after = c && c.textContent;
+area.value = 'ก'.repeat(3600); area.on.input();
+out.near = c && c.attrs['data-near'];
+console.log(JSON.stringify(out))`
+	raw, err := exec.Command("node", "-e", src).CombinedOutput()
+	if err != nil {
+		t.Fatalf("node failed: %v\n%s", err, raw)
+	}
+	var got struct {
+		Max    int    `json:"max"`
+		Resize bool   `json:"resize"`
+		Before string `json:"before"`
+		After  string `json:"after"`
+		Near   string `json:"near"`
+		Grip   string `json:"grip"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(string(raw))), &got); err != nil {
+		t.Fatalf("node output is not JSON: %v\n%s", err, raw)
+	}
+	if got.Max != 4000 || !got.Resize {
+		t.Fatalf("textarea maxLength=%d resize-vertical=%v, want 4000 and true", got.Max, got.Resize)
+	}
+	if got.Before != "0/4000" || got.After != "4/4000" {
+		t.Fatalf("counter before %q after %q, want 0/4000 and 4/4000 (an emoji is one character)", got.Before, got.After)
+	}
+	if got.Near != "1" {
+		t.Fatalf("counter data-near at 3600/4000 = %q, want 1", got.Near)
+	}
+	if !strings.Contains(got.Grip, "⇲") {
+		t.Fatalf("grip hint = %q, want it to show the grip symbol", got.Grip)
+	}
+}

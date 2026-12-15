@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Review is one filed page.
@@ -416,6 +417,9 @@ type ReviewItem struct {
 
 const reviewMaxItems = 50
 
+// reviewNoteMax is the longest note, in characters (not bytes: a Thai letter is three bytes).
+const reviewNoteMax = 4000
+
 // reviewItemTitle is section i's title as the reply and the record show it.
 func reviewItemTitle(title string, i int) string {
 	if title = truncateRunes(Redact(strings.TrimSpace(title)), 200); title == "" {
@@ -435,7 +439,7 @@ func composeItems(r *Review, items []ReviewItem, note string) (string, string, e
 	for i, it := range items {
 		title := reviewItemTitle(it.Title, i)
 		n := strings.TrimSpace(it.Note)
-		if len(n) > 4000 {
+		if utf8.RuneCountInString(n) > reviewNoteMax {
 			return "", "", &APIError{400, "AIAGENT_NOTE_TOO_LONG", "หมายเหตุยาวเกินไป"}
 		}
 		switch it.Verdict {
@@ -473,7 +477,7 @@ func (c *Collector) ComposeReview(id string, items []ReviewItem, note string) (s
 	if err != nil {
 		return "", "", err
 	}
-	if len(strings.TrimSpace(note)) > 4000 {
+	if utf8.RuneCountInString(strings.TrimSpace(note)) > reviewNoteMax {
 		return "", "", &APIError{400, "AIAGENT_NOTE_TOO_LONG", "หมายเหตุยาวเกินไป"}
 	}
 	return composeItems(r, items, note)
@@ -503,7 +507,7 @@ type ReviewDeliver func(ctx context.Context, r *Review, reply string) (ReviewSen
 // per-section verdicts; without, decision is approve or revise.
 func (c *Collector) DecideReview(ctx context.Context, id, decision, note string, items []ReviewItem, deliver ReviewDeliver) (string, *ReviewSent, error) {
 	note = strings.TrimSpace(note)
-	if len(note) > 4000 {
+	if utf8.RuneCountInString(note) > reviewNoteMax {
 		return "", nil, &APIError{400, "AIAGENT_NOTE_TOO_LONG", "หมายเหตุยาวเกินไป"}
 	}
 	// One answer at a time per review: two presses (two tabs, the admin and
