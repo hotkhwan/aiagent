@@ -22,6 +22,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"regexp"
@@ -605,6 +606,13 @@ func review(args []string) {
 			sid = os.Getenv(k)
 		}
 	}
+	if sid == "" {
+		// Antigravity sets no session variable; the web started it in a tmux
+		// session whose name carries the session id.
+		if sid = tmuxManagedSessionID(); sid != "" {
+			runtime = "agyCli"
+		}
+	}
 	home, _ := os.UserHomeDir()
 	cwd, _ := os.Getwd()
 	code := reviewCode(*repo, cwd)
@@ -634,6 +642,22 @@ func review(args []string) {
 	if sid == "" {
 		fmt.Println("note: no session id, so the reply can only be copied (pass --session to let the web send it back)")
 	}
+}
+
+// tmuxManagedSessionID is the id of the web-started session this command runs
+// in, read from the name of its tmux session ("" outside tmux or elsewhere).
+func tmuxManagedSessionID() string {
+	pane := os.Getenv("TMUX_PANE")
+	if os.Getenv("TMUX") == "" || pane == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "tmux", "display-message", "-p", "-t", pane, "#{session_name}").Output()
+	if err != nil {
+		return ""
+	}
+	return world.ManagedSessionIDFromTmux(strings.TrimSpace(string(out)))
 }
 
 // reviewCode names the commit a review page is about. An explicit --repo that
@@ -788,6 +812,11 @@ func jobDone(args []string) {
 		runtime = "claudeCode"
 	} else if os.Getenv("CODEX_SESSION_ID") != "" || os.Getenv("CODEX_THREAD_ID") != "" {
 		runtime = "codexCli"
+	}
+	if sid == "" {
+		if sid = tmuxManagedSessionID(); sid != "" {
+			runtime = "agyCli"
+		}
 	}
 	if p := handoffPath(cwd, home); p == "" {
 		fmt.Fprintln(os.Stderr, "job-done: no HANDOFF.md in this folder or ~/work: write it first (what is done, what is next)")

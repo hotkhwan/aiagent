@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.32.32 (2026-12-15)
+
+- fix(review): `aiagent review` (and `job-done`) filed from an Antigravity (agy) session had no session id, so the review page said "No session given" and "Send to the agent" could not return the verdict. Antigravity sets none of the session variables Claude Code and Codex set. The command now reads the name of the tmux session it runs in (`aiagent-ws-<slug>`, the one the web created) and uses `ws-<slug>` as the session id with runtime `agyCli` when no variable and no `--session` is given. Server and CLI only; the app is unchanged. Pages already filed without a session still need the reply copied by hand.
+
 ## v1.32.31 (2026-12-15)
 
 - fix(delivery): a message sent from the phone no longer stays "1 queued" forever on an Antigravity (agy) session. The phone keyboard put a zero-width space in the text; the CLI wrote the turn without it, and `deliveryKey` kept it (it is not whitespace to `strings.Fields`), so the transcript turn never matched, the record stayed `delivered` ("queued in the CLI") and never became `started`. `deliveryKey` now drops zero-width characters (U+200B/C/D, U+2060, U+FEFF). Server only; the app is unchanged.

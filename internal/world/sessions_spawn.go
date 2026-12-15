@@ -1035,3 +1035,14 @@ const (
 	managedCols = 200
 	managedRows = 50
 )
+
+// ManagedSessionIDFromTmux is the session id of an agent the web started, from
+// the name of the tmux session it runs in ("" for any other name). Antigravity
+// sets no session variable, so this is how `aiagent review` finds its session.
+func ManagedSessionIDFromTmux(name string) string {
+	slug := strings.TrimPrefix(name, managedTmuxPrefix)
+	if slug == name || slug == "" || slugCleanRE.MatchString(slug) {
+		return ""
+	}
+	return managedIDPrefix + slug
+}
