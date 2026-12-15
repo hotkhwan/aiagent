@@ -65,3 +65,23 @@ Object at a ratio (see their pricing page); the counts above are what the owner 
 - Load, many devices (`MAX_DEVICES` 8 per serverId), the per-IP limit itself, a 429 path.
 - The stale-allowlist revoke path and pairing (not on the live Worker; pairing is out of scope).
 - Cloudflare-side logs: whether the hash in the subprotocol reaches any log cannot be seen from the client.
+
+## Second run: 2026-12-15, Worker redeployed from main 6ba457a (V6 A3 to W3, R2)
+
+The owner allowed the preview Worker to be redeployed; it was deployed with `wrangler deploy` from `relay/` (Worker
+`aiagent-relay-v0`, version id `05522aa1-46f7-4025-b4d9-0d7fd51b8c65`; the earlier run was d69fbc3). One run of the same
+`TestLive` (`AIAGENT_RELAY_LIVE_URL=wss://aiagent-relay-v0.hotkhwan.workers.dev go test -count=1 -race -run TestLive -v
+./internal/relayclient`), from the same Mac, Bangkok edge (`BKK`). Result: PASS in 8.99 s.
+
+| # | Observed |
+|---|---|
+| b | upgrade 104 ms, Noise IK handshake 94 ms, right token 200 `{"test":true,"relay":"noise-t1"}`, wrong token 401 |
+| e | 20 sequential requests: min 72 ms, p50 78 ms, p95 140 ms, max 170 ms |
+| c | nothing readable on the relay hop (4553 and 4076 bytes inspected); legacy `?device=` 404; non-allowlisted device 403; wrong pinned server key: upgrade admitted, handshake failed, 0 server frames; replayed M1: no second session |
+| d | revoke: live session closed after 44 ms, immediate reconnect refused (HTTP 403), relay confirmed deny after 132 ms |
+| p | the Worker has the round 5 strict control decoding |
+
+Not covered by this run: pairing over the relay (A3), the pair link, SSE (W3) and the browser/Flutter clients against the
+internet Worker (they were tested against `wrangler dev --local` only); a long run (SSE for an hour, idle) and Cloudflare
+billing numbers (slice R3); the Worker was not changed to a production hostname (gate G3 stays). AI-assisted review, not
+an independent cryptographic audit.
