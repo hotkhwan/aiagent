@@ -18,16 +18,16 @@ relay, and are out of scope here.
 
 ## 1. Summary in ten lines
 
-1. Built (test path): T1, V1, A2, A3, A4, A5, A6, A7, R1, R2, V2, W1 (decision W-B), W2, W2b (pairlink), W3. Not built: V3, M1, M2, M3, M4, X1, R3, P1, G1. A8 (Worker key binding) is open.
+1. Built (test path): T1, V1, A2, A3, A4, A5, A6, A7, R1, R2, V2, W1 (decision W-B), W2, W2b (pairlink), W3. Not built: V3, M1, M2, M3, M4, R3, P1, G1. X1 is partly built (Go and Node rows in CI, Dart row by hand; row 9). A8 (Worker key binding) is open.
 2. AI review rounds recorded: Codex rounds 1 to 4, agy round 5 and 6, a round 7 whose reviewer the notes do not name, then one agy neon round each on A3, W2, W3 and the pairlink slice. One live smoke test against the preview Worker (2026-12-11).
 3. No finding is recorded as open at High after verification. That is **not** the same as "zero open High" for G1, because the review pack P1 was not run as a whole (section 4).
 4. No owner acceptance of any open finding is recorded anywhere. G1 needs "fixed or accepted by the owner".
-5. Not done at all: Flutter (M1 to M3), interop matrix X1, cost note R3, export-compliance questions M4, privacy wording for the relay, independent review.
+5. Not done at all: Flutter (M1 to M3), the Dart row of the interop matrix X1 in CI, cost note R3, export-compliance questions M4, privacy wording for the relay, independent review.
 6. ADR 0004 conditions: 1, 2, 3 done; 4 (JS Noise in the review pack) only partly: one agy round on W2.
 7. Never tested: a real or production Worker, any phone, Safari, Firefox, a soak, real Cloudflare limits and billing (section 6).
 8. Today's re-run (section 9): Go `-race` relay packages pass; `web/relay` 145/145 pass; **`relay` `npm test` was not stable on this machine** (1 to 3 flood tests of 160 timed out in 4 of 4 runs, load average 31 to 42).
 9. CI did not run the real-Worker tests for pairing, SSE, revoke and the bridge (section 8, item C1); the `relay-e2e` job now selects them all with `AIAGENT_REQUIRE_WRANGLER=1` (fixed on branch `fix/relay-ci-flaky-docs`; the workflow itself has not been run on GitHub yet).
-10. G1 checklist: 14 rows, 2 done, 5 partial, 5 not started, 1 blocked on owner, 1 blocked on missing slices (section 7).
+10. G1 checklist: 14 rows, 2 done, 6 partial, 4 not started, 1 blocked on owner, 1 blocked on missing slices (section 7).
 
 ## 2. Slice status (from the code history and the notes; the backlog table itself is stale for several rows)
 
@@ -46,7 +46,7 @@ relay, and are out of scope here.
 | W2, W2b, W3 | built (test path) | 05670f5, b343def, f17289b | notes |
 | A8 | **open** (Worker TOFU) | none | backlog section 6 |
 | V3, M1, M2, M3, M4 | **not started** | none | no Flutter work in this repo's docs |
-| X1 | **not started** | none | CI has no Dart or interop job (the only matrix is `release-targets`) |
+| X1 | **partial** (`feat/relay-x1`) | `scripts/relay-interop.sh`, CI job `relay-interop` | `V6_RELAY_X1_NOTES.md`: Go and Node clients over one live local stack; the Dart row runs by hand (SKIPPED, not green, without `AIAGENT_MOBILE_DIR`); the CI job has not run on a GitHub runner |
 | P1 | **not run as a pack** | none | section 4 |
 | G1 | not signed | none | this file |
 
@@ -90,7 +90,7 @@ finding and downgraded severities. Counts "agy -> verified".
 - **V1, T1, A2, A4, R1:** reviewed in rounds 1 to 6 only through those rounds.
 - **V2 harness:** run by the W2 round (a wrong byte, a lax decoder, a wrong reason, an extractable key all fail by name). No separate round.
 - **W1 spike:** no review round; the owner decided W-B on the measurements (ADR 0004).
-- **M1 to M4, V3, X1:** not built.
+- **M1 to M4, V3:** not built. **X1:** partial (Go and Node rows; the Dart row is manual).
 
 ### 3.4 Live smoke test of the deployed preview Worker (`V6_RELAY_LIVE_TEST.md`)
 
@@ -152,7 +152,7 @@ backlog was not run and no equivalent test is documented.
 
 ## 7. G1 checklist
 
-Statuses: done, partial, not started, blocked on owner. Count: **done 2, partial 5, not started 5, blocked on owner 1,
+Statuses: done, partial, not started, blocked on owner. Count: **done 2, partial 6, not started 4, blocked on owner 1,
 blocked on missing slices 1 (14 rows)**.
 
 | # | Criterion (backlog section 2 and 1) | Status | Evidence | What exactly is missing |
@@ -165,7 +165,7 @@ blocked on missing slices 1 (14 rows)**.
 | 6 | Review pack P1 on R2 | **not started** | 31 tests, no reviewer | an agy or Codex round on `isolation.test.ts` |
 | 7 | Review pack P1 on W2 | **partial** | agy neon round on W2, W3, pairlink | prompt 11 as written; Safari, Firefox; independent review |
 | 8 | Review pack P1 on M2 | **blocked on missing slice** | M2 not built | M1 to M3 (Flutter) |
-| 9 | Interop matrix X1 green on a clean checkout | **not started** | CI has the web JS client, the Go cross-check and `go test`; no Dart, no matrix | V3, M1, then a CI matrix; C1 (section 8) is fixed in the workflow, so the real-Worker tests run in CI |
+| 9 | Interop matrix X1 green on a clean checkout | **partial** | `scripts/relay-interop.sh` runs Go and Node clients (pair, SAS, IK, /me, /snapshot, /events, revoke) over `wrangler dev --local` + `aiagent serve --relay-noise`, green locally; CI job `relay-interop` runs those two rows; a deliberately mutated client turns it red (`V6_RELAY_X1_NOTES.md`) | the Dart row is manual (`AIAGENT_MOBILE_DIR=...`, needs the aiagentMobile checkout and Flutter; reported SKIPPED, not green, otherwise); the CI job has not run on a GitHub runner yet; M1/V3 slices are not in this repo |
 | 10 | Cost note R3 with dated numbers | **not started** | LIVE_TEST has message counts from one 13 s run, no DO duration, no pricing date, no `scripts/` | R3 run on the preview Worker, dashboard numbers, pricing page date |
 | 11 | ADR 0004 conditions 1 to 4 | **partial** | 1 done (`web/relay/vectors.test.mjs` in `go test ./web` and CI); 2 done (3 more key sets, 64 faults); 3 done (noble 2.4.0, `npm ci --ignore-scripts`); 4 open | condition 4: JS Noise in the review pack, an independent read (an agy round exists on W2) |
 | 12 | Export-compliance questions M4 | **not started** | only the paragraph in `V6_RELAY_PHASE1.md` section 5 (`ITSAppUsesNonExemptEncryption`) | an owner-facing question list, the owner's decision; lands with M2 |

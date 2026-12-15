@@ -15,3 +15,6 @@ workspaces.json
 
 # Headless worker checkouts, one per attempt, under the repository they branch from.
 .worktrees/
+
+# X1 interop script: a mutated copy of the web relay client, removed on exit
+web/relay/.interop-mutant.*/

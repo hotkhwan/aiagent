@@ -110,6 +110,38 @@ jobs:
       - name: JS relay client under go test, JS to Go Noise cross-check
         run: go test -count=1 ./web ./internal/relaycrypto
 
+  # Slice X1: the interop matrix. One local stack (wrangler dev --local + `aiagent serve --relay-noise`), then the
+  # Go client and the Node client (the shipped web client) each run pair, SAS confirm, IK reconnect, /me,
+  # /snapshot, /events and revoke against it, and the script prints the matrix and fails on any red cell. The
+  # Dart row is NOT here: the Dart client lives in the separate aiagentMobile repo (not reachable from this
+  # repo's CI) and its test needs the Flutter SDK, so it runs by hand with AIAGENT_MOBILE_DIR=<checkout>
+  # scripts/relay-interop.sh (docs/V6_RELAY_X1_NOTES.md). The script reports a missing Dart row as SKIPPED, never green.
+  relay-interop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            relay/package-lock.json
+            web/relay/package-lock.json
+      - name: install the relay Worker (real directory, wrangler)
+        run: cd relay && npm ci
+      - name: install the JS relay client dependencies (real directory)
+        run: cd web/relay && npm ci --ignore-scripts
+      - name: interop matrix (Go and Node clients; Dart is manual)
+        env:
+          AIAGENT_INTEROP_ONLY: go,node
+        run: scripts/relay-interop.sh
+
   # Releases are cut by packaging/release.sh on the owner's Mac, where the
   # signing key lives; nothing here signs or publishes. This only proves every
   # platform a release ships still builds, so a broken target shows up in
