@@ -18,11 +18,11 @@ relay, and are out of scope here.
 
 ## 1. Summary in ten lines
 
-1. Built (test path): T1, V1, A2, A3, A4, A5, A6, A7, R1, R2, V2, W1 (decision W-B), W2, W2b (pairlink), W3. Not built: V3, M1, M2, M3, M4, X1, R3, P1, G1. A8 (Worker key binding) is open.
+1. Built (test path): T1, V1, A2, A3, A4, A5, A6, A7, R1, R2, V2, W1 (decision W-B), W2, W2b (pairlink), W3. Not built: V3, M1, M2, M3, M4, X1, P1, G1. R3: harness ready, long run pending. A8 (Worker key binding) is open.
 2. AI review rounds recorded: Codex rounds 1 to 4, agy round 5 and 6, a round 7 whose reviewer the notes do not name, then one agy neon round each on A3, W2, W3 and the pairlink slice. One live smoke test against the preview Worker (2026-12-11).
 3. No finding is recorded as open at High after verification. That is **not** the same as "zero open High" for G1, because the review pack P1 was not run as a whole (section 4).
 4. No owner acceptance of any open finding is recorded anywhere. G1 needs "fixed or accepted by the owner".
-5. Not done at all: Flutter (M1 to M3), interop matrix X1, cost note R3, export-compliance questions M4, privacy wording for the relay, independent review.
+5. Not done at all: Flutter (M1 to M3), interop matrix X1, cost note R3 (harness ready, long run and dashboard numbers pending), export-compliance questions M4, privacy wording for the relay, independent review.
 6. ADR 0004 conditions: 1, 2, 3 done; 4 (JS Noise in the review pack) only partly: one agy round on W2.
 7. Never tested: a real or production Worker, any phone, Safari, Firefox, a soak, real Cloudflare limits and billing (section 6).
 8. Today's re-run (section 9): Go `-race` relay packages pass; `web/relay` 145/145 pass; **`relay` `npm test` was not stable on this machine** (1 to 3 flood tests of 160 timed out in 4 of 4 runs, load average 31 to 42).
@@ -41,7 +41,7 @@ relay, and are out of scope here.
 | A5 | built | `feat/relay-a5-bridge` (ef534b3) | `V6_RELAY_A5_NOTES.md` |
 | A6, A7 | built | `feat/relay-a6-a7` (afbe498) | `V6_RELAY_A6_A7_NOTES.md` |
 | R2 | built (tests only) | 996ce38 | `V6_RELAY_R2_NOTES.md`, 31 tests |
-| R3 | **not started** | none | no script, no note with DO duration or a pricing date |
+| R3 | **harness ready, long run pending** | `internal/relayclient/cost_live_test.go`, `V6_RELAY_R3_NOTES.md` | client-side counts and a dated price table exist; no DO duration from the dashboard, no 1-hour run yet |
 | V2, W1 | built; W-B chosen | 1034d38 | ADR 0004 |
 | W2, W2b, W3 | built (test path) | 05670f5, b343def, f17289b | notes |
 | A8 | **open** (Worker TOFU) | none | backlog section 6 |
@@ -114,7 +114,7 @@ backlog was not run and no equivalent test is documented.
 | 5 | Downgrade, every (ver, type) in every state | `TestWrongHeaderOrSizeClosesTheSession`, early data case | **not done** as the table test the prompt asks for |
 | 6 | Tenant isolation in the DO | `relay/test/isolation.test.ts`, 31 tests, no isolation bug | done as tests; **no agy or Codex round on it** |
 | 7 | Rate limits, worst case work per IP per minute | R2 flood tests | partial: R2 notes defer the per-IP worst case to R3 |
-| 8 | Cost abuse | none | **not done** (needs R3) |
+| 8 | Cost abuse | R3 harness (short run only) | **not done** (needs the R3 long run and dashboard numbers) |
 | 9 | Metadata leakage | test `no request URL, header or payload reaches console.*`; ADR 0003; A9 in T1 notes | partial: privacy wording not proposed or written |
 | 10 | Token layer, no extra privilege | A5 parity tests, `TestBridgeRefusalsOverRealWorld`, round 7 | partial (no round that ran the row 10 prompt) |
 | 11 | Web and mobile client | agy rounds on W2, W3, pairlink | web: partial; **Flutter: not applicable, not built** |
@@ -142,7 +142,7 @@ backlog was not run and no equivalent test is documented.
 | Safari, Firefox, any phone, any browser other than headless Chrome 159-class; Web Locks and X25519 in WebCrypto elsewhere | ADR 0004, W2, W3, pairlink notes |
 | A soak: a real 24 h session, 2^20 frames, 512 MiB, the 30 min stream end, the 75 s watchdog in real time, a run through `serve` of more than 60 s | A6/A7, W3 notes |
 | Real Cloudflare behaviour: hibernation, eviction, `bufferedAmount`, the real rate-limit binding, close codes, a 429, Cloudflare logs for the subprotocol hash | R2, LIVE_TEST |
-| Cost: DO duration per server per day, messages, the pricing page with a date. Only one 13 s run with message counts exists | R3 not started; LIVE_TEST; C05 ledger |
+| Cost: DO duration per server per day, messages, the pricing page with a date. Only one 13 s run with message counts exists | R3 harness ready, short run done, long run and dashboard numbers pending (`V6_RELAY_R3_NOTES.md`); LIVE_TEST; C05 ledger |
 | A second network or carrier, mobile data | LIVE_TEST |
 | A device that never reads, against the real Worker (the 2 s revoke grace) | W3 |
 | The preview Worker with the A3 pairing flood, wrangler-free Go harness for the 4.2 caps against a Worker | A3, R2 |
@@ -152,7 +152,7 @@ backlog was not run and no equivalent test is documented.
 
 ## 7. G1 checklist
 
-Statuses: done, partial, not started, blocked on owner. Count: **done 2, partial 5, not started 5, blocked on owner 1,
+Statuses: done, partial, not started, blocked on owner. Count: **done 2, partial 6, not started 4, blocked on owner 1,
 blocked on missing slices 1 (14 rows)**.
 
 | # | Criterion (backlog section 2 and 1) | Status | Evidence | What exactly is missing |
@@ -166,7 +166,7 @@ blocked on missing slices 1 (14 rows)**.
 | 7 | Review pack P1 on W2 | **partial** | agy neon round on W2, W3, pairlink | prompt 11 as written; Safari, Firefox; independent review |
 | 8 | Review pack P1 on M2 | **blocked on missing slice** | M2 not built | M1 to M3 (Flutter) |
 | 9 | Interop matrix X1 green on a clean checkout | **not started** | CI has the web JS client, the Go cross-check and `go test`; no Dart, no matrix | V3, M1, then a CI matrix; C1 (section 8) is fixed in the workflow, so the real-Worker tests run in CI |
-| 10 | Cost note R3 with dated numbers | **not started** | LIVE_TEST has message counts from one 13 s run, no DO duration, no pricing date, no `scripts/` | R3 run on the preview Worker, dashboard numbers, pricing page date |
+| 10 | Cost note R3 with dated numbers | **partial** (harness, price table dated 2026-12-15, short run; long run pending) | LIVE_TEST has message counts from one 13 s run, no DO duration, no pricing date, no `scripts/` | R3 run on the preview Worker, dashboard numbers, pricing page date |
 | 11 | ADR 0004 conditions 1 to 4 | **partial** | 1 done (`web/relay/vectors.test.mjs` in `go test ./web` and CI); 2 done (3 more key sets, 64 faults); 3 done (noble 2.4.0, `npm ci --ignore-scripts`); 4 open | condition 4: JS Noise in the review pack, an independent read (an agy round exists on W2) |
 | 12 | Export-compliance questions M4 | **not started** | only the paragraph in `V6_RELAY_PHASE1.md` section 5 (`ITSAppUsesNonExemptEncryption`) | an owner-facing question list, the owner's decision; lands with M2 |
 | 13 | Legal and privacy items | **partial** | metadata list in plan 4.6 and ADR 0003; `docs/APP_PRIVACY.md` covers the push relay only | privacy wording for the V6 relay (sizes, timing, deviceHash, no padding), the Keychain limit text, G3 wording "AI-assisted review, not an independent audit" in any public text |

@@ -5,6 +5,7 @@ GitHub Releases retains binary archives for only the **5 most recent versions** 
 
 ## Unreleased
 
+- test(relay): slice R3 cost harness `TestCostLive` (`internal/relayclient/cost_live_test.go`, skipped unless `AIAGENT_RELAY_COST_URL` and `AIAGENT_RELAY_COST_MINUTES` are set; `local` is a dry run on `wrangler dev --local`): three phases (snapshot polling every 4 s, one SSE stream with a 20 s keepalive, an idle connection) over the real Bridge, Noise IK and mux with a fixed fake service, counting WebSocket connections, messages, bytes and reconnects on both sockets and projecting a per-server cost from the dated Cloudflare price table. Test data only, no product change; the 1-hour run and the dashboard numbers are still pending (docs/V6_RELAY_R3_NOTES.md).
 - test(relay): CI (job `relay-e2e`) now runs every real-Worker test with `AIAGENT_REQUIRE_WRANGLER=1` (`-run 'RealWorker|E2E'`: pairing, SSE, revoke, bridge and the Noise snapshot; they fail instead of skip without wrangler), and `TestCIRequiresWrangler` checks the pattern against the test files; the Worker's flood tests wait on conditions with bounds that hold under CPU load (no product change).
 
 ## v1.32.29 (2026-12-15)
