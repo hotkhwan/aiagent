@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.32.33 (2026-12-15)
+
+- feat(push): a review page that takes the place of earlier rounds (`--replaces`, or the same session/repo/branch) now says so in its notification: the text starts with "✏️ แก้ไขแล้ว:" followed by the title, so a re-filed page is not read as new work. A first page is unchanged. Server only; the app shows the text as sent.
+
 ## v1.32.32 (2026-12-15)
 
 - fix(review): `aiagent review` (and `job-done`) filed from an Antigravity (agy) session had no session id, so the review page said "No session given" and "Send to the agent" could not return the verdict. Antigravity sets none of the session variables Claude Code and Codex set. The command now reads the name of the tmux session it runs in (`aiagent-ws-<slug>`, the one the web created) and uses `ws-<slug>` as the session id with runtime `agyCli` when no variable and no `--session` is given. Server and CLI only; the app is unchanged. Pages already filed without a session still need the reply copied by hand.

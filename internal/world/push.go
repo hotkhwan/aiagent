@@ -348,6 +348,16 @@ func digestHex(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// reviewPushTitle is a page's title for its notification: a page that takes
+// the place of earlier rounds says it was modified, so the reviewer rechecks
+// instead of reading it as new work.
+func reviewPushTitle(r Review) string {
+	if len(r.Replaces) > 0 || len(r.Supersedes) > 0 {
+		return "✏️ แก้ไขแล้ว: " + r.Title
+	}
+	return r.Title
+}
+
 // pushItems lists what waits for a person in a snapshot already cut to what
 // they may see, and the review pages they may see.
 func pushItems(snap Snapshot, reviews []Review) []PushItem {
@@ -387,7 +397,7 @@ func pushItems(snap Snapshot, reviews []Review) []PushItem {
 			}
 			// the name is the agent that filed the page (as for every other
 			// kind); the page's title is content, so it rides as the text
-			out = append(out, PushItem{Kind: "review", Key: "r|" + r.ID, Name: names[r.SessionID], Text: pushText(r.Title), Ref: r.ID, Look: look})
+			out = append(out, PushItem{Kind: "review", Key: "r|" + r.ID, Name: names[r.SessionID], Text: pushText(reviewPushTitle(r)), Ref: r.ID, Look: look})
 		}
 	}
 	return out
