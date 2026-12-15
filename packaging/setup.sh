@@ -10,8 +10,9 @@
 #   --code DIR      code the Codex and Antigravity windows may read
 #   --listen A:P    where the web listens (default 127.0.0.1:8890)
 #   --agy-sandbox   on Ubuntu, add the AppArmor profile Antigravity needs for its
-#                   command sandbox (it lets that one program make a user
-#                   namespace, nothing else)
+#                   command sandbox, and one for /usr/bin/bwrap (the sandbox of
+#                   Claude Code and Codex) unless Ubuntu has its own; each lets
+#                   that one program make a user namespace, nothing else
 #
 # Run it in your own terminal: the token it prints is shown once.
 set -eu
@@ -81,6 +82,19 @@ profile aiagent-agy-rooms /usr/local/bin/agy flags=(unconfined) {
 }
 EOF_AA
 	apparmor_parser -r /etc/apparmor.d/aiagent-agy
+fi
+# Claude Code's and Codex's command sandbox run /usr/bin/bwrap, which Ubuntu 24.04
+# also blocks from making a user namespace unless a profile allows it (newer
+# Ubuntu ships one named bwrap-userns-restrict; then none is added).
+if [ "$agy_sandbox" = yes ] && command -v apparmor_parser >/dev/null 2>&1 && [ -x /usr/bin/bwrap ] && [ ! -e /etc/apparmor.d/bwrap-userns-restrict ]; then
+	cat > /etc/apparmor.d/aiagent-bwrap <<'EOF_AA'
+abi <abi/4.0>,
+include <tunables/global>
+profile aiagent-bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+}
+EOF_AA
+	apparmor_parser -r /etc/apparmor.d/aiagent-bwrap
 fi
 
 systemctl daemon-reload
