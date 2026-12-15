@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## v1.32.31 (2026-12-15)
+
+- fix(delivery): a message sent from the phone no longer stays "1 queued" forever on an Antigravity (agy) session. The phone keyboard put a zero-width space in the text; the CLI wrote the turn without it, and `deliveryKey` kept it (it is not whitespace to `strings.Fields`), so the transcript turn never matched, the record stayed `delivered` ("queued in the CLI") and never became `started`. `deliveryKey` now drops zero-width characters (U+200B/C/D, U+2060, U+FEFF). Server only; the app is unchanged.
+
 ## v1.32.30 (2026-12-15)
 
 - fix(review): a review note is limited to 4000 characters, not 4000 bytes. A Thai letter is three bytes, so a note of about 1300 Thai characters was refused with "หมายเหตุยาวเกินไป" and the answer could not be sent. The note box in a review page now shows an "n/4000" counter (an emoji counts as one) at the bottom right, a maxlength of 4000, and a visible hint and grip that the box can be enlarged (five languages). Web and server only; no app, pairing, login, paywall or wire change.

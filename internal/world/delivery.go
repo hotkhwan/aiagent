@@ -153,6 +153,15 @@ func deliveryKey(s string) string {
 	if bare := imageBlockRE.ReplaceAllString(s, " "); strings.TrimSpace(bare) != "" {
 		s = bare
 	}
+	// A phone keyboard can add zero-width characters that the CLI drops from
+	// its transcript; they are not whitespace to Fields, so remove them.
+	s = strings.Map(func(r rune) rune {
+		switch r {
+		case '\u200b', '\u200c', '\u200d', '\u2060', '\ufeff':
+			return -1
+		}
+		return r
+	}, s)
 	return strings.Join(strings.Fields(s), " ")
 }
 
