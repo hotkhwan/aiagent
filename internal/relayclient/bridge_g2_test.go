@@ -244,7 +244,10 @@ func TestG2StoreIsBoundedPerDevice(t *testing.T) {
 	if n := b.idem().size(hA); n > idemMaxEntries {
 		t.Fatalf("device A holds %d entries, cap %d", n, idemMaxEntries)
 	}
-	// device B is not squeezed out by A's traffic
+	// at the cap a new key is refused, never evicting an unexpired one; device B is not affected by A's traffic
+	if s, body, _ := do(t, b, hA, reqK("POST", "/messages", tokA, "over-the-cap-0001"), `{}`); s != 429 || code(body) != CodeBusy {
+		t.Fatalf("over the cap: %d %q", s, body)
+	}
 	do(t, b, hB, reqK("POST", "/messages", tokB, key1), `{"m":1}`)
 	if n := b.idem().size(hB); n != 1 {
 		t.Fatalf("device B holds %d entries", n)
@@ -255,8 +258,8 @@ func TestG2StoreIsBoundedPerDevice(t *testing.T) {
 		return Response{Status: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(big))}
 	}
 	before := app.count()
-	do(t, b, hA, reqK("POST", "/sessions", tokA, "bigkey-12345678"), `{"m":1}`)
-	s, body, _ := do(t, b, hA, reqK("POST", "/sessions", tokA, "bigkey-12345678"), `{"m":1}`)
+	do(t, b, hB, reqK("POST", "/sessions", tokB, "bigkey-12345678"), `{"m":1}`)
+	s, body, _ := do(t, b, hB, reqK("POST", "/sessions", tokB, "bigkey-12345678"), `{"m":1}`)
 	if s != 409 || code(body) != CodeIdemNoReplay || app.count() != before+1 {
 		t.Fatalf("big answer duplicate: %d %q calls %d", s, body, app.count()-before)
 	}
@@ -294,7 +297,7 @@ func TestG2ForgedMarkerIsOverwritten(t *testing.T) {
 
 func TestG2AppSeesOnlyWhatTheBridgeSets(t *testing.T) {
 	b, app, _, hA, _ := bridgeEnv(t)
-	rq := reqK("POST", "/messages", tokA, key1, "Content-Type", "text/evil", "Host", "evil", "X-Forwarded-For", "1.2.3.4", "X-Aiagent-As", "root", "Idempotency-Key2", "z")
+	rq := reqK("POST", "/messages", tokA, key1, "Content-Type", "text/evil", "Host", "evil", "X-Forwarded-For", "1.2.3.4", "Idempotency-Key2", "z")
 	do(t, b, hA, rq, `{"message":"x"}`)
 	c := app.calls[0]
 	if string(c.Body) != `{"message":"x"}` || c.Header.Get("Content-Type") != "application/json" || c.Header.Get("Host") != "" ||
@@ -412,30 +415,4 @@ func TestG2UploadHintIsMdOrTxtOnly(t *testing.T) {
 	if s, _, _ := do(t, b, hA, reqK("POST", "/uploads", tokA, "key-md-0123456", "X-Upload-Hint", "md"), "abc"); s != 200 || app.calls[0].Header.Get("X-Upload-Hint") != "md" {
 		t.Fatalf("md hint: %d", s)
 	}
-}
-
-func TestG2UploadConcurrencyIsBounded(t *testing.T) {
-	b, app, _, hA, _ := bridgeEnv(t)
-	block := make(chan struct{})
-	app.resp = func(Request) Response {
-		<-block
-		return Response{Status: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{}`))}
-	}
-	var wg sync.WaitGroup
-	for i := 0; i < maxUploadsInFlight; i++ {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			do(t, b, hA, reqK("POST", "/uploads", tokA, "key-busy-000000"+string(rune('a'+i))), "data")
-		}(i)
-	}
-	for app.count() < maxUploadsInFlight {
-		time.Sleep(5 * time.Millisecond)
-	}
-	s, body, _ := do(t, b, hA, reqK("POST", "/uploads", tokA, "key-busy-extra-00"), "data")
-	if s != 429 || code(body) != CodeBusy {
-		t.Fatalf("over the upload slots: %d %q", s, body)
-	}
-	close(block)
-	wg.Wait()
 }

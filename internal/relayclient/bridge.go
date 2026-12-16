@@ -56,14 +56,13 @@ type Bridge struct {
 
 	once  sync.Once
 	idemS *idemStore
-	upSem chan struct{}
+	upSem upSlots
 }
 
 func (b *Bridge) setup() {
 	b.once.Do(func() {
 		b.idemS = &idemStore{}
 		b.idemS.init()
-		b.upSem = make(chan struct{}, maxUploadsInFlight)
 	})
 }
 
@@ -161,6 +160,12 @@ func (b *Bridge) Do(ctx context.Context, deviceHash string, reqJSON []byte, hasB
 	var body io.Reader
 	if hasBody {
 		body = strings.NewReader("x")
+	}
+	var w wireRequest
+	if json.Unmarshal(reqJSON, &w) == nil {
+		if _, mut := mutRoute(w.Method, w.Path); mut {
+			return errResult(404, CodeRoute, "a mutation needs its body stream: use DoBody") // nothing in production calls Do
+		}
 	}
 	return b.DoBody(ctx, deviceHash, reqJSON, body)
 }

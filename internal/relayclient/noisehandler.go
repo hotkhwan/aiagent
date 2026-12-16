@@ -341,6 +341,9 @@ func (h *NoiseHandler) RevokeDevice(deviceHash string) (bool, error) {
 			h.CloseConn(k.id, k.gen)
 		}
 	}
+	if h.Bridge != nil {
+		h.Bridge.idem().dropDevice(deviceHash) // again: an answer that finished while the session closed
+	}
 	return known, err
 }
 
