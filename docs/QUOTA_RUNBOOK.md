@@ -1,8 +1,37 @@
 # Quota runbook: when an agent runs out of quota
 
-Goal: work does not sit idle while a plan resets. Nothing here switches a model
-by itself: aiagent removed the automatic downgrade in v0.45.0, so a model changes
-only when a person (or the PM, on the admin's word) changes it.
+Goal: work does not sit idle while a plan resets. Two things change a model by
+themselves, both only for a Claude session that is RESTING (its task is
+finished): the return to the default at a finished point (`modelrevert.go`), and
+the quota downgrade below (off unless the admin turns it on). Anything else
+changes a model only when a person (or the PM, on the admin's word) does it.
+
+## Automatic downgrade by quota (opt-in)
+
+Back since 2026-12-16 (the earlier one was removed in v0.45.0 because it stopped
+sessions and left them overnight). Off by default. The admin turns it on with
+`POST /policy/quota-downgrade {"enabled": true, "thresholdPct": 80}` (admin
+token; `thresholdPct` is optional, 0 or absent = unset) or `quotaDowngrade` /
+`quotaDowngradePct` in `policy.json`. No screen has the switch yet.
+
+- Cue, checked each minute from the Claude reading the quota feed uses
+  (`quota.json`): the budget mode is `tight` or `stop`, OR the 7-day used percent
+  is at or above `quotaDowngradePct` when that is set. Either one is enough. A
+  stale reading (mode `unknown`) is no cue. The old `thresholdPct` key of the
+  removed downgrade stays ignored; the new line is `quotaDowngradePct`.
+- Who: every live Claude session aiagent can type into whose model ranks above
+  the small tier (policy `tiers.claudeSmall`) and that is resting: not working,
+  no question on its screen, no message waiting in the outbox. It types
+  `/model <claudeSmall>` once; a refused try waits 2 minutes.
+- It never types `/clear` (context is cleared only by `aiagent job-done` and the
+  hand-in paths), never raises a model, and leaves a model no tier names alone.
+  Terminal and VS Code sessions are never typed into (and not told). A user
+  room's instance does not run it.
+- A model a person sets (web or app model switch, or a raise typed in the pane
+  after a downgrade) is left alone for 6 hours, even while the quota stays tight.
+- Each change is audited as `aiagent.quotaDowngrade` (intent + result, a hash of
+  the parameters, no secret), kept in `model-reverts.json`, and shows the same
+  notice a return does (`modelRevert` with `reason: "quota"`).
 
 ## Who does what
 
