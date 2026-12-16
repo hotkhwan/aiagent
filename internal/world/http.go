@@ -25,6 +25,7 @@
 //	POST /aiagent/api/connect/pair     token — {origin} → one-time pairing code + QR for the phone app (pair.go)
 //	POST /aiagent/api/connect/pair/cancel token — ends one of the caller's pairing codes, by id (pair.go)
 //	POST /aiagent/api/connect/pair/confirm admin — {sas} the 6 digits a phone paired over the relay shows (pair_relay.go; absent unless --relay-noise)
+//	POST /aiagent/api/relay/bind-proof admin web token only, never over the relay — {store,sid} → the host's bind proof for the push Worker (bindproof_http.go; 503 unless --relay-noise)
 //	GET  /aiagent/api/connect/devices     token — paired phones in the caller's scope (devices.go)
 //	POST /aiagent/api/connect/devices/:id/revoke token — end one paired phone (devices.go)
 //	POST /aiagent/pair                 no token — {code} → the token, once, within 10 minutes (pair.go)
@@ -60,6 +61,7 @@ import (
 	"fmt"
 	"github.com/hotkhwan/aiagent/internal/apijob"
 	"html"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -149,6 +151,13 @@ type Service struct {
 	// RelayServerID is this server's relay id (cmd/aiagent sets it with --relay-noise; "" otherwise). GET /me
 	// carries it so the page can refuse a pairing link made for another server.
 	RelayServerID string
+	// RelayBindSigner is the relay identity that signs bind proofs (bindproof_http.go); nil with --relay-noise
+	// off, then the route answers 503. bindNow and bindRand stand in for the clock and crypto/rand in tests;
+	// bindHits are the callers' recent proofs, under mu.
+	RelayBindSigner BindProofSigner
+	bindNow         func() time.Time
+	bindRand        io.Reader
+	bindHits        map[string][]time.Time
 	// AllowSharedUsers lets a user identity be made without --os-users
 	// (AIAGENT_ALLOW_SHARED_USERS=1, sharedmode.go); off by default.
 	AllowSharedUsers bool
@@ -630,6 +639,7 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Post("/connect/pair", s.handleConnectPair)
 	api.Post("/connect/pair/cancel", s.handleConnectPairCancel)
 	api.Post("/connect/pair/confirm", s.handlePairConfirm)
+	api.Post("/relay/bind-proof", s.handleBindProof)
 	api.Get("/connect/devices", s.handleDeviceList)
 	api.Post("/connect/devices/:id/revoke", s.handleDeviceRevoke)
 	api.Post("/login-qr/:id/info", s.handleLoginQRInfo)

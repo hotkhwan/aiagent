@@ -386,6 +386,7 @@ func serve(args []string) {
 	svc.RelayTestOrigin = relayTestOrigin(rt, *relayURL)
 	if rt != nil {
 		svc.RelayServerID = rt.ServerID()
+		svc.RelayBindSigner = rt.BindSigner()
 	}
 
 	scheme := "http"

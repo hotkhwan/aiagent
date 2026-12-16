@@ -46,6 +46,10 @@ var deviceRoutes = map[string][]string{
 	"POST": {
 		`/events/ticket`, `/messages`, `/uploads`, `/preview/ticket`, `/push/devices`, `/push/devices/remove`,
 		`/connect/pair/cancel`, `/connect/devices/[0-9a-f]{12}/revoke`,
+		// the host signs the proof the push Worker's host bind asks for (an admin's
+		// phone only: userRoutes does not list it, and the handler refuses a user
+		// and any request that came through the relay)
+		`/relay/bind-proof`,
 		// keys: choosing an answer in an agent's menu; admin: the per-session
 		// admin toggle (audited, a session setting, not a machine one)
 		`/sessions/[A-Za-z0-9-]+/(message|stop|name|look|answer|model|mode|resume|pending/cancel|keys|admin)`,
