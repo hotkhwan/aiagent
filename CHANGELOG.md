@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## Unreleased
+
+- feat(relay): `POST /aiagent/api/relay/bind-proof` with `{"store":"apple"|"google","sid":"..."}` returns the host's ownership proof for the push Worker's `POST /v1/host/bind`, signed with the server's relay identity (the one `--relay-noise` loads; 503 with it off). Admin web token only (a user token or a paired phone's token gets 403, no token 401), 5 a minute per caller, body at most 256 bytes, never over the relay (not on the relay allowlist, and the bridge marks every request it forwards with `X-Aiagent-Via-Relay`, which the handler refuses). Nothing in the app calls it yet; no version bump (docs/BIND_PROOF_HOST.md).
+
 ## v1.32.33 (2026-12-15)
 
 - feat(push): a review page that takes the place of earlier rounds (`--replaces`, or the same session/repo/branch) now says so in its notification: the text starts with "✏️ แก้ไขแล้ว:" followed by the title, so a re-filed page is not read as new work. A first page is unchanged. Server only; the app shows the text as sent.

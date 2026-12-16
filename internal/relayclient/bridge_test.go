@@ -217,7 +217,8 @@ func TestBridgeHeaderAndBodyRules(t *testing.T) {
 		t.Fatalf("status %d %q", r.Status, readBody(t, r))
 	}
 	got := app.calls[0]
-	if len(got.Header) != 2 || got.Header.Get("X-Aiagent-Token") != tokA || got.Header.Get("Accept") != "application/json" {
+	// the token, Accept and the bridge's own relay marker, nothing else
+	if len(got.Header) != 3 || got.Header.Get(ViaRelayHeader) != "1" || got.Header.Get("X-Aiagent-Token") != tokA || got.Header.Get("Accept") != "application/json" {
 		t.Fatalf("headers passed to the app: %v", got.Header)
 	}
 	if got.Method != "GET" || got.Path != "/aiagent/api/me" {

@@ -26,6 +26,9 @@ type NoiseRuntime struct {
 // ServerID is the id the relay room is named by: derived from the identity's keys, never chosen.
 func (r *NoiseRuntime) ServerID() string { return r.id.ServerID() }
 
+// BindSigner is the relay identity as a signer of host bind proofs (world.BindProofSigner). It exposes no key.
+func (r *NoiseRuntime) BindSigner() *relaycrypto.ServerIdentity { return r.id }
+
 // DevicesRevoked is for world.Store.OnDevicesRevoked: it revokes the relay devices bound to the given world
 // device ids (live sessions end, the relay is told).
 func (r *NoiseRuntime) DevicesRevoked(ids []string) { r.revoker.DevicesRevoked(ids) }

@@ -49,6 +49,10 @@ type Bridge struct {
 	Logger interface{ Printf(string, ...any) }
 }
 
+// ViaRelayHeader marks every request the bridge hands to the app. It is the same string as
+// world.ViaRelayHeader (a test pins them); the world package is not imported here.
+const ViaRelayHeader = "X-Aiagent-Via-Relay"
+
 // routes is the whole relay allowlist (plan 4.4, phase 1). The key is matched byte for byte against what
 // the client sent; the value is the path the app is called with, so no client byte ever reaches the app's
 // router. Mutations stay closed until gate G2.
@@ -140,6 +144,9 @@ func (b *Bridge) Do(ctx context.Context, deviceHash string, reqJSON []byte, hasB
 	if hasBody {
 		return errResult(400, CodeBadRequest, "a GET carries no body")
 	}
+	// every request that reaches the app through the relay is marked, so a handler that must never run over the
+	// relay (the bind proof, G2) can refuse it even if a route were added to the allowlist by mistake
+	h.Set(ViaRelayHeader, "1")
 	app := b.App
 	if rt.stream {
 		if b.Stream == nil {
