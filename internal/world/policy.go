@@ -8,10 +8,13 @@
 //     enough and plan quota has room (never switches models).
 //   - Trusted folder roots for Claude Code (trust.go).
 //
-// Automatic model downgrade on quota usage has been removed, and no timer
-// changes a model. A model raised above the session's default goes back only
-// when the task is really finished (context cleared, or work handed in for
-// review): modelrevert.go.
+// No timer changes a model. A model raised above the session's default goes
+// back only when the task is really finished (context cleared, or work handed
+// in for review): modelrevert.go. The quota downgrade (quotadowngrade.go,
+// back since the owner's decision of 2026-12-16, off unless the admin sets
+// quotaDowngrade) lowers a RESTING Claude session to the small tier while the
+// plan is tight; the legacy fields of the downgrade removed in v0.45.0
+// (enabled, thresholdPct, claudeModel, codexModel) stay ignored.
 package world
 
 import (
@@ -96,6 +99,13 @@ type Policy struct {
 	// the vault token, the remote source branch (branchcleanup.go). Off by
 	// default. Admin only; set it in policy.json or POST /policy/delete-merged-branches.
 	DeleteMergedBranches bool `json:"deleteMergedBranches"`
+
+	// QuotaDowngrade is the admin's switch for the automatic downgrade by plan
+	// quota (quotadowngrade.go). Off by default. QuotaDowngradePct (0 = unset)
+	// is an extra trigger: the Claude 7-day used percent at or above it.
+	// Admin only; POST /policy/quota-downgrade or policy.json.
+	QuotaDowngrade    bool    `json:"quotaDowngrade"`
+	QuotaDowngradePct float64 `json:"quotaDowngradePct,omitempty"`
 }
 
 // SetDeleteMergedBranches stores the admin's deleteMergedBranches switch and

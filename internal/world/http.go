@@ -562,6 +562,7 @@ func (s *Service) Mount(app *fiber.App) {
 		s.StartUploadPrune(ctx)
 		s.StartDeferredRenames(ctx)
 		s.StartModelReverts(ctx)
+		s.StartQuotaDowngrade(ctx)
 		s.StartBranchCleanup(ctx)
 	})
 	// The preview host serves rooms' pages on its own listener; nothing of
@@ -734,6 +735,7 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Post("/policy/model", s.handleSetMainModel)
 	api.Post("/policy/autoapprove", s.handleSetAutoApprove)
 	api.Post("/policy/delete-merged-branches", s.handleSetDeleteMergedBranches)
+	api.Post("/policy/quota-downgrade", s.handleSetQuotaDowngrade)
 	api.Post("/policy/idle", s.handleSetIdle)
 	api.Get("/usage", s.handleUsage)
 	api.Get("/dashboard", s.handleDashboard)
@@ -1770,6 +1772,26 @@ func (s *Service) handleSetDeleteMergedBranches(c fiber.Ctx) error {
 	on := *body.Enabled
 	return s.mutate(c, "aiagent.deleteMergedBranches", []string{fmt.Sprint(on)}, func() (any, error) {
 		p, err := s.SetDeleteMergedBranches(on)
+		return fiber.Map{"policy": p}, err
+	})
+}
+
+// handleSetQuotaDowngrade switches the automatic downgrade by plan quota
+// (quotadowngrade.go). Admin only; API and policy.json, no screen has it.
+func (s *Service) handleSetQuotaDowngrade(c fiber.Ctx) error {
+	if identity(c).Role != RoleAdmin {
+		return c.Status(fiber.StatusForbidden).JSON(failEnv("AIAGENT_ADMIN_ONLY", "ต้องใช้ token ของ admin"))
+	}
+	var body struct {
+		Enabled      *bool   `json:"enabled"`
+		ThresholdPct float64 `json:"thresholdPct"`
+	}
+	if err := c.Bind().Body(&body); err != nil || body.Enabled == nil {
+		return c.Status(fiber.StatusBadRequest).JSON(failEnv("AIAGENT_BAD_REQUEST", `expected {"enabled": true|false, "thresholdPct": 0-100 (optional)}`))
+	}
+	on, pct := *body.Enabled, body.ThresholdPct
+	return s.mutate(c, "aiagent.quotaDowngradeSwitch", []string{fmt.Sprint(on), fmt.Sprint(pct)}, func() (any, error) {
+		p, err := s.SetQuotaDowngrade(on, pct)
 		return fiber.Map{"policy": p}, err
 	})
 }

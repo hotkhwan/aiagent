@@ -6,6 +6,8 @@
 //
 // There is no timer. An earlier automatic downgrade caused trouble (sessions
 // left overnight), so nothing here depends on how long a session has rested.
+// (The quota-driven downgrade, quotadowngrade.go, is a separate, opt-in loop:
+// it reuses this file's rested/revertModel/SetModel safety and state.)
 // A live session whose model ranks above its default (modeltiers.go) is
 // lowered at exactly two points:
 //
@@ -73,6 +75,9 @@ type ModelRevert struct {
 	// Applied: "now" (typed into the running session) or "nextStart" (the
 	// running model could not be changed safely; see the file comment).
 	Applied string `json:"applied"`
+	// Reason is "quota" for a lowering by the quota downgrade
+	// (quotadowngrade.go); empty for a return to the default.
+	Reason string `json:"reason,omitempty"`
 }
 
 type revertState struct {
@@ -86,6 +91,9 @@ type revertState struct {
 	// Reviews are the reviews already counted as a hand-in. nil on a first
 	// run: the reviews found then are old news and lower nothing.
 	Reviews map[string]bool `json:"reviews"`
+	// ManualAt is when a person last set a session's model by hand; the quota
+	// downgrade leaves that session alone for quotaManualHold after it.
+	ManualAt map[string]time.Time `json:"manualAt,omitempty"`
 }
 
 // modelReverts serialises the loop and holds what is not worth a file.
@@ -95,6 +103,8 @@ type modelReverts struct {
 	// seen is the model last observed in each Claude Code process, which
 	// outlives /clear: the cleared session has no reply to read it from.
 	seen map[string]seenModel
+	// downRetry is when a refused quota downgrade may be tried again.
+	downRetry map[string]time.Time
 }
 
 type seenModel struct{ sessionID, model string }
@@ -161,9 +171,14 @@ func (c *Collector) markModelReverts(sessions []Session) {
 // earlier return's notice no longer describes the session, and a hand-in
 // from before the change does not undo it.
 func (s *Service) modelSetOnWeb(id string) {
+	now := s.Collector.now()
 	_, _ = s.Collector.updateModelReverts(func(st *revertState) {
 		delete(st.Reverts, id)
 		delete(st.HandedIn, id)
+		if st.ManualAt == nil {
+			st.ManualAt = map[string]time.Time{}
+		}
+		st.ManualAt[id] = now
 	})
 	s.Collector.invalidate()
 }
@@ -359,10 +374,15 @@ func (s *Service) applyModelReverts(ctx context.Context) {
 // that it will start on the default, with an audit intent before and a result
 // after. No intent, no typing — as mutate.
 func (s *Service) revertModel(ctx context.Context, id, from, to, how string) error {
-	const rpc = "aiagent.modelRevert"
+	return s.changeModel(ctx, "aiagent.modelRevert", "model-revert", id, from, to, how)
+}
+
+// changeModel is revertModel under the audit name of its caller. The audit
+// record holds a hash of the parameters, never a key or a token.
+func (s *Service) changeModel(ctx context.Context, rpc, sub, id, from, to, how string) error {
 	ph := paramsHash(id, from, to, how)
 	if s.Auditor != nil {
-		if err := s.Auditor.Write(audit.Record{Event: "intent", RPC: rpc, AdminSub: "model-revert", ParamsHash: ph}); err != nil {
+		if err := s.Auditor.Write(audit.Record{Event: "intent", RPC: rpc, AdminSub: sub, ParamsHash: ph}); err != nil {
 			return err
 		}
 	}
@@ -371,7 +391,7 @@ func (s *Service) revertModel(ctx context.Context, id, from, to, how string) err
 		_, err = s.Collector.SetModel(ctx, id, to)
 	}
 	if s.Auditor != nil {
-		rec := audit.Record{Event: "result", RPC: rpc, AdminSub: "model-revert", ParamsHash: ph, Result: "ok"}
+		rec := audit.Record{Event: "result", RPC: rpc, AdminSub: sub, ParamsHash: ph, Result: "ok"}
 		if err != nil {
 			rec.Result, rec.Err = "error", trimErr(err.Error())
 		}

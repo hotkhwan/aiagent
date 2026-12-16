@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## Unreleased
+
+- feat(policy): automatic model downgrade by plan quota is back, opt-in and safe (owner decision 2026-12-16). Off unless the admin sets `quotaDowngrade` (`POST /policy/quota-downgrade`, audited `aiagent.quotaDowngradeSwitch`; no web screen yet). When the Claude budget mode is `tight`/`stop`, or the 7-day used percent reaches the optional `quotaDowngradePct`, each minute a live Claude session that is resting (not working, no question, nothing in the outbox) and above the small tier gets `/model <claudeSmall>` once (audited `aiagent.quotaDowngrade`). It never types `/clear`, never raises a model, ignores a model no tier names, and leaves a model a person set by hand alone for 6 hours. See docs/QUOTA_RUNBOOK.md.
+
 ## v1.32.34 (2026-12-16)
 
 - feat(relay): `POST /aiagent/api/relay/bind-proof` with `{"store":"apple"|"google","sid":"..."}` returns the host's ownership proof for the push Worker's `POST /v1/host/bind`, signed with the server's relay identity (the one `--relay-noise` loads; 503 with it off). Admin web token only (a user token or a paired phone's token gets 403, no token 401), 5 a minute per caller, body at most 256 bytes, never over the relay (not on the relay allowlist, and the bridge marks every request it forwards with `X-Aiagent-Via-Relay`, which the handler refuses). Nothing in the app calls it yet; no version bump (docs/BIND_PROOF_HOST.md).
