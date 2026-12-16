@@ -87,6 +87,7 @@ and not to the plan's 5-hour or 7-day window. So:
 
 ## Heavy sessions and context
 
+- Before anyone types `/clear` (a person, the PM or a script): read the session's last reply. If it asks the person something (a question, numbered options, an approval), it is not done: leave it, and clear only after the answer. "Done" in the footer only means the turn ended.
 - A long conversation is re-read every turn: cache reads dominate the week. When a
   task is handed in or done, write `HANDOFF.md` and `/clear` (`aiagent job-done`
   does both for you); do not carry a finished task's context into the next one.
