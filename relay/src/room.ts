@@ -10,6 +10,7 @@ import {
   CLOSE_OVER_BUDGET,
   MAX_CONTROL,
   MAX_DEVICES,
+  MAX_DEVICES_PAID,
   MAX_FRAME,
   MAX_QUEUED,
   NOSERVER,
@@ -17,6 +18,8 @@ import {
   SERVER_BUDGET_FRAMES,
   SERVER_MAX_QUEUED,
   type Attachment,
+  type Entitlement,
+  type Usage,
   charge,
   ctEqualHex,
   ctIncludes,
@@ -25,8 +28,20 @@ import {
   parseControl,
   parseServerFrame,
   prefixFrame,
+  presenceMode,
+  quotaLimits,
+  rollUsage,
   routePath,
+  verifyEntitlement,
 } from './proto';
+
+/** Close code for a missing, invalid or expired entitlement (server refused, device cut) and for a quota. */
+export const CLOSE_ENTITLEMENT = 4403;
+export const CLOSE_QUOTA = 4429;
+/** Frames further apart than this are not "live time": the room was asleep (it hibernates after 10 s). */
+const LIVE_GAP_MS = 120_000;
+/** Usage is written to storage at most this often (and when a limit is hit): a write per frame would cost more than the frame. */
+const FLUSH_MS = 5_000;
 
 async function sha256Hex(s: string): Promise<string> {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
@@ -90,6 +105,111 @@ function safeSend(ws: WebSocket, data: string | ArrayBuffer) {
 }
 
 export class RelayRoom extends DurableObject<Record<string, unknown>> {
+  /** In-memory copies of the entitlement and the usage counters (storage is the truth after hibernation). */
+  private entMem: Entitlement | null | undefined;
+  private usageMem: Usage | undefined;
+  private flushedAt = 0;
+
+  /** The clock; a test replaces it. */
+  now(): number {
+    return Date.now();
+  }
+
+  private enforcing(): boolean {
+    const k = this.env.ENTITLEMENT_PUBKEY;
+    return typeof k === 'string' && k !== '';
+  }
+
+  private async entitlement(): Promise<Entitlement | null> {
+    if (this.entMem === undefined) this.entMem = (await this.ctx.storage.get<Entitlement>('ent')) ?? null;
+    return this.entMem;
+  }
+
+  /** The stored entitlement while it has not expired; null otherwise. */
+  private async validEnt(): Promise<Entitlement | null> {
+    const e = await this.entitlement();
+    return e && e.exp * 1000 > this.now() ? e : null;
+  }
+
+  private async usage(): Promise<Usage> {
+    if (!this.usageMem) this.usageMem = await this.ctx.storage.get<Usage>('usage');
+    this.usageMem = rollUsage(this.usageMem, this.now());
+    return this.usageMem;
+  }
+
+  private async overQuota(ent: Entitlement, u: Usage): Promise<'minutes' | 'upload' | null> {
+    const lim = quotaLimits(this.env, ent.tier);
+    if (lim.minutesPerDay !== undefined && u.ms >= lim.minutesPerDay * 60_000) return 'minutes';
+    if (lim.uploadMbPerMonth !== undefined && u.bytes >= lim.uploadMbPerMonth * 1024 * 1024) return 'upload';
+    return null;
+  }
+
+  private quotaMsg(u: Usage): string {
+    return JSON.stringify({ op: 'quota', minutes: Math.floor(u.ms / 60_000), bytes: u.bytes });
+  }
+
+  /** Counts one frame (live time and, from a device, upload bytes). Returns false when the devices were cut. */
+  private async account(uploadBytes: number): Promise<boolean> {
+    if (!this.enforcing()) return true;
+    const now = this.now();
+    const ent = await this.validEnt();
+    if (!ent) {
+      this.closeDevices(CLOSE_ENTITLEMENT, 'entitlement expired');
+      return false;
+    }
+    const u = await this.usage();
+    const gap = now - u.last;
+    if (u.last > 0 && gap > 0 && gap <= LIVE_GAP_MS) u.ms += gap;
+    u.last = now;
+    u.bytes += uploadBytes;
+    const over = await this.overQuota(ent, u);
+    if (over || now - this.flushedAt >= FLUSH_MS) {
+      this.flushedAt = now;
+      await this.ctx.storage.put('usage', u);
+      const server = await this.server();
+      if (server) safeSend(server, this.quotaMsg(u));
+    }
+    if (over) {
+      this.closeDevices(CLOSE_QUOTA, `quota exceeded: ${over}`);
+      return false;
+    }
+    return true;
+  }
+
+  private closeDevices(code: number, reason: string) {
+    for (const d of this.ctx.getWebSockets('device')) safeClose(d, code, reason);
+  }
+
+  /** Tells the server why and closes it. The reasons are fixed texts, never the token. */
+  private async refuse(ws: WebSocket, reason: string) {
+    safeSend(ws, JSON.stringify({ op: 'refused', reason }));
+    safeClose(ws, CLOSE_ENTITLEMENT, reason);
+    await this.serverDropped(ws);
+  }
+
+  /** op register: bind this server to its entitlement and tell it the presence schedule and the quota numbers. */
+  private async register(ws: WebSocket, token: string | undefined) {
+    const always = typeof this.env.PRESENCE_ALWAYS === 'string' && this.env.PRESENCE_ALWAYS !== '';
+    if (!this.enforcing()) {
+      const mode = presenceMode(undefined, always);
+      if (mode !== 'off') safeSend(ws, JSON.stringify({ op: 'presence', mode }));
+      return;
+    }
+    if (token === undefined) return this.refuse(ws, 'entitlement required');
+    const sid = (await this.ctx.storage.get<string>('sid')) ?? '';
+    const v = await verifyEntitlement(token, this.env.ENTITLEMENT_PUBKEY as string, sid, Math.floor(this.now() / 1000));
+    if (!v.ok) {
+      const r = v.reason === 'expired' ? 'entitlement expired' : v.reason === 'wrong server' ? 'entitlement wrong server' : 'entitlement invalid';
+      return this.refuse(ws, r);
+    }
+    this.entMem = v.ent;
+    await this.ctx.storage.put('ent', v.ent);
+    const u = await this.usage();
+    safeSend(ws, JSON.stringify({ op: 'bound' }));
+    safeSend(ws, JSON.stringify({ op: 'presence', mode: presenceMode(v.ent.tier, always) }));
+    safeSend(ws, this.quotaMsg(u));
+  }
+
   constructor(ctx: DurableObjectState, env: Record<string, unknown>) {
     super(ctx, env);
     // Answered by the runtime without waking the object.
@@ -135,6 +255,8 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
   private async acceptServer(request: Request): Promise<Response> {
     const key = request.headers.get('X-Relay-Server-Key');
     if (!isHash(key)) return new Response('unauthorized', { status: 401 });
+    const sid = routePath(request.method, new URL(request.url))?.serverId;
+    if (sid && (await this.ctx.storage.get<string>('sid')) !== sid) await this.ctx.storage.put('sid', sid);
     const hash = await sha256Hex(key);
     const stored = await this.ctx.storage.get<string>('serverKeyHash');
     if (stored === undefined) await this.ctx.storage.put('serverKeyHash', hash);
@@ -166,7 +288,14 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
     if (!ctIncludes(allow, device) && !(Date.now() < pairUntil * 1000)) {
       return new Response('forbidden', { status: 403 });
     }
-    if (this.ctx.getWebSockets('device').length >= MAX_DEVICES) {
+    let cap = MAX_DEVICES;
+    if (this.enforcing()) {
+      const ent = await this.validEnt();
+      if (!ent) return new Response('entitlement required', { status: 403 });
+      if (await this.overQuota(ent, await this.usage())) return new Response('quota exceeded', { status: 429 });
+      cap = Math.min(ent.maxDevices, MAX_DEVICES_PAID);
+    }
+    if (this.ctx.getWebSockets('device').length >= cap) {
       return new Response('too many devices', { status: 429 });
     }
     // Between this cap check and acceptWebSocket only storage is awaited, so the input gate keeps
@@ -210,6 +339,7 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
   private async fromDevice(ws: WebSocket, connId: number, message: string | ArrayBuffer) {
     if (typeof message === 'string') return; // devices speak binary only
     if (message.byteLength > MAX_FRAME) return safeClose(ws, 1009, 'frame too big');
+    if (!(await this.account(message.byteLength))) return;
     const server = await this.server();
     if (!server) return safeSend(ws, NOSERVER);
     if (!relayTo(server, prefixFrame(connId, message), SERVER_MAX_QUEUED)) await this.serverDropped(server);
@@ -220,6 +350,8 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
       if (message.length > MAX_CONTROL) return this.dropServer(ws, 'control too big');
       const c = parseControl(message, Math.floor(Date.now() / 1000));
       if (!c) return;
+      if (c.op === 'register') return this.register(ws, c.token);
+      if (this.enforcing() && !(await this.validEnt())) return this.refuse(ws, 'entitlement required');
       if (c.op === 'allow') await this.ctx.storage.put('allow', c.devices);
       else if (c.op === 'pair') await this.ctx.storage.put('pairUntil', c.until);
       else if (c.op === 'deny') await this.deny(ws, c.device);
@@ -233,6 +365,7 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
       return;
     }
     if (message.byteLength > MAX_FRAME + 4) return this.dropServer(ws, 'frame too big');
+    if (this.enforcing() && !(await this.validEnt())) return this.refuse(ws, 'entitlement required');
     const f = parseServerFrame(message);
     if (!f) return;
     const target = this.ctx.getWebSockets(`c${f.connId}`)[0];
@@ -240,6 +373,7 @@ export class RelayRoom extends DurableObject<Record<string, unknown>> {
     // A slow or flooded device is closed on its own; the server and other devices are untouched.
     const ta = attachmentOf(target);
     if (ta && !withinBudget(target, ta, 'down', f.payload.byteLength)) return;
+    if (!(await this.account(0))) return;
     relayTo(target, f.payload, MAX_QUEUED);
   }
 

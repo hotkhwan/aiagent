@@ -164,3 +164,47 @@ func TestRelayTestOrigin(t *testing.T) {
 		t.Errorf("noise off: %q", got)
 	}
 }
+
+// The per-host switch's status adapter: no runtime means no link (the status route says "available": false),
+// and a running one maps field for field, with nothing else (no tier, no token) in the way.
+func TestRelayLinkAdapter(t *testing.T) {
+	if relayLinkOf(nil) != nil {
+		t.Fatal("a nil runtime must give a nil link")
+	}
+	got := toLinkStatus(relayclient.Status{Connected: true, Bound: true, Refused: "entitlement expired", MinutesToday: 7, BytesThisMonth: 99})
+	want := world.RelayLinkStatus{Connected: true, Bound: true, Refused: "entitlement expired", MinutesToday: 7, BytesThisMonth: 99}
+	if got != want {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+// Noise on but the per-host switch off (the default): the relay is never dialed. Turning it on dials.
+func TestRelaySwitchOffNeverDialsAndOnDoes(t *testing.T) {
+	url, hits := relaySpy(t)
+	dir, err := os.MkdirTemp("", "relayswitch") // the client goroutine may still be writing when the test ends
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { time.Sleep(200 * time.Millisecond); _ = os.RemoveAll(dir) })
+	store := world.NewStore(dir)
+	svc := world.NewService(store, nil, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if _, err := startRelay(ctx, fiber.New(), store, true, relayclient.Options{URL: url, StateDir: dir, Gate: svc.RelayEnabled}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(400 * time.Millisecond)
+	if hits.Load() != 0 {
+		t.Fatalf("the relay was dialed %d time(s) with the switch off", hits.Load())
+	}
+	if _, err := svc.SetUseRelay(true); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(6 * time.Second) // the gate is looked at every 2 s
+	for hits.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if hits.Load() == 0 {
+		t.Fatal("the switch was turned on but the relay was never dialed")
+	}
+}

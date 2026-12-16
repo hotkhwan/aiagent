@@ -104,6 +104,11 @@ type Policy struct {
 	// quota (quotadowngrade.go). Off by default. QuotaDowngradePct (0 = unset)
 	// is an extra trigger: the Claude 7-day used percent at or above it.
 	// Admin only; POST /policy/quota-downgrade or policy.json.
+	// UseRelay: this host dials the relay Worker (--relay-noise) only while it is on. Off by default: a
+	// self-hosted server that does not use our relay is free and unlimited. Admin only; POST /relay/enable
+	// or policy.json (relay_switch.go).
+	UseRelay bool `json:"useRelay"`
+
 	QuotaDowngrade    bool    `json:"quotaDowngrade"`
 	QuotaDowngradePct float64 `json:"quotaDowngradePct,omitempty"`
 }

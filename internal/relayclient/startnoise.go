@@ -23,6 +23,9 @@ type NoiseRuntime struct {
 	id      *relaycrypto.ServerIdentity
 }
 
+// Status is the relay client's status for GET /relay/status (quota.go).
+func (r *NoiseRuntime) Status() Status { return r.Client.Status() }
+
 // ServerID is the id the relay room is named by: derived from the identity's keys, never chosen.
 func (r *NoiseRuntime) ServerID() string { return r.id.ServerID() }
 
@@ -83,7 +86,12 @@ func StartNoise(ctx context.Context, o Options, app AppFunc) (*NoiseRuntime, err
 		URL: o.URL, ServerID: id.ServerID(), KeyPath: filepath.Join(o.StateDir, KeyFileName),
 		Handler: h, AllowFn: st.ActiveHashes, Revocations: st, Logger: o.Logger,
 		HandshakeTimeout: o.HandshakeTimeout, ConnIdleTimeout: o.ConnIdleTimeout,
+		// quota.go: the entitlement token (a file in the state dir, never logged), the per-host switch, and the
+		// presence schedule the Worker chooses
+		Register: true, Gate: o.Gate,
+		EntitlementFn: func() string { return ReadEntitlementToken(filepath.Join(o.StateDir, EntitlementFileName)) },
 	}
+	h.Presence = &Presence{Mode: c.PresenceMode}
 	h.CloseConn = c.CloseConn
 	pg.OnWindow, pg.OnAllowChanged = c.SetPairWindow, c.NotifyDevicesChanged
 	rt := &NoiseRuntime{Store: st, Server: srv, Handler: h, Client: c, Pairing: pg, id: id,

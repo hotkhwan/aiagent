@@ -118,3 +118,19 @@ func relayTestOrigin(rt *relayclient.NoiseRuntime, relayURL string) string {
 
 // relayHostRE: letters, digits, dots and hyphens (a DNS name or an IPv4 literal), or an IPv6 literal's hex and colons.
 var relayHostRE = regexp.MustCompile(`^(?:[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?|[0-9A-Fa-f:]+)$`)
+
+// relayLinkOf is the running relay client as GET /relay/status sees it; nil when --relay-noise is off.
+func relayLinkOf(rt *relayclient.NoiseRuntime) world.RelayLink {
+	if rt == nil {
+		return nil
+	}
+	return linkAdapter{rt}
+}
+
+type linkAdapter struct{ rt *relayclient.NoiseRuntime }
+
+func (a linkAdapter) Status() world.RelayLinkStatus { return toLinkStatus(a.rt.Status()) }
+
+func toLinkStatus(s relayclient.Status) world.RelayLinkStatus {
+	return world.RelayLinkStatus{Connected: s.Connected, Bound: s.Bound, Refused: s.Refused, MinutesToday: s.MinutesToday, BytesThisMonth: s.BytesThisMonth}
+}
