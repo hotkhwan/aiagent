@@ -34,6 +34,13 @@ It exists to measure routing, hibernation, reconnect behaviour and cost on a rea
 One small addition beyond the contract text: when a server socket (re)connects, the DO sends `open` for every device
 socket that is still connected, so the server can rebuild its connId table after a reconnect.
 
+## Entitlement and quota (optional, off by default)
+
+With the variable `ENTITLEMENT_PUBKEY` set, a server must present a signed entitlement token (`register` control
+message), devices are capped by it, and daily live minutes and monthly upload bytes are counted against the Worker
+variables `QUOTA_MINUTES_PER_DAY`, `QUOTA_UPLOAD_MB_PER_MONTH` and `QUOTA_TIERS`. Unset, none of this exists.
+Format, behaviour and what is not enforced: `docs/V6_RELAY_QUOTA.md`.
+
 ## What v0 is not
 
 Not encrypted (the relay can read frames), no accounts, no push, no production routes or custom domain

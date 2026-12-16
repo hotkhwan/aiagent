@@ -148,6 +148,15 @@ type Client struct {
 	// Revocations lists revoked devices the relay has not confirmed removing; they are sent as deny on
 	// every connect and retried until the relay answers denied.
 	Revocations RelayRevocations
+	// Register sends {"op":"register"} (with the entitlement token EntitlementFn returns, if any) as the first message
+	// of every session, so a Worker that enforces entitlements can bind this server (quota.go). Off: nothing is sent,
+	// byte for byte as before. The token is never logged.
+	Register      bool
+	EntitlementFn func() string
+	// Gate, when set, is the per-host "use the relay" switch: the client dials only while it returns true and ends a
+	// live session when it turns false. GateSleep is its poll wait (test seam; default a 2 s context-aware sleep).
+	Gate      func() bool
+	GateSleep func(ctx context.Context, d time.Duration) error
 	// RetrySleep waits between deny retries (test seam); default is a context-aware sleep.
 	RetrySleep func(ctx context.Context, d time.Duration) error
 
@@ -168,6 +177,7 @@ type Client struct {
 	// (default 5 min). Only for a Handler that implements HandshakeReporter (R7-M2).
 	ConnIdleTimeout time.Duration
 
+	sb       statusBox
 	once     sync.Once
 	wake     chan struct{}           // NotifyDevicesChanged, capacity 1
 	pairWake chan struct{}           // SetPairWindow, capacity 1
@@ -200,6 +210,9 @@ func (c *Client) defaults() {
 		}
 		if c.Sleep == nil {
 			c.Sleep = sleepCtx
+		}
+		if c.GateSleep == nil {
+			c.GateSleep = sleepCtx
 		}
 		if c.RetrySleep == nil {
 			c.RetrySleep = sleepCtx
@@ -316,6 +329,9 @@ func (c *Client) Run(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if err := c.waitGate(ctx); err != nil {
+			return err
+		}
 		began := c.Now()
 		err := c.session(ctx, u, key)
 		if ctx.Err() != nil {
@@ -395,6 +411,13 @@ func (c *Client) session(ctx context.Context, u, key string) error {
 
 	c.cur.Store(s)
 	defer c.cur.CompareAndSwap(s, nil)
+	c.setStatus(func(st *Status) { st.Connected, st.Bound, st.Refused = true, false, "" })
+	defer c.setStatus(func(st *Status) { st.Connected, st.Bound = false, false })
+	if c.Register { // first, so a Worker that enforces entitlements knows this server before it sees the allow list
+		if err := s.sendRegister(); err != nil {
+			return err
+		}
+	}
 	if err := s.sendAllow(); err != nil {
 		return err
 	}
@@ -411,6 +434,10 @@ func (c *Client) session(ctx context.Context, u, key string) error {
 	go s.revokeLoop() // sends the pending denies right after the allow
 	s.wg.Add(1)
 	go s.heartbeat()
+	if c.Gate != nil {
+		s.wg.Add(1)
+		go s.gateLoop()
+	}
 	return s.readLoop()
 }
 
@@ -472,6 +499,9 @@ type controlMsg struct {
 	Gen  json.RawMessage
 	// Device is the deviceHash of a relay "denied" confirmation.
 	Device string
+	// The Worker's quota answers (quota.go): minutes/bytes are numbers, mode a presence schedule, reason a refusal.
+	Minutes, Bytes json.RawMessage
+	Mode, Reason   string
 }
 
 // decodeControl reads one control message strictly (R5-2). encoding/json is
@@ -496,7 +526,7 @@ func decodeControl(b []byte) (m controlMsg, ok bool) {
 			return m, false
 		}
 		var field string
-		for _, known := range [...]string{"op", "conn", "gen", "device"} {
+		for _, known := range [...]string{"op", "conn", "gen", "device", "minutes", "bytes", "mode", "reason"} {
 			if strings.EqualFold(k, known) {
 				if k != known || seen[k] {
 					return m, false
@@ -525,6 +555,18 @@ func decodeControl(b []byte) (m controlMsg, ok bool) {
 			if json.Unmarshal(raw, &m.Device) != nil {
 				return m, false
 			}
+		case "minutes":
+			m.Minutes = raw
+		case "bytes":
+			m.Bytes = raw
+		case "mode":
+			if json.Unmarshal(raw, &m.Mode) != nil {
+				return m, false
+			}
+		case "reason":
+			if json.Unmarshal(raw, &m.Reason) != nil {
+				return m, false
+			}
 		}
 	}
 	if _, err := dec.Token(); err != nil {
@@ -541,6 +583,9 @@ func (s *session) control(b []byte) {
 		return
 	}
 	m, ok := decodeControl(b)
+	if ok && s.quotaControl(m) {
+		return
+	}
 	if ok && m.Op == "denied" {
 		s.denied(m.Device)
 		return
@@ -840,6 +885,9 @@ type Options struct {
 	Logger   *log.Logger
 	// HandshakeTimeout and ConnIdleTimeout are the Client fields of the same name (0: 10 s and 5 min).
 	HandshakeTimeout, ConnIdleTimeout time.Duration
+	// Gate is the per-host "use the relay" switch (--relay-noise only): the client dials only while it returns true.
+	// nil: always on (the echo path and the tests).
+	Gate func() bool
 	// Stream serves the bridge's stream route GET /events (--relay-noise only, slice A6; nil: 501).
 	Stream AppFunc
 }

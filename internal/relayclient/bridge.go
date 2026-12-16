@@ -240,10 +240,17 @@ const bodyWait = 5 * time.Second
 
 // Handler serves request streams of one Noise session; deviceHash is that session's device (from
 // Session.DeviceHash), the only identity the token is held against.
-func (b *Bridge) Handler(deviceHash string) relaymux.Handler {
+func (b *Bridge) Handler(deviceHash string) relaymux.Handler { return b.HandlerWith(deviceHash, nil) }
+
+// HandlerWith is Handler for a connection that also serves the presence routes of pc (presence.go). With pc nil
+// those paths are not routes at all (404), exactly as before.
+func (b *Bridge) HandlerWith(deviceHash string, pc *presenceConn) relaymux.Handler {
 	return func(ctx context.Context, s *relaymux.Stream) {
 		hdr, err := s.Header(ctx)
 		if err != nil {
+			return
+		}
+		if pc != nil && pc.serve(ctx, s, hdr) {
 			return
 		}
 		res := b.DoBody(ctx, deviceHash, hdr, s)

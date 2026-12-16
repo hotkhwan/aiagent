@@ -105,12 +105,13 @@ export function parseServerFrame(frame: ArrayBuffer): { connId: number; payload:
 }
 
 export type Control =
+  | { op: 'register'; token?: string }
   | { op: 'allow'; devices: string[] }
   | { op: 'pair'; until: number }
   | { op: 'deny'; device: string }
   | { op: 'close'; conn: number; gen?: number };
 
-const CONTROL_KEYS = new Set(['op', 'devices', 'device', 'until', 'conn', 'gen']);
+const CONTROL_KEYS = new Set(['op', 'devices', 'device', 'until', 'conn', 'gen', 'token']);
 
 /**
  * Top-level keys of a JSON object text that JSON.parse already accepted, decoded (so "\u0067en" is "gen"),
@@ -169,6 +170,11 @@ export function parseControl(text: string, nowSeconds: number): Control | null {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;
   const o = v as Record<string, unknown>;
   switch (o.op) {
+    case 'register': {
+      // The optional entitlement token (docs/V6_RELAY_QUOTA.md). Never logged; checked later, with the key.
+      if (o.token === undefined) return { op: 'register' };
+      return typeof o.token === 'string' && o.token.length <= MAX_TOKEN ? { op: 'register', token: o.token } : null;
+    }
     case 'allow': {
       if (!Array.isArray(o.devices) || o.devices.length > MAX_ALLOW || !o.devices.every(isHash)) return null;
       return { op: 'allow', devices: [...new Set(o.devices as string[])] };
@@ -272,3 +278,132 @@ export function parseAttachment(raw: unknown): Attachment | null {
 }
 
 export const NOSERVER = JSON.stringify({ op: 'noserver' });
+
+// ---- Entitlement token and quota (docs/V6_RELAY_QUOTA.md) -------------------------------------------------------
+// The push Worker signs; this Worker only holds the PUBLIC key (variable ENTITLEMENT_PUBKEY). Unset = no enforcement.
+
+export const MAX_TOKEN = 1024;
+/** Most devices a token may allow at once (Ultra is 10); without enforcement the old MAX_DEVICES applies. */
+export const MAX_DEVICES_PAID = 16;
+const ENT_DOMAIN = 'aiagent.entitlement.v1\n';
+const TIERS = ['starter', 'max', 'ultra'] as const;
+export type Tier = (typeof TIERS)[number];
+const isTier = (t: unknown): t is Tier => typeof t === 'string' && (TIERS as readonly string[]).includes(t);
+
+export interface Entitlement {
+  sid: string;
+  tier: Tier;
+  /** Unix seconds. */
+  exp: number;
+  iat: number;
+  maxDevices: number;
+}
+export type EntitlementResult = { ok: true; ent: Entitlement } | { ok: false; reason: string };
+
+function b64urlDecode(s: string): Uint8Array | null {
+  if (!/^[A-Za-z0-9_-]*$/.test(s) || s.length % 4 === 1) return null;
+  try {
+    const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/'));
+    return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Token = "v1." + base64url(payload JSON) + "." + base64url(Ed25519 signature) over
+ * "aiagent.entitlement.v1\n" + the payload text exactly as sent. Payload: sid, tier, exp, iat (unix seconds),
+ * maxDevices. The signature is checked before the payload is parsed. Never throws; never logs the token.
+ */
+export async function verifyEntitlement(token: unknown, pubkey: string, serverId: string, nowSec: number): Promise<EntitlementResult> {
+  const bad = (reason: string): EntitlementResult => ({ ok: false, reason });
+  if (typeof token !== 'string' || token.length > MAX_TOKEN) return bad('malformed');
+  const parts = token.split('.');
+  if (parts.length !== 3 || parts[0] !== 'v1' || !parts[1] || !parts[2]) return bad('malformed');
+  const sig = b64urlDecode(parts[2]);
+  const key = b64urlDecode(pubkey);
+  if (!sig || sig.length !== 64) return bad('malformed');
+  if (!key || key.length !== 32) return bad('bad key');
+  let ok = false;
+  try {
+    const k = await crypto.subtle.importKey('raw', key, { name: 'Ed25519' }, false, ['verify']);
+    ok = await crypto.subtle.verify({ name: 'Ed25519' }, k, sig, new TextEncoder().encode(ENT_DOMAIN + parts[1]));
+  } catch {
+    return bad('bad key');
+  }
+  if (!ok) return bad('signature');
+  const raw = b64urlDecode(parts[1]);
+  let o: Record<string, unknown>;
+  try {
+    o = JSON.parse(new TextDecoder().decode(raw!));
+  } catch {
+    return bad('malformed');
+  }
+  const { sid, tier, exp, iat, maxDevices } = o ?? {};
+  const int = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+  if (typeof sid !== 'string' || !isTier(tier) || !int(exp) || !int(iat) || !int(maxDevices)) return bad('malformed');
+  if (maxDevices < 1 || maxDevices > MAX_DEVICES_PAID || iat > nowSec + 300) return bad('malformed');
+  if (sid !== serverId) return bad('wrong server');
+  if (exp <= nowSec) return bad('expired');
+  return { ok: true, ent: { sid, tier, exp, iat, maxDevices } };
+}
+
+export interface QuotaLimits {
+  minutesPerDay?: number;
+  uploadMbPerMonth?: number;
+}
+
+const pos = (v: unknown): number | undefined => {
+  const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : typeof v === 'number' ? v : NaN;
+  return Number.isFinite(n) && n >= 0 ? n : undefined;
+};
+
+/**
+ * Limits of one tier from Worker variables: QUOTA_MINUTES_PER_DAY and QUOTA_UPLOAD_MB_PER_MONTH for every tier,
+ * QUOTA_TIERS (JSON {"starter":{"minutesPerDay":30,"uploadMbPerMonth":500}}) per tier on top. A value that is not
+ * set (or not a number) is "no limit": these are guard rails, set by the operator, never constants here.
+ */
+export function quotaLimits(env: Record<string, unknown>, tier: Tier): QuotaLimits {
+  const out: QuotaLimits = {};
+  const m = pos(env.QUOTA_MINUTES_PER_DAY);
+  const u = pos(env.QUOTA_UPLOAD_MB_PER_MONTH);
+  if (m !== undefined) out.minutesPerDay = m;
+  if (u !== undefined) out.uploadMbPerMonth = u;
+  if (typeof env.QUOTA_TIERS === 'string') {
+    try {
+      const t = (JSON.parse(env.QUOTA_TIERS) as Record<string, Record<string, unknown>>)?.[tier];
+      const tm = pos(t?.minutesPerDay);
+      const tu = pos(t?.uploadMbPerMonth);
+      if (tm !== undefined) out.minutesPerDay = tm;
+      if (tu !== undefined) out.uploadMbPerMonth = tu;
+    } catch {
+      /* a broken map is ignored: the plain variables stand */
+    }
+  }
+  return out;
+}
+
+/** Live time (ms) today and upload bytes this month, by UTC day and UTC month; `last` is the last activity (ms). */
+export interface Usage {
+  day: string;
+  ms: number;
+  month: string;
+  bytes: number;
+  last: number;
+}
+
+export function rollUsage(u: Usage | undefined, nowMs: number): Usage {
+  const iso = new Date(nowMs).toISOString();
+  const day = iso.slice(0, 10);
+  const month = iso.slice(0, 7);
+  const base = u ?? { day, ms: 0, month, bytes: 0, last: 0 };
+  return { day, ms: base.day === day ? base.ms : 0, month, bytes: base.month === month ? base.bytes : 0, last: base.last };
+}
+
+/** "off", the Starter schedule (every 10 min), or the long one (random 90 to 120 min). Without a tier: Starter only if PRESENCE_ALWAYS. */
+export type PresenceMode = 'off' | 'starter' | 'long';
+export function presenceMode(tier: Tier | undefined, always: boolean): PresenceMode {
+  if (tier === 'max' || tier === 'ultra') return 'long';
+  if (tier === 'starter') return 'starter';
+  return always ? 'starter' : 'off';
+}

@@ -25,6 +25,8 @@
 //	POST /aiagent/api/connect/pair     token — {origin} → one-time pairing code + QR for the phone app (pair.go)
 //	POST /aiagent/api/connect/pair/cancel token — ends one of the caller's pairing codes, by id (pair.go)
 //	POST /aiagent/api/connect/pair/confirm admin — {sas} the 6 digits a phone paired over the relay shows (pair_relay.go; absent unless --relay-noise)
+//	POST /aiagent/api/relay/enable    admin web token only, never over the relay — {enabled} → the per-host "use the relay" switch, default off (relay_switch.go)
+//	GET  /aiagent/api/relay/status    admin web token only, never over the relay — switch, connected, bound, quota numbers (no tier, no secret)
 //	POST /aiagent/api/relay/bind-proof admin web token only, never over the relay — {store,sid} → the host's bind proof for the push Worker (bindproof_http.go; 503 unless --relay-noise)
 //	GET  /aiagent/api/connect/devices     token — paired phones in the caller's scope (devices.go)
 //	POST /aiagent/api/connect/devices/:id/revoke token — end one paired phone (devices.go)
@@ -158,6 +160,8 @@ type Service struct {
 	bindNow         func() time.Time
 	bindRand        io.Reader
 	bindHits        map[string][]time.Time
+	// RelayLink is the running relay client's status for GET /relay/status (relay_switch.go); nil with --relay-noise off.
+	RelayLink RelayLink
 	// AllowSharedUsers lets a user identity be made without --os-users
 	// (AIAGENT_ALLOW_SHARED_USERS=1, sharedmode.go); off by default.
 	AllowSharedUsers bool
@@ -641,6 +645,8 @@ func (s *Service) Mount(app *fiber.App) {
 	api.Post("/connect/pair/cancel", s.handleConnectPairCancel)
 	api.Post("/connect/pair/confirm", s.handlePairConfirm)
 	api.Post("/relay/bind-proof", s.handleBindProof)
+	api.Post("/relay/enable", s.handleRelayEnable)
+	api.Get("/relay/status", s.handleRelayStatus)
 	api.Get("/connect/devices", s.handleDeviceList)
 	api.Post("/connect/devices/:id/revoke", s.handleDeviceRevoke)
 	api.Post("/login-qr/:id/info", s.handleLoginQRInfo)

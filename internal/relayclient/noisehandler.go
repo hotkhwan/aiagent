@@ -45,6 +45,9 @@ type NoiseHandler struct {
 	// one-time ticket) before it has a key on the allowlist. nil: PAIR_M1 is refused like any other bad
 	// first message.
 	Pairing *PairGate
+	// Presence, when set, runs the presence check ("still here?", presence.go) on every bridged connection.
+	// nil: the presence routes do not exist.
+	Presence *Presence
 
 	mu sync.Mutex
 	// State is keyed by connection id AND the relay's generation, so a late
@@ -568,11 +571,29 @@ func (t *muxTransport) Close() error { t.once.Do(func() { close(t.done) }); retu
 // the device's close) the relay connection is closed too. h.mu is held.
 func (h *NoiseHandler) newMuxLocked(k connRef, sess *relaycrypto.Session, send func([]byte) error) (*muxState, error) {
 	tr := &muxTransport{in: make(chan []byte, muxInbox), send: send, done: make(chan struct{})}
-	conn, err := relaymux.NewConn(relaymux.RoleServer, tr, sess, relaymux.Options{Limits: h.MuxLimits, Handler: h.Bridge.Handler(sess.DeviceHash())})
+	var pc *presenceConn
+	if h.Presence != nil {
+		pc = h.Presence.newConn()
+	}
+	conn, err := relaymux.NewConn(relaymux.RoleServer, tr, sess, relaymux.Options{Limits: h.MuxLimits, Handler: h.Bridge.HandlerWith(sess.DeviceHash(), pc)})
 	if err != nil {
 		return nil, err
 	}
 	ms := &muxState{conn: conn, tr: tr}
+	if pc != nil {
+		// an unanswered presence check ends this connection only: its session here and its socket at the relay
+		go pc.run(conn.Done(), func() {
+			h.mu.Lock()
+			own := h.muxes[k] == ms
+			h.mu.Unlock()
+			if own {
+				h.ClosedGen(k.id, k.gen)
+				if h.CloseConn != nil {
+					h.CloseConn(k.id, k.gen)
+				}
+			}
+		})
+	}
 	go func() {
 		<-conn.Done()
 		h.mu.Lock()
