@@ -1,7 +1,9 @@
 package relayclient
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"time"
 
@@ -20,7 +22,11 @@ func FiberApp(app *fiber.App, host string) AppFunc {
 		if err := ctx.Err(); err != nil {
 			return Response{}, err
 		}
-		hr, err := http.NewRequestWithContext(ctx, r.Method, "http://"+host+r.Path, nil)
+		var body io.Reader
+		if r.Body != nil {
+			body = bytes.NewReader(r.Body)
+		}
+		hr, err := http.NewRequestWithContext(ctx, r.Method, "http://"+host+r.Path, body)
 		if err != nil {
 			return Response{}, err
 		}

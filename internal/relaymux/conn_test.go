@@ -172,7 +172,7 @@ func TestLimitsCanOnlyBeLowered(t *testing.T) {
 	if err != nil || got != d {
 		t.Fatalf("zero limits must resolve to the defaults: %+v %v", got, err)
 	}
-	if d.MaxFrameBody != 65000 || d.MaxStreams != 8 || d.StreamWindow != 65536 || d.ConnWindow != 262144 || d.MaxHeaderBytes != 8192 || d.MaxRequestBody != 65536 {
+	if d.MaxFrameBody != 65000 || d.MaxStreams != 8 || d.StreamWindow != 65536 || d.ConnWindow != 262144 || d.MaxHeaderBytes != 8192 || d.MaxRequestBody != 4<<20+64<<10 {
 		t.Fatalf("defaults differ from plan 4.3: %+v", d)
 	}
 }

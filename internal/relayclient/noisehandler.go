@@ -294,6 +294,9 @@ func (h *NoiseHandler) RevokeDevice(deviceHash string) (bool, error) {
 	// 1. The revoke itself, at once and in full: the allowlist and the store change now, so no new IK of this
 	// device is accepted from here on. Only the closing of the live Noise sessions is held back (step 3).
 	known, finishRevoke, err := h.Server.RevokeDeviceDeferred(deviceHash)
+	if h.Bridge != nil {
+		h.Bridge.idem().dropDevice(deviceHash) // G2: a revoked device's retry keys go with it
+	}
 	var ended []connRef
 	var muxes []*muxState
 	var sessions []*relaycrypto.Session
@@ -337,6 +340,9 @@ func (h *NoiseHandler) RevokeDevice(deviceHash string) (bool, error) {
 		for _, k := range ended {
 			h.CloseConn(k.id, k.gen)
 		}
+	}
+	if h.Bridge != nil {
+		h.Bridge.idem().dropDevice(deviceHash) // again: an answer that finished while the session closed
 	}
 	return known, err
 }

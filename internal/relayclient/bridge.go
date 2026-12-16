@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hotkhwan/aiagent/internal/relaycrypto"
@@ -17,6 +18,7 @@ type Request struct {
 	Method string
 	Path   string // the app's own path, taken from the allowlist table, never from the client
 	Header http.Header
+	Body   []byte // a mutation's body, already capped and read in full (slice G2); nil for a GET
 }
 
 // Response is what the app answered.
@@ -47,6 +49,31 @@ type Bridge struct {
 	Stream AppFunc
 	Store  *relaycrypto.DeviceStore
 	Logger interface{ Printf(string, ...any) }
+
+	// Slice G2. Now and BodyTimeout are for tests; zero means the clock and the per-route timeouts.
+	Now         func() time.Time
+	BodyTimeout time.Duration
+
+	once  sync.Once
+	idemS *idemStore
+	upSem upSlots
+}
+
+func (b *Bridge) setup() {
+	b.once.Do(func() {
+		b.idemS = &idemStore{}
+		b.idemS.init()
+	})
+}
+
+// idem is the idempotency store of this bridge (G2).
+func (b *Bridge) idem() *idemStore { b.setup(); return b.idemS }
+
+func (b *Bridge) now() time.Time {
+	if b.Now != nil {
+		return b.Now()
+	}
+	return time.Now()
 }
 
 // ViaRelayHeader marks every request the bridge hands to the app. It is the same string as
@@ -55,7 +82,7 @@ const ViaRelayHeader = "X-Aiagent-Via-Relay"
 
 // routes is the whole relay allowlist (plan 4.4, phase 1). The key is matched byte for byte against what
 // the client sent; the value is the path the app is called with, so no client byte ever reaches the app's
-// router. Mutations stay closed until gate G2.
+// router. The mutation routes of gate G2 are in bridge_mutate.go.
 var routes = map[string]struct {
 	appPath string
 	stream  bool
@@ -81,14 +108,14 @@ const (
 	maxHeaderValue = 512 // also the token's cap, like the Worker's
 )
 
-// pickHeaders keeps only the token (exactly once) and Accept (at most once). Everything else the client
+// pickHeaders keeps only the token (exactly once), Accept, Idempotency-Key and X-Upload-Hint (each at most once). Everything else the client
 // sent, Host and X-Forwarded-* included, is dropped. ok is false for an ambiguous or oversized block.
 func pickHeaders(in headerPairs) (h http.Header, token string, ok bool) {
 	if len(in) > maxHeaderCount {
 		return nil, "", false
 	}
 	h = http.Header{}
-	tokens, accepts := 0, 0
+	tokens, accepts, keys, hints := 0, 0, 0, 0
 	for _, kv := range in {
 		if len(kv.v) > maxHeaderValue || len(kv.k) > 64 {
 			return nil, "", false
@@ -104,9 +131,15 @@ func pickHeaders(in headerPairs) (h http.Header, token string, ok bool) {
 				return nil, "", false
 			}
 			h.Set("Accept", kv.v)
+		case "idempotency-key":
+			keys++
+			h.Set(IdempotencyHeader, kv.v)
+		case "x-upload-hint":
+			hints++
+			h.Set("X-Upload-Hint", kv.v)
 		}
 	}
-	if tokens > 1 || accepts > 1 {
+	if tokens > 1 || accepts > 1 || keys > 1 || hints > 1 {
 		return nil, "", false
 	}
 	return h, token, true
@@ -121,11 +154,31 @@ func printable(s string) bool {
 	return true
 }
 
-// Do is the whole decision for one request. It never forwards anything it did not validate.
+// Do is the whole decision for one request that has no body reader: hasBody says whether the request stream
+// carried one (a GET with a body is refused). It never forwards anything it did not validate.
 func (b *Bridge) Do(ctx context.Context, deviceHash string, reqJSON []byte, hasBody bool) Result {
+	var body io.Reader
+	if hasBody {
+		body = strings.NewReader("x")
+	}
+	var w wireRequest
+	if json.Unmarshal(reqJSON, &w) == nil {
+		if _, mut := mutRoute(w.Method, w.Path); mut {
+			return errResult(404, CodeRoute, "a mutation needs its body stream: use DoBody") // nothing in production calls Do
+		}
+	}
+	return b.DoBody(ctx, deviceHash, reqJSON, body)
+}
+
+// DoBody is Do with the request's body stream (nil: none). A GET route refuses any body; a mutation route
+// (slice G2) reads it under its cap and timeout.
+func (b *Bridge) DoBody(ctx context.Context, deviceHash string, reqJSON []byte, body io.Reader) Result {
 	var w wireRequest
 	if len(reqJSON) > maxRequestJSON || json.Unmarshal(reqJSON, &w) != nil {
 		return errResult(400, CodeBadRequest, "bad request")
+	}
+	if kind, ok := mutRoute(w.Method, w.Path); ok {
+		return b.mutate(ctx, deviceHash, w, kind, body)
 	}
 	rt, ok := routes[w.Path]
 	if !ok || w.Method != "GET" {
@@ -141,9 +194,11 @@ func (b *Bridge) Do(ctx context.Context, deviceHash string, reqJSON []byte, hasB
 		b.logf("device %.8s: request refused (token binding)", deviceHash)
 		return errResult(be.Status, be.Code, "token does not belong to this device")
 	}
-	if hasBody {
+	if body != nil && requestHasBody(ctx, body) {
 		return errResult(400, CodeBadRequest, "a GET carries no body")
 	}
+	h.Del(IdempotencyHeader)
+	h.Del("X-Upload-Hint")
 	// every request that reaches the app through the relay is marked, so a handler that must never run over the
 	// relay (the bind proof, G2) can refuse it even if a route were added to the allowlist by mistake
 	h.Set(ViaRelayHeader, "1")
@@ -159,13 +214,17 @@ func (b *Bridge) Do(ctx context.Context, deviceHash string, reqJSON []byte, hasB
 		b.logf("device %.8s: app error", deviceHash)
 		return errResult(502, CodeInternal, "app error")
 	}
+	return Result{Status: resp.Status, Header: passHeaders(resp.Header), Body: resp.Body, Stream: rt.stream}
+}
+
+func passHeaders(in http.Header) map[string]string {
 	out := map[string]string{}
 	for _, k := range []string{"Content-Type", "Cache-Control", "X-Content-Type-Options"} {
-		if v := resp.Header.Get(k); v != "" {
+		if v := in.Get(k); v != "" {
 			out[strings.ToLower(k)] = v
 		}
 	}
-	return Result{Status: resp.Status, Header: out, Body: resp.Body, Stream: rt.stream}
+	return out
 }
 
 // Error codes of the bridge (docs/V6_RELAY_A5_NOTES.md). CodeDeviceMismatch is in revoke.go.
@@ -187,7 +246,7 @@ func (b *Bridge) Handler(deviceHash string) relaymux.Handler {
 		if err != nil {
 			return
 		}
-		res := b.Do(ctx, deviceHash, hdr, requestHasBody(ctx, s))
+		res := b.DoBody(ctx, deviceHash, hdr, s)
 		if res.Body != nil {
 			defer res.Body.Close()
 		}
@@ -229,11 +288,11 @@ func (b *Bridge) Handler(deviceHash string) relaymux.Handler {
 
 // requestHasBody reports whether the request stream carries any body byte. Anything but a clean end of the
 // request (data, an error, no answer in time) counts as a body: a GET is refused unless it is empty.
-func requestHasBody(ctx context.Context, s *relaymux.Stream) bool {
+func requestHasBody(ctx context.Context, r io.Reader) bool {
 	got := make(chan bool, 1)
 	go func() {
 		var one [1]byte
-		n, err := s.Read(one[:])
+		n, err := r.Read(one[:])
 		got <- n > 0 || err != io.EOF
 	}()
 	t := time.NewTimer(bodyWait)

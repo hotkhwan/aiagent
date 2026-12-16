@@ -14,7 +14,7 @@ type Limits struct {
 	StreamWindow    int           // initial per-stream window (64 KiB)
 	ConnWindow      int           // initial connection window (256 KiB)
 	MaxHeaderBytes  int           // HEADERS body (8 KiB)
-	MaxRequestBody  int           // request body bytes per stream (64 KiB)
+	MaxRequestBody  int           // request body bytes per stream (4 MiB + 64 KiB, G2; the bridge caps each route lower)
 	MaxQueue        int           // frames waiting to be written (1024)
 	MaxTombstones   int           // remembered locally reset stream ids (256)
 	ResponseTimeout time.Duration // request HEADERS to first response HEADERS (30 s)
@@ -35,7 +35,7 @@ var ErrLimitRaised = errors.New("relaymux: limit below zero or above its default
 func DefaultLimits() Limits {
 	return Limits{
 		MaxFrameBody: MaxBody, MaxStreams: 8, StreamWindow: 64 << 10, ConnWindow: 256 << 10,
-		MaxHeaderBytes: 8 << 10, MaxRequestBody: 64 << 10, MaxQueue: 1024, MaxTombstones: 256,
+		MaxHeaderBytes: 8 << 10, MaxRequestBody: 4<<20 + 64<<10, MaxQueue: 1024, MaxTombstones: 256,
 		MaxSessionAge: 24 * time.Hour, MaxSessionFrames: 1 << 20, MaxSessionBytes: 512 << 20,
 		ResponseTimeout: 30 * time.Second, IdleTimeout: 5 * time.Minute, PingInterval: 30 * time.Second,
 	}

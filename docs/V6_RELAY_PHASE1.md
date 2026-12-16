@@ -147,7 +147,7 @@ bytes 6..  body
 
 | Topic | Rule |
 |---|---|
-| Request | Device sends HEADERS (`method`, `path`, headers as JSON, <= 8 KiB) then DATA frames, END_STREAM on the last. Phase 1 request body <= 64 KiB (GET only until G2). |
+| Request | Device sends HEADERS (`method`, `path`, headers as JSON, <= 8 KiB) then DATA frames, END_STREAM on the last. Phase 1 request body: none for GET; mutations (slice G2, branch `feat/relay-g2`, second review done, fixes in progress, `V6_RELAY_G2_DESIGN.md`) up to 1 MiB JSON or 4 MiB for an upload, mux limit 4 MiB + 64 KiB. |
 | Response | Server sends HEADERS (`status`, headers) then DATA frames, END_STREAM at the end. |
 | SSE / streaming | A response without END_STREAM is a stream (`GET /events`). The server writes DATA as events arrive. WebSocket-style upgrades are not carried; SSE only. |
 | `streamId` | chosen by the device, odd, strictly increasing, never reused inside a Noise session. A violation is an ERROR and closes the session. |

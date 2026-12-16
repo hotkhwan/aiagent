@@ -3,6 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
+## Unreleased
+
+- feat(relay): slice G2, built on branch `feat/relay-g2`, second review done, fixes in progress (AI-assisted review, not an independent audit; gate G2 is not lifted). A paired phone may mutate over the relay: send message, answer, stop/model/mode/keys/resume of a session, session create, review compose/decision, push device add/remove and `POST /uploads`, through the same handler chain and gates as direct HTTP. Every such request needs an `Idempotency-Key` (400 without); the host stores (device, route, key, body hash) for 15 minutes, replays the first answer for a duplicate, answers 409 for the same key with another body, bounds the store per device and drops it on revoke. Bodies up to 1 MiB (JSON) or 4 MiB (uploads, staged in memory, no temp file) with body timeouts; `/relay/bind-proof`, tokens, device management and login-qr stay refused over the relay. Mux per-stream request-body default raised from 64 KiB to 4 MiB + 64 KiB (the bridge caps each route). Server only, relay off by default; no app or Worker change (docs/V6_RELAY_G2_DESIGN.md).
+
 ## v1.32.35 (2026-12-16)
 
 - feat(policy): automatic model downgrade by plan quota is back, opt-in and safe (owner decision 2026-12-16). Off unless the admin sets `quotaDowngrade` (`POST /policy/quota-downgrade`, audited `aiagent.quotaDowngradeSwitch`; no web screen yet). When the Claude budget mode is `tight`/`stop`, or the 7-day used percent reaches the optional `quotaDowngradePct`, each minute a live Claude session that is resting (not working, no question, nothing in the outbox) and above the small tier gets `/model <claudeSmall>` once (audited `aiagent.quotaDowngrade`). It never types `/clear`, never raises a model, ignores a model no tier names, and leaves a model a person set by hand alone for 6 hours. See docs/QUOTA_RUNBOOK.md.

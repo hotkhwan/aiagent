@@ -35,8 +35,8 @@ the result, never the `sid` or the proof.
 
 ## Why not over the relay
 
-The relay allowlist is `GET /me`, `/snapshot`, `/events`; no mutation travels over the relay until gate G2
-(`docs/V6_RELAY_PHASE1_BACKLOG.md`). A proof lets whoever holds it bind the host to a subscription, so it is a
+The relay allowlist is `GET /me`, `/snapshot`, `/events` plus the everyday mutations of slice G2 (built on
+`feat/relay-g2`, review pending; `docs/V6_RELAY_G2_DESIGN.md`), which explicitly leave this route out. A proof lets whoever holds it bind the host to a subscription, so it is a
 mutation of what the Worker accepts. The route is not on the allowlist, so the bridge answers 404 before the app is
 reached. As a second layer the bridge sets `X-Aiagent-Via-Relay: 1` on every request it forwards (the bridge keeps
 no client headers except the token and Accept, so a client cannot remove it) and the handler refuses a request that
