@@ -3,7 +3,7 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
-## Unreleased
+## v1.32.36 (2026-12-16)
 
 - feat(relay): slice G2, built on branch `feat/relay-g2`, second review done, fixes in progress (AI-assisted review, not an independent audit; gate G2 is not lifted). A paired phone may mutate over the relay: send message, answer, stop/model/mode/keys/resume of a session, session create, review compose/decision, push device add/remove and `POST /uploads`, through the same handler chain and gates as direct HTTP. Every such request needs an `Idempotency-Key` (400 without); the host stores (device, route, key, body hash) for 15 minutes, replays the first answer for a duplicate, answers 409 for the same key with another body, bounds the store per device and drops it on revoke. Bodies up to 1 MiB (JSON) or 4 MiB (uploads, staged in memory, no temp file) with body timeouts; `/relay/bind-proof`, tokens, device management and login-qr stay refused over the relay. Mux per-stream request-body default raised from 64 KiB to 4 MiB + 64 KiB (the bridge caps each route). Server only, relay off by default; no app or Worker change (docs/V6_RELAY_G2_DESIGN.md).
 
