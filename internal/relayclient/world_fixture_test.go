@@ -27,6 +27,7 @@ func (failRunner) Run(_ context.Context, name string, args ...string) ([]byte, e
 // user's phone. Nothing is faked above the handler chain.
 type worldFix struct {
 	home     string
+	stateDir string
 	proc     string
 	app      *fiber.App
 	svc      *world.Service
@@ -50,9 +51,9 @@ func newWorldFix(t *testing.T) *worldFix {
 	}
 	t.Cleanup(func() { au.Close() })
 	svc := world.NewService(store, col, au)
-	app := fiber.New(fiber.Config{Immutable: true})
+	app := fiber.New(fiber.Config{Immutable: true, BodyLimit: world.MaxUploadBody}) // as cmd/aiagent
 	svc.Mount(app)
-	f := &worldFix{home: home, proc: filepath.Join(dir, "proc"), app: app, svc: svc, store: store}
+	f := &worldFix{stateDir: filepath.Join(dir, "state"), home: home, proc: filepath.Join(dir, "proc"), app: app, svc: svc, store: store}
 	if f.rootTok, err = store.Enable("test"); err != nil {
 		t.Fatal(err)
 	}

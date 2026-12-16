@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/flynn/noise"
+
 	"github.com/hotkhwan/aiagent/internal/relaycrypto"
 	"github.com/hotkhwan/aiagent/internal/relaymux"
 )
@@ -26,6 +28,8 @@ type wireRig struct {
 	closed [][2]uint32
 	id, gn uint32
 	tr     *devTransport
+	sid    *relaycrypto.ServerIdentity
+	dk     noise.DHKey
 }
 
 // devTransport is the device's end: Send goes to the handler, Recv comes from what the handler sent.
@@ -67,7 +71,7 @@ func newWireRig(t *testing.T) *wireRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &wireRig{app: app, srv: srv, hash: hash, id: 5, gn: 9}
+	r := &wireRig{app: app, srv: srv, hash: hash, id: 5, gn: 8}
 	r.h = &NoiseHandler{Server: srv, Bridge: b}
 	r.h.CloseConn = func(id, gen uint32) {
 		r.mu.Lock()
@@ -75,9 +79,20 @@ func newWireRig(t *testing.T) *wireRig {
 		r.mu.Unlock()
 		r.tr.Close()
 	} // the relay closes the device socket
+	r.sid, r.dk = id, k
+	r.connect(t)
+	return r
+}
+
+// connect opens a Noise session and a mux client for the rig's device on its handler (a new generation each
+// time: a reconnect on a new relay socket). The earlier client of the rig, if any, is left to the caller.
+func (r *wireRig) connect(t *testing.T) {
+	t.Helper()
+	r.gn++
 	tr := &devTransport{rig: r, in: make(chan []byte, 256), done: make(chan struct{})}
 	r.tr = tr
-	r.h.OpenGen(r.id, r.gn, func(p []byte) error {
+	gn := r.gn
+	r.h.OpenGen(r.id, gn, func(p []byte) error {
 		select {
 		case tr.in <- append([]byte(nil), p...):
 			return nil
@@ -85,12 +100,12 @@ func newWireRig(t *testing.T) *wireRig {
 			return io.ErrClosedPipe
 		}
 	})
-	dev, err := relaycrypto.NewDevice(k, id.ServerID(), id.StaticPublic(), id.SigningPublic(), nil)
+	dev, err := relaycrypto.NewDevice(r.dk, r.sid.ServerID(), r.sid.StaticPublic(), r.sid.SigningPublic(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	dr, m1, _ := dev.StartReconnect()
-	m2, err := r.h.ServeGen(r.id, r.gn, m1)
+	m2, err := r.h.ServeGen(r.id, gn, m1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,12 +113,12 @@ func newWireRig(t *testing.T) *wireRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.client, err = relaymux.NewConn(relaymux.RoleClient, tr, ds, relaymux.Options{})
+	client, err := relaymux.NewConn(relaymux.RoleClient, tr, ds, relaymux.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { r.client.Close(); r.h.ClosedGen(r.id, r.gn); <-r.client.Done() })
-	return r
+	r.client = client
+	t.Cleanup(func() { client.Close(); r.h.ClosedGen(r.id, gn); <-client.Done() })
 }
 
 func (r *wireRig) get(t *testing.T, path, tok string) (int, string) {
