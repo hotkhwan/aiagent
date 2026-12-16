@@ -3,9 +3,10 @@
 All notable releases of **AI Agent World (`aiagent`)** are documented here.
 GitHub Releases retains binary archives for only the **5 most recent versions** to save storage; older versions remain tagged in git and summarized below.
 
-## Unreleased
+## v1.32.34 (2026-12-16)
 
 - feat(relay): `POST /aiagent/api/relay/bind-proof` with `{"store":"apple"|"google","sid":"..."}` returns the host's ownership proof for the push Worker's `POST /v1/host/bind`, signed with the server's relay identity (the one `--relay-noise` loads; 503 with it off). Admin web token only (a user token or a paired phone's token gets 403, no token 401), 5 a minute per caller, body at most 256 bytes, never over the relay (not on the relay allowlist, and the bridge marks every request it forwards with `X-Aiagent-Via-Relay`, which the handler refuses). Nothing in the app calls it yet; no version bump (docs/BIND_PROOF_HOST.md).
+- Free self-host is unchanged: the route answers 503 unless the server runs with `--relay-noise` (off by default), nothing else in this release touches the direct connection, a token or the web. An admin's paired phone may call the route (owner decision 2026-12-16); a user's phone and any request that came through the relay are refused. Nothing in the product calls it yet: the app and the push Worker side are not shipped.
 
 ## v1.32.33 (2026-12-15)
 
