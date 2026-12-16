@@ -112,7 +112,7 @@ func TestBindProofGoogleAndRealRandomNonce(t *testing.T) {
 func TestBindProofAuthorization(t *testing.T) {
 	e, admin := bpEnv(t)
 	e.svc.AllowSharedUsers = true
-	_, user, _ := e.store.AddUser("nok", "")
+	nok, user, _ := e.store.AddUser("nok", "")
 	_, phone, _ := e.store.AddDevice(Identity{Role: RoleAdmin}, DeviceInfo{Name: "p"})
 	if code, _, _ := bpCall(t, e, "", bpApple, "", ""); code != 401 {
 		t.Fatalf("no token: %d", code)
@@ -120,10 +120,17 @@ func TestBindProofAuthorization(t *testing.T) {
 	if code, _, _ := bpCall(t, e, "wrong", bpApple, "", ""); code != 401 {
 		t.Fatalf("bad token: %d", code)
 	}
-	for name, tok := range map[string]string{"user": user, "paired device": phone} {
-		if code, _, body := bpCall(t, e, tok, bpApple, "", ""); code != 403 {
-			t.Fatalf("%s: %d %s", name, code, body)
-		}
+	if code, _, body := bpCall(t, e, user, bpApple, "", ""); code != 403 {
+		t.Fatalf("user: %d %s", code, body)
+	}
+	// an admin's paired phone may ask: it already holds admin power over this host
+	if code, _, body := bpCall(t, e, phone, bpApple, "", ""); code != 200 {
+		t.Fatalf("admin's paired phone: %d %s", code, body)
+	}
+	// a user's paired phone is held to the user routes, which do not list it
+	_, userPhone, _ := e.store.AddDevice(Identity{Role: RoleUser, Name: nok.Name, OSUser: nok.OSUser, UserID: nok.ID}, DeviceInfo{Name: "up"})
+	if code, _, body := bpCall(t, e, userPhone, bpApple, "", ""); code != 403 {
+		t.Fatalf("user's paired phone: %d %s", code, body)
 	}
 	if code, _, _ := bpCall(t, e, admin, bpApple, "", ""); code != 200 {
 		t.Fatalf("admin: %d", code)

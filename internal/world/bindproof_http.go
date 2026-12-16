@@ -2,10 +2,11 @@
 //
 // POST /aiagent/api/relay/bind-proof: the host signs the ownership proof the push Worker's POST /v1/host/bind
 // asks for (relaycrypto/bindproof.go, aiagentMobile relay/docs/BIND_PROOF.md), with the server's own relay
-// identity (the one --relay-noise loads; no second key exists). Admin web token only, direct HTTP only:
+// identity (the one --relay-noise loads; no second key exists). Admin only (the web token or an admin's
+// paired phone, owner decision 2026-12-16: that phone already holds admin power over this host), direct HTTP only:
 //
-//   - a user token or a paired phone's token never gets here (userRoutes and deviceRoutes do not list it), and
-//     the handler checks again;
+//   - a user token, or a user's paired phone, never gets here (userRoutes does not list it), and the handler
+//     checks the role again;
 //   - it is a mutation of what the Worker will accept, so it is never on the relay allowlist (gate G2); the
 //     bridge also marks every request it makes (ViaRelayHeader) and the handler refuses a marked one;
 //   - with the relay identity absent (--relay-noise off) it answers 503.
@@ -74,8 +75,8 @@ func (s *Service) handleBindProof(c fiber.Ctx) error {
 	if c.Get(ViaRelayHeader) != "" {
 		return s.fail(c, &APIError{403, "AIAGENT_FORBIDDEN", "bind proof is not available over the relay"})
 	}
-	if who.Role != RoleAdmin || who.DeviceID != "" {
-		return s.fail(c, &APIError{403, "AIAGENT_FORBIDDEN", "ขอ bind proof ได้จากหน้าเว็บของแอดมินเท่านั้น"})
+	if who.Role != RoleAdmin {
+		return s.fail(c, &APIError{403, "AIAGENT_FORBIDDEN", "ขอ bind proof ได้เฉพาะแอดมิน (หน้าเว็บหรือโทรศัพท์ของแอดมิน)"})
 	}
 	if s.RelayBindSigner == nil {
 		return s.fail(c, &APIError{503, "AIAGENT_RELAY_OFF", "relay identity is not configured: start the server with --relay-noise"})

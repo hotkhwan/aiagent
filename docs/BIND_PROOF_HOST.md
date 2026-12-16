@@ -7,7 +7,7 @@ format and the known-answer vector are in `internal/relaycrypto/bindproof.go` an
 
 ## Request and answer
 
-    POST /aiagent/api/relay/bind-proof          header X-Aiagent-Token: <admin web token>
+    POST /aiagent/api/relay/bind-proof          header X-Aiagent-Token: <admin web token or an admin's paired phone token>
     {"store":"apple"|"google","sid":"<string>"}
 
 - `store` is exactly `apple` or `google`.
@@ -25,8 +25,11 @@ the result, never the `sid` or the proof.
 
 ## Who may call it
 
-- Admin web token only. No token is 401. A user token and a paired phone's token (even an admin's phone) are 403: the
-  route is on neither `userRoutes` nor `deviceRoutes`, and the handler checks the role again.
+- Admin only: the admin web token, or the token of a phone an admin paired (owner decision 2026-12-16: that phone
+  already holds admin power over this host, and the app asks for Face ID before it binds). No token is 401. A user
+  token, and a user's paired phone, are 403: the route is not in `userRoutes`, and the handler checks the role again.
+  A revoked phone is refused by the usual device gate. Residual risk: whoever holds an admin phone can bind this host
+  to their own subscription first; they could already do far worse.
 - 5 proofs a minute per caller (only valid requests count). The sixth is 429.
 - Without a relay identity (`--relay-noise` off) the route answers 503 `AIAGENT_RELAY_OFF`.
 
@@ -47,6 +50,5 @@ Worker. Keep the host on NTP.
 
 ## Not done
 
-A paired phone cannot call this route (it is not in `deviceRoutes`), so the phone-asks-the-host flow of
-`BIND_PROOF.md` still needs a decision: allow a phone's token here, or carry the request over the paired channel
-(which would be a mutation over the relay and is closed by G2).
+The phone-asks-the-host flow now works over direct HTTP only (never over the relay, gate G2). The app and the Worker
+are wired in other branches (`feat/host-bind-app` in aiagentMobile); nothing here was tried with a real phone.
