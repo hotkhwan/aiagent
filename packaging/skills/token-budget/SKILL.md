@@ -64,3 +64,37 @@ In `careful` or worse, estimate the task's cost class first. If it does not fit
 the mode, say so and offer a smaller slice or a later start, instead of
 starting it and stopping half way. A fresh `normal` still asks for lean work:
 a window that is spent early leaves nothing for later in the week.
+
+## Read-only research and review: use the key, not the plan
+
+The admin stores API keys for research and review jobs (Accounts dialog, "API keys
+for research and review jobs"; `docs/API_KEY_JOBS.md`). A job is a one-shot,
+read-only `claude -p`, billed to the active key (with a daily and a per-job cap)
+and not to the plan's 5-hour or 7-day window. So:
+
+- Anything that only reads and answers (look something up, review a diff or a
+  branch, compare two designs, audit a document, summarize a long file) goes to
+  `aiagent research --dir DIR --prompt-file FILE [--model haiku|sonnet|opus]
+  [--budget USD]`, not to a subagent and not to your own turn. It prints the job
+  id, the result path and the cost; read the result file, not the whole input.
+- Use it when the session is served by the admin service. A room's session is
+  refused (the command says so): then use the small-model `finder` or `runner`
+  subagent, or ask the admin to run it.
+- It cannot write or run code; implementation, tests and edits stay with the
+  session. Never paste a key anywhere; the command never needs one.
+- The default model for jobs is the admin's setting; ask for `haiku` for lookups
+  and `sonnet` for reviews. `opus` only when the person asks.
+
+## Heavy sessions and context
+
+- A long conversation is re-read every turn: cache reads dominate the week. When a
+  task is handed in or done, write `HANDOFF.md` and `/clear` (`aiagent job-done`
+  does both for you); do not carry a finished task's context into the next one.
+- A session that has spent a big share of the week and is not on the small model
+  goes to the small model for routine work (`/model haiku`), and back up only for
+  a task that needs it (`right-model`). The admin may force this when the week
+  runs ahead of the clock (`ahead` above about 15).
+- The plans are separate pools per vendor (Claude, Codex, Antigravity/Gemini; the
+  Antigravity Claude+GPT pool is a fourth). When one pool is `tight`, route read
+  and routine work to the vendor with the most room (`agcmd dispatch`) instead of
+  stopping, and never use a pool to measure itself.
