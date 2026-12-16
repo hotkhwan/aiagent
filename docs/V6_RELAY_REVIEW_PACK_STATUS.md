@@ -1,5 +1,7 @@
 # V6 relay: review pack status before gate G1
 
+> **2026-12-16: the owner signed G1 in the session chat**, knowing that this status says G1 could not be signed on the evidence (the review pack P1 was not run as a whole, the whole of it is AI-assisted, no independent audit, no real phone or Safari run). The risks below are accepted by the owner, not removed. Everything public stays worded "AI-assisted review, not an independent audit".
+
 Date: 2026-12-15. Repo state: `main` f6fb0de (v1.32.29). Written for the owner, who reads this one file before deciding
 on gate G1 ("no real customer data over the relay", `V6_RELAY_PHASE1_BACKLOG.md` section 2).
 

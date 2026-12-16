@@ -46,9 +46,9 @@ W2 -> W3 -> (V3, M1) -> M2 -> M3 -> M4 -> X1 -> P1 -> G1. Web (V2..W3) and Flutt
 
 | Gate | Rule | Lifted by |
 |---|---|---|
-| **G1** | **No real customer data over the relay.** Test payloads only (fixed snapshot fixtures, the owner's own non-sensitive test server). `--relay-noise` stays default off and the Worker stays a preview. | Review pack P1 passes with zero open High findings **and** the owner signs, knowing the review was AI-assisted and not an independent audit. |
-| G2 | No mutation (POST/PUT/DELETE, approvals, messages to agents) over the relay. | G1 plus an idempotency design, a second AI-assisted review of mutation routes, owner approval. |
-| G3 | No production Worker, no `joinanny.com/<customerId>` routing, no public statement that relay traffic is secure or audited. | Owner decision; wording must keep "AI-assisted review, not an independent audit". |
+| **G1** | **LIFTED 2026-12-16 by the owner (signed in the session chat), knowing the review was AI-assisted and not an independent audit.** Was: no real customer data over the relay. | The review pack P1 is not clean of every finding (see `V6_RELAY_REVIEW_PACK_STATUS.md`); the owner accepted that. Wording rule stays: never write that the relay is "secure" or "audited"; write "AI-assisted review, not an independent audit". |
+| G2 | **Owner approved the work 2026-12-16; NOT lifted until built.** No mutation (POST/PUT/DELETE, approvals, messages to agents, uploads) over the relay until the idempotency design, its tests and a second AI-assisted review pass. | Lifted by the merge of the G2 slice with its review recorded here. |
+| G3 | **Owner approved a production Worker on Cloudflare 2026-12-16.** Still never `joinanny.com/<customerId>` routing in this phase, and the wording rule of G1 applies to every public sentence. | Deployed Worker name and route are recorded in `V6_RELAY_PRODUCTION.md`. |
 | G4 | Any new iOS binary, see section 3. | Apple answers App Review and the owner says go. |
 
 ## 3. Freeze constraint
