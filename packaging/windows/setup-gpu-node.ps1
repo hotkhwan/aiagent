@@ -24,6 +24,12 @@ param(
 )
 $ErrorActionPreference = "Stop"
 function Say($m) { Write-Host "[setup] $m" -ForegroundColor Cyan }
+# wsl.exe writes its messages to stderr and exits non-zero when WSL is missing; with ErrorActionPreference=Stop that
+# would abort the script, so every call goes through this helper and the caller reads $LASTEXITCODE.
+function Wsl {
+  $old = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+  try { & wsl.exe @args 2>&1 | ForEach-Object { "$_" } } finally { $ErrorActionPreference = $old }
+}
 
 if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
   throw "Run this in an elevated PowerShell (Run as administrator)."
@@ -36,14 +42,16 @@ if (-not $smi) { throw "nvidia-smi not found. Install the current NVIDIA driver 
 & nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader
 
 Say "2/5 WSL2 and $Distro"
-$installed = (wsl.exe -l -q 2>$null) -replace "`0", "" | Where-Object { $_ -match $Distro }
+$list = (Wsl -l -q) -join "`n" -replace "`0", ""
+$installed = ($LASTEXITCODE -eq 0) -and ($list -match [regex]::Escape($Distro))
 if (-not $installed) {
-  wsl.exe --install -d $Distro --no-launch
-  Say "WSL was installed. Reboot Windows now if it asks, then run this script again."
+  Say "WSL or $Distro is missing: installing (this downloads about 1 GB)"
+  Wsl --install -d $Distro --no-launch | Write-Host
+  Say "Done. Reboot Windows now (if it asked to), open PowerShell as administrator again, go to this folder and run the same command again."
   exit 0
 }
-wsl.exe --update | Out-Null
-wsl.exe --set-default-version 2 | Out-Null
+Wsl --update | Out-Null
+Wsl --set-default-version 2 | Out-Null
 
 Say "3/5 .wslconfig (mirrored networking)"
 $cfg = Join-Path $env:UserProfile ".wslconfig"
@@ -57,7 +65,7 @@ firewall=true
 [experimental]
 hostAddressLoopback=true
 "@ | Set-Content -Encoding ascii $cfg
-wsl.exe --shutdown
+Wsl --shutdown | Out-Null
 
 Say "4/5 inside $Distro"
 $inner = @"
@@ -75,10 +83,10 @@ chown aiagent:aiagent /home/aiagent/.ssh/authorized_keys && chmod 600 /home/aiag
 systemctl enable ssh
 "@
 $inner = $inner -replace "`r", ""
-$inner | wsl.exe -d $Distro -u root -- bash -s
-wsl.exe --shutdown
+$inner | & wsl.exe -d $Distro -u root -- bash -s
+Wsl --shutdown | Out-Null
 Start-Sleep -Seconds 3
-wsl.exe -d $Distro -u root -- systemctl restart ssh
+Wsl -d $Distro -u root -- systemctl restart ssh | Out-Null
 
 Say "5/5 Windows Firewall (LAN only)"
 Get-NetFirewallRule -DisplayName "aiagent WSL ssh" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
