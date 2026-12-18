@@ -83,8 +83,11 @@ chown aiagent:aiagent /home/aiagent/.ssh/authorized_keys && chmod 600 /home/aiag
 systemctl enable ssh
 "@
 $inner = $inner -replace "`r", ""
+# Hand the script over as base64: piping text to a native command adds CRLF on Windows PowerShell and bash then
+# sees "ssh\r" (this broke "systemctl enable ssh" once).
+$b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($inner))
 $ErrorActionPreference = "Continue"
-$inner | & wsl.exe -d $Distro -u root -- bash -s 2>&1 | ForEach-Object { "$_" } | Write-Host
+& wsl.exe -d $Distro -u root -- bash -c "echo $b64 | base64 -d | bash" 2>&1 | ForEach-Object { "$_" } | Write-Host
 if ($LASTEXITCODE -ne 0) { throw "Setting up $Distro failed (exit $LASTEXITCODE). Read the lines above." }
 $ErrorActionPreference = "Stop"
 Wsl --shutdown | Out-Null
