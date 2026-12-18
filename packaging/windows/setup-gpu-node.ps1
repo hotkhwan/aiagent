@@ -106,10 +106,15 @@ Say "6/6 keep WSL running (sshd dies when the WSL VM stops)"
 $taskName = "aiagent WSL keepalive"
 Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
 $act = New-ScheduledTaskAction -Execute "wsl.exe" -Argument "-d $Distro -u root -- sleep infinity"
-$trg = New-ScheduledTaskTrigger -AtStartup
+# WSL distros belong to a Windows user: the keepalive must run as the user who owns the distro, not as SYSTEM
+# (SYSTEM has no Ubuntu and the task would silently do nothing). It starts when that user logs on.
+$me = "$env:UserDomain\$env:UserName"
+$trg = New-ScheduledTaskTrigger -AtLogOn -User $me
 $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1)
-Register-ScheduledTask -TaskName $taskName -Action $act -Trigger $trg -Settings $set -User "SYSTEM" -RunLevel Highest | Out-Null
+$prin = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited
+Register-ScheduledTask -TaskName $taskName -Action $act -Trigger $trg -Settings $set -Principal $prin | Out-Null
 Start-ScheduledTask -TaskName $taskName
 Start-Sleep -Seconds 8
+Say "Windows must stay logged in (or sign in once after a reboot) for the keepalive to start; the PC can be locked."
 Say "Done. From the other machine: ssh -i <key> -p $SshPort aiagent@<this PC's LAN address>"
 Say "GPU check inside WSL: wsl -d $Distro -u aiagent -- nvidia-smi"
