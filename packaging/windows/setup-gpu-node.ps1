@@ -1,0 +1,91 @@
+# packaging/windows/setup-gpu-node.ps1
+# Prepares a Windows 11 PC with an NVIDIA GPU to run aiagent inside WSL2 (Ubuntu 24.04), reachable over SSH on the
+# home network, so another machine can install aiagent and GPU workloads (for example Kokoro) in it.
+#
+# Run in an elevated PowerShell (Run as administrator):
+#   Set-ExecutionPolicy -Scope Process Bypass -Force
+#   .\setup-gpu-node.ps1 -PublicKey "ssh-ed25519 AAAA... aiagent-mac-to-win-gpu-node" -LanCidr 192.168.1.0/24
+#
+# What it does, in order (it stops and says what to do when a reboot is needed; run it again afterwards):
+#   1. checks admin rights and `nvidia-smi` (the Windows driver provides the GPU to WSL; do not install a driver in Linux)
+#   2. installs WSL2 and Ubuntu-24.04 if missing
+#   3. writes %UserProfile%\.wslconfig (mirrored networking so WSL answers on the PC's own LAN address); a backup is kept
+#   4. inside Ubuntu: creates user "aiagent" (passwordless sudo, because the installer needs it), enables systemd,
+#      installs openssh-server on port 2222 (key login only), stores the public key you pass
+#   5. opens Windows Firewall port 2222 for the LAN range only, and allows inbound to WSL through the Hyper-V firewall
+# It does NOT install aiagent, Kokoro or anything else: that is done afterwards over SSH.
+# Not tested on a real Windows PC by its author: read it before you run it.
+param(
+  [Parameter(Mandatory = $true)][string]$PublicKey,
+  [string]$LanCidr = "192.168.1.0/24",
+  [string]$Distro = "Ubuntu-24.04",
+  [int]$SshPort = 2222,
+  [string]$MemoryGB = "24"
+)
+$ErrorActionPreference = "Stop"
+function Say($m) { Write-Host "[setup] $m" -ForegroundColor Cyan }
+
+if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+  throw "Run this in an elevated PowerShell (Run as administrator)."
+}
+if ($PublicKey -notmatch '^(ssh-ed25519|ssh-rsa|ecdsa-sha2-\S+) \S+') { throw "PublicKey does not look like an SSH public key." }
+
+Say "1/5 NVIDIA driver on Windows"
+$smi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
+if (-not $smi) { throw "nvidia-smi not found. Install the current NVIDIA driver for the RTX 5070 on Windows first, then run this again." }
+& nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader
+
+Say "2/5 WSL2 and $Distro"
+$installed = (wsl.exe -l -q 2>$null) -replace "`0", "" | Where-Object { $_ -match $Distro }
+if (-not $installed) {
+  wsl.exe --install -d $Distro --no-launch
+  Say "WSL was installed. Reboot Windows now if it asks, then run this script again."
+  exit 0
+}
+wsl.exe --update | Out-Null
+wsl.exe --set-default-version 2 | Out-Null
+
+Say "3/5 .wslconfig (mirrored networking)"
+$cfg = Join-Path $env:UserProfile ".wslconfig"
+if (Test-Path $cfg) { Copy-Item $cfg "$cfg.bak-$(Get-Date -Format yyyyMMddHHmmss)" }
+@"
+[wsl2]
+networkingMode=mirrored
+memory=${MemoryGB}GB
+firewall=true
+
+[experimental]
+hostAddressLoopback=true
+"@ | Set-Content -Encoding ascii $cfg
+wsl.exe --shutdown
+
+Say "4/5 inside $Distro"
+$inner = @"
+set -e
+id aiagent >/dev/null 2>&1 || useradd -m -s /bin/bash -G sudo aiagent
+echo 'aiagent ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/aiagent && chmod 440 /etc/sudoers.d/aiagent
+printf '[boot]\nsystemd=true\n' > /etc/wsl.conf
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y && apt-get install -y openssh-server curl ca-certificates tmux git
+mkdir -p /etc/ssh/sshd_config.d
+printf 'Port $SshPort\nPasswordAuthentication no\nPermitRootLogin no\nAllowUsers aiagent\n' > /etc/ssh/sshd_config.d/aiagent.conf
+install -d -m 700 -o aiagent -g aiagent /home/aiagent/.ssh
+printf '%s\n' '$PublicKey' > /home/aiagent/.ssh/authorized_keys
+chown aiagent:aiagent /home/aiagent/.ssh/authorized_keys && chmod 600 /home/aiagent/.ssh/authorized_keys
+systemctl enable ssh
+"@
+$inner = $inner -replace "`r", ""
+$inner | wsl.exe -d $Distro -u root -- bash -s
+wsl.exe --shutdown
+Start-Sleep -Seconds 3
+wsl.exe -d $Distro -u root -- systemctl restart ssh
+
+Say "5/5 Windows Firewall (LAN only)"
+Get-NetFirewallRule -DisplayName "aiagent WSL ssh" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+New-NetFirewallRule -DisplayName "aiagent WSL ssh" -Direction Inbound -Protocol TCP -LocalPort $SshPort -RemoteAddress $LanCidr -Action Allow | Out-Null
+try {
+  Set-NetFirewallHyperVVMSetting -Name '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -DefaultInboundAction Allow
+} catch { Write-Warning "Could not set the Hyper-V firewall default (older Windows build?): $_" }
+
+Say "Done. From the other machine: ssh -i <key> -p $SshPort aiagent@<this PC's LAN address>"
+Say "GPU check inside WSL: wsl -d $Distro -u aiagent -- nvidia-smi"
