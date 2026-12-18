@@ -83,7 +83,10 @@ chown aiagent:aiagent /home/aiagent/.ssh/authorized_keys && chmod 600 /home/aiag
 systemctl enable ssh
 "@
 $inner = $inner -replace "`r", ""
-$inner | & wsl.exe -d $Distro -u root -- bash -s
+$ErrorActionPreference = "Continue"
+$inner | & wsl.exe -d $Distro -u root -- bash -s 2>&1 | ForEach-Object { "$_" } | Write-Host
+if ($LASTEXITCODE -ne 0) { throw "Setting up $Distro failed (exit $LASTEXITCODE). Read the lines above." }
+$ErrorActionPreference = "Stop"
 Wsl --shutdown | Out-Null
 Start-Sleep -Seconds 3
 Wsl -d $Distro -u root -- systemctl restart ssh | Out-Null
